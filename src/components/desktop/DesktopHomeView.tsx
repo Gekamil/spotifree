@@ -21,6 +21,7 @@ import { SpotifyHomeSkeleton } from '../common/SpotifyHomeSkeleton';
 import { isAIDJPlaylist } from '../../utils/djIdentifiers';
 import { fetchArtistTopTracks } from '../../services/artistService';
 import { showGlobalToast } from '../../utils/globalToast';
+import { loginAsGuest } from '../../services/spotifreeAuth';
 
 const DOMINANT_COLOR_CACHE = new Map<string, string>();
 
@@ -416,12 +417,19 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
           <p className="text-sm text-[#b3b3b3] leading-relaxed">
             Inicia sesión o crea tu cuenta de Spotifree para acceder a tu biblioteca, playlists y recomendaciones personalizadas.
           </p>
-          <div className="pt-2">
+          <div className="pt-2 flex flex-col items-center gap-3">
             <button
               onClick={() => useUIStore.getState().openLoginModal()}
-              className="px-8 py-3.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-xl inline-flex items-center gap-2"
+              className="px-8 py-3.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-xl inline-flex items-center justify-center gap-2"
             >
               <span>Iniciar sesión o registrarse</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => loginAsGuest()}
+              className="px-8 py-3.5 rounded-full bg-white hover:bg-[#f0f0f0] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-lg inline-flex items-center justify-center"
+            >
+              <span>Entrar como invitado</span>
             </button>
           </div>
         </div>

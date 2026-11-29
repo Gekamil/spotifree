@@ -17,10 +17,12 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
     version: '1.8',
     date: '29 de noviembre, 2026',
-    title: 'Spotifree 1.8: Modo Invitado, sincronizacion multidispositivo sin sobrescrituras, persistencia comunitaria de audios y validacion estricta de karaoke',
+    title: 'Spotifree 1.8: Boton Entrar como invitado, control de acceso sin sesion, reproduccion pausada entre dispositivos y coche, sincronizacion multidispositivo sin sobrescrituras y persistencia comunitaria de audios',
     isLatest: true,
     highlights: [
-      'Modo Continuar como invitado: permite explorar Spotifree al instante sin registrarse, con reproduccion completa, busqueda y recomendaciones de exitos generales. Los datos se almacenan exclusivamente en el dispositivo.',
+      'Boton blanco "Entrar como invitado" exclusivo en la pantalla principal: ubicado justo debajo del boton verde de inicio de sesion, con diseno identico a la interfaz de Spotify. Permite explorar Spotifree al instante sin registrarse, con reproduccion completa, busqueda y recomendaciones de exitos.',
+      'Control de acceso estricto sin sesion: cualquier intento de acceder a busqueda, biblioteca, cola o reproduccion sin haber iniciado sesion o entrado como invitado solicita autenticacion y mantiene protegida la aplicacion.',
+      'Fin de reproduccion forzada entre dispositivos y coche: al apagar el vehiculo o desconectar el audio, la musica no vuelve a encenderse automaticamente al abrir la app en el movil; se mantiene en pausa con la cancion y segundo listos para que el usuario la reanude manualmente cuando lo desee.',
       'Migracion automatica al registrarse: al crear una cuenta desde el modo invitado, todas las canciones con me gusta y playlists creadas en local se sincronizan inmediatamente con la nueva cuenta en la nube.',
       'Sincronizacion multidispositivo sin conflictos (Cross-Device Sync): implementada fusion bidireccional de playlists y me gusta entre movil y ordenador. Se eliminaron las sobrescrituras accidentales causadas por dispositivos con estados locales antiguos o sincronizaciones de estadisticas.',
       'Persistencia comunitaria de fuentes de audio: cuando un usuario cambia una fuente de audio o se resuelve un audio alternativo correcto, se guarda en el servidor de Spotifree como principal para toda la comunidad.',

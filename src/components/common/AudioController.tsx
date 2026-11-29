@@ -83,27 +83,9 @@ export const AudioController: React.FC = () => {
     registerMediaSessionHandlers();
   }, []);
 
-  // 5. Automatic recovery from phone call & car audio focus interruptions
+  // 5. Interruption & background handling: stay safely paused without forcing auto-play across devices
   useEffect(() => {
     let removeCapAppListener: (() => void) | null = null;
-
-    const handleResumeFromInterruption = () => {
-      if (audioEngine.wasPlayingBeforeInterruption) {
-        setTimeout(() => {
-          audioEngine.recoverFromSystemInterruption();
-        }, 400);
-      }
-    };
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('focus', handleResumeFromInterruption);
-      window.addEventListener('pageshow', handleResumeFromInterruption);
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-          handleResumeFromInterruption();
-        }
-      });
-    }
 
     try {
       if (Capacitor.isPluginAvailable('App')) {
@@ -112,8 +94,6 @@ export const AudioController: React.FC = () => {
             if (usePlayerStore.getState().isPlaying) {
               audioEngine.markInterruptedBySystem();
             }
-          } else {
-            handleResumeFromInterruption();
           }
         }).then((h) => {
           removeCapAppListener = () => h.remove();
@@ -121,22 +101,8 @@ export const AudioController: React.FC = () => {
       }
     } catch {}
 
-    const interval = setInterval(() => {
-      if (audioEngine.wasPlayingBeforeInterruption) {
-        const timeSince = Date.now() - audioEngine.interruptionTimestamp;
-        if (timeSince > 2500) {
-          audioEngine.recoverFromSystemInterruption();
-        }
-      }
-    }, 2000);
-
     return () => {
-      clearInterval(interval);
       removeCapAppListener?.();
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('focus', handleResumeFromInterruption);
-        window.removeEventListener('pageshow', handleResumeFromInterruption);
-      }
     };
   }, []);
 

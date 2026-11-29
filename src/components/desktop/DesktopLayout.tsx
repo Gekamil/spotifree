@@ -34,9 +34,11 @@ export const DesktopLayout: React.FC = () => {
   // Require login when navigating or switching tabs without an authenticated session
   useEffect(() => {
     if (!isAuthenticated && activeMainTab !== 'home') {
+      setActiveMainTab('home');
+      setSelectedPlaylist(null);
       useUIStore.getState().openLoginModal();
     }
-  }, [activeMainTab, isAuthenticated]);
+  }, [activeMainTab, isAuthenticated, setActiveMainTab]);
 
   const activePlaylist = (selectedPlaylist ? playlists.find((p) => p.id === selectedPlaylist.id) || selectedPlaylist : playlists[0]) || null;
 

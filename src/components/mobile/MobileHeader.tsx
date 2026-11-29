@@ -1,5 +1,6 @@
 import React from 'react';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
+import { useUIStore } from '../../store/useUIStore';
 import { handleImageError } from '../../utils/imageFallback';
 
 export type HomeFilterTab = 'todo' | 'musica';
@@ -22,6 +23,10 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
   const { user, isAuthenticated } = useSpotifyDataStore();
 
   const handleAvatarClick = () => {
+    if (!isAuthenticated) {
+      useUIStore.getState().openLoginModal();
+      return;
+    }
     if (onOpenDrawer) onOpenDrawer();
     else if (onOpenProfile) onOpenProfile();
   };

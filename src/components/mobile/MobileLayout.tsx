@@ -839,9 +839,9 @@ export const MobileLayout: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => loginAsGuest()}
-                      className="w-full py-3 rounded-full border border-[#727272] hover:border-white text-white font-bold text-xs uppercase tracking-wider active:scale-95 cursor-pointer hover:bg-white/5"
+                      className="w-full py-3.5 rounded-full bg-white hover:bg-[#f0f0f0] text-black font-bold text-xs uppercase tracking-wider active:scale-95 cursor-pointer shadow-md"
                     >
-                      Continuar como invitado
+                      Entrar como invitado
                     </button>
                   </div>
                 </div>

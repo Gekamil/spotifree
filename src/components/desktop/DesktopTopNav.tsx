@@ -86,6 +86,10 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
           <button
             type="button"
             onClick={() => {
+              if (!isAuthenticated) {
+                openLoginModal();
+                return;
+              }
               if (typeof window !== 'undefined' && window.history.length > 1) {
                 window.history.back();
               } else if (activeMainTab !== 'home') {
@@ -102,6 +106,10 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
           <button
             type="button"
             onClick={() => {
+              if (!isAuthenticated) {
+                openLoginModal();
+                return;
+              }
               if (typeof window !== 'undefined') {
                 window.history.forward();
               }
@@ -219,7 +227,9 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
         {!isAuthenticated ? (
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setActiveMainTab('guide')}
+              onClick={() => {
+                openLoginModal();
+              }}
               className="text-[#b3b3b3] hover:text-white text-sm font-bold px-3 py-1.5 transition-colors cursor-pointer"
             >
               Ayuda
@@ -256,7 +266,13 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
 
         {/* Novedades (Bell) */}
         <button
-          onClick={() => setIsNotificationsOpen(true)}
+          onClick={() => {
+            if (!isAuthenticated) {
+              openLoginModal();
+              return;
+            }
+            setIsNotificationsOpen(true);
+          }}
           className="w-8 h-8 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:bg-white/10 hover:scale-104 transition-all shrink-0 cursor-pointer"
           title="Novedades y Mensajes"
         >
@@ -265,7 +281,13 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
 
         {/* Sesión compartida (3 humanitos) */}
         <button
-          onClick={() => toggleRightSidebar('friends')}
+          onClick={() => {
+            if (!isAuthenticated) {
+              openLoginModal();
+              return;
+            }
+            toggleRightSidebar('friends');
+          }}
           className={`w-8 h-8 rounded-full flex items-center justify-center transition-all shrink-0 relative cursor-pointer ${
             useSharedSessionStore((s) => s.isInSession)
               ? 'bg-[#1ed760] text-black shadow shadow-[#1ed760]/30 hover:scale-105'
@@ -281,9 +303,15 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
 
         {/* User avatar & Profile dropdown (rendered for authenticated, guest, and visitor users) */}
         <button
-          onClick={toggleProfile}
+          onClick={() => {
+            if (!isAuthenticated) {
+              openLoginModal();
+              return;
+            }
+            toggleProfile();
+          }}
           className="w-12 h-12 rounded-full bg-[#1f1f1f] hover:scale-104 active:scale-96 transition-transform flex items-center justify-center p-2 relative cursor-pointer shrink-0"
-          title={isGuest ? 'Modo Invitado / Ajustes' : isAuthenticated ? (user?.display_name || 'Perfil') : 'Invitado / Ajustes'}
+          title={isGuest ? 'Modo Invitado / Ajustes' : isAuthenticated ? (user?.display_name || 'Perfil') : 'Iniciar sesión'}
         >
           {isAuthenticated && !isGuest && user?.images && user.images.length > 0 && user.images[0]?.url ? (
             <img

@@ -2,7 +2,6 @@ import React from 'react';
 import { SpotifreeAuthCard } from '../common/SpotifreeAuthCard';
 import { useUIStore } from '../../store/useUIStore';
 import { NativeSpotifyLoginButton } from '../common/NativeSpotifyLoginButton';
-import { loginAsGuest } from '../../services/spotifreeAuth';
 
 export const LoginModal: React.FC = () => {
   const { isLoginModalOpen, closeLoginModal } = useUIStore();
@@ -49,27 +48,10 @@ export const LoginModal: React.FC = () => {
           />
           {/* While the Spotify step asks for email + password, its own form is the only one */}
           {!spotifyStep && (
-            <>
-              <SpotifreeAuthCard
-                showCookieInput={false}
-                onAuthSuccess={() => setTimeout(closeLoginModal, 600)}
-              />
-              <div className="pt-3 border-t border-[#282828] flex flex-col items-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    loginAsGuest();
-                    closeLoginModal();
-                  }}
-                  className="w-full py-3 px-4 rounded-full border border-[#727272] hover:border-white text-white font-bold text-sm tracking-wide transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer flex items-center justify-center"
-                >
-                  Continuar como invitado
-                </button>
-                <p className="text-[11px] text-[#a7a7a7] text-center mt-2 leading-relaxed">
-                  Prueba toda la música y funciones en este dispositivo sin crear cuenta.
-                </p>
-              </div>
-            </>
+            <SpotifreeAuthCard
+              showCookieInput={false}
+              onAuthSuccess={() => setTimeout(closeLoginModal, 600)}
+            />
           )}
         </div>
       </div>

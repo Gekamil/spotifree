@@ -2960,8 +2960,8 @@ class AudioEngine {
             return;
           }
           if (usePlayerStore.getState().isPlaying) {
-            this.wasPlayingBeforeInterruption = true;
-            this.interruptionTimestamp = Date.now();
+            this.wasPlayingBeforeInterruption = false;
+            this.interruptionTimestamp = 0;
           }
         }
         if (usePlayerStore.getState().isPlaying && !this.isCrossfading && !this.isTransitioning) {
@@ -5514,18 +5514,16 @@ class AudioEngine {
   }
 
   public markInterruptedBySystem() {
-    if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused) {
-      this.wasPlayingBeforeInterruption = true;
-      this.interruptionTimestamp = Date.now();
-    }
+    this.wasPlayingBeforeInterruption = false;
+    this.interruptionTimestamp = 0;
+    this.pause();
+    usePlayerStore.setState({ isPlaying: false });
   }
 
   public recoverFromSystemInterruption() {
-    if (this.wasPlayingBeforeInterruption && !this.isExplicitlyPaused) {
-      this.wasPlayingBeforeInterruption = false;
-      this.interruptionTimestamp = 0;
-      this.resume();
-    }
+    // Keep playback paused across devices and interruptions; user will press play manually
+    this.wasPlayingBeforeInterruption = false;
+    this.interruptionTimestamp = 0;
   }
 
   public seek(seconds: number) {

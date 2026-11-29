@@ -17,6 +17,7 @@ import {
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useUIStore } from '../../store/useUIStore';
+import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { formatDuration, toHDImage } from '../../utils/formatters';
 import { audioEngine } from '../../services/audioEngine';
 import { getTrackCoverUrl, resolveTrackCoversBatch, isPlaylistOrGenericCover, handleTrackCoverError } from '../../utils/trackCovers';
@@ -145,16 +146,32 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({ onSelectPlaylistBy
 
   // 2. Play / Pause Control
   const handleTogglePlay = () => {
+    if (!useSpotifyDataStore.getState().isAuthenticated) {
+      useUIStore.getState().openLoginModal();
+      return;
+    }
     audioEngine.togglePlay();
   };
 
   const handlePreviousTrack = () => {
+    if (!useSpotifyDataStore.getState().isAuthenticated) {
+      useUIStore.getState().openLoginModal();
+      return;
+    }
     if (progressMs > 3000) {
       setProgress(0);
       audioEngine.seek(0);
       return;
     }
     previousTrack();
+  };
+
+  const handleNextTrack = () => {
+    if (!useSpotifyDataStore.getState().isAuthenticated) {
+      useUIStore.getState().openLoginModal();
+      return;
+    }
+    nextTrack();
   };
 
   // 3. Volume & Mute Sync
@@ -419,7 +436,7 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({ onSelectPlaylistBy
           </button>
 
           <button
-            onClick={nextTrack}
+            onClick={handleNextTrack}
             title="Siguiente"
             className="text-[#b3b3b3] hover:text-white transition-colors p-1"
           >

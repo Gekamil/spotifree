@@ -6,7 +6,7 @@ import path from 'node:path';
 describe('v173: Guest Mode & Cross-Device Conflict-Free Synchronization', () => {
   const spotifreeAuthSource = fs.readFileSync(path.resolve('src/services/spotifreeAuth.ts'), 'utf8');
   const useSpotifyDataSource = fs.readFileSync(path.resolve('src/store/useSpotifyDataStore.ts'), 'utf8');
-  const loginModalSource = fs.readFileSync(path.resolve('src/components/desktop/LoginModal.tsx'), 'utf8');
+  const desktopHomeViewSource = fs.readFileSync(path.resolve('src/components/desktop/DesktopHomeView.tsx'), 'utf8');
   const desktopTopNavSource = fs.readFileSync(path.resolve('src/components/desktop/DesktopTopNav.tsx'), 'utf8');
   const profileDropdownSource = fs.readFileSync(path.resolve('src/components/desktop/ProfileDropdown.tsx'), 'utf8');
   const mobileLayoutSource = fs.readFileSync(path.resolve('src/components/mobile/MobileLayout.tsx'), 'utf8');
@@ -16,7 +16,7 @@ describe('v173: Guest Mode & Cross-Device Conflict-Free Synchronization', () => 
     const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F1E6}-\u{1F1FF}]/u;
     assert.strictEqual(emojiRegex.test(spotifreeAuthSource), false, 'spotifreeAuth must not contain emojis');
     assert.strictEqual(emojiRegex.test(useSpotifyDataSource), false, 'useSpotifyDataStore must not contain emojis');
-    assert.strictEqual(emojiRegex.test(loginModalSource), false, 'LoginModal must not contain emojis');
+    assert.strictEqual(emojiRegex.test(desktopHomeViewSource), false, 'DesktopHomeView must not contain emojis');
     assert.strictEqual(emojiRegex.test(desktopTopNavSource), false, 'DesktopTopNav must not contain emojis');
     assert.strictEqual(emojiRegex.test(profileDropdownSource), false, 'ProfileDropdown must not contain emojis');
     assert.strictEqual(emojiRegex.test(mobileLayoutSource), false, 'MobileLayout must not contain emojis');
@@ -103,18 +103,18 @@ describe('v173: Guest Mode & Cross-Device Conflict-Free Synchronization', () => 
     );
   });
 
-  it('4. Guest Mode: LoginModal displays Spotify-styled Continuar como invitado', () => {
+  it('4. Guest Mode: DesktopHomeView displays Spotify white pill Entrar como invitado below green button', () => {
     assert.ok(
-      loginModalSource.includes('Continuar como invitado'),
-      'LoginModal must contain Continuar como invitado button'
+      desktopHomeViewSource.includes('Entrar como invitado'),
+      'DesktopHomeView must contain Entrar como invitado button'
     );
     assert.ok(
-      loginModalSource.includes('loginAsGuest'),
-      'LoginModal must call loginAsGuest'
+      desktopHomeViewSource.includes('loginAsGuest'),
+      'DesktopHomeView must call loginAsGuest'
     );
     assert.ok(
-      loginModalSource.includes('Prueba toda la música y funciones en este dispositivo sin crear cuenta.'),
-      'LoginModal must provide helpful subtext'
+      desktopHomeViewSource.includes('bg-white'),
+      'DesktopHomeView guest button must be white styled like login button'
     );
   });
 
@@ -147,8 +147,8 @@ describe('v173: Guest Mode & Cross-Device Conflict-Free Synchronization', () => 
       'Must notify user that guest data has synchronized with their new cloud account'
     );
     assert.ok(
-      mobileLayoutSource.includes('Continuar como invitado'),
-      'MobileLayout unauthenticated view must offer Continuar como invitado'
+      mobileLayoutSource.includes('Entrar como invitado'),
+      'MobileLayout unauthenticated view must offer Entrar como invitado'
     );
   });
 });
