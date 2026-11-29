@@ -28,7 +28,7 @@ startSettingsSync();
 window.addEventListener(SETTINGS_SYNCED_EVENT, (e) => {
   const v = ((e as CustomEvent).detail || {}) as Record<string, string | null>;
   const lang = v.spotifree_language;
-  if (lang === 'en' || lang === 'es') useLanguageStore.getState().setLanguage(lang);
+  if (lang === 'en' || lang === 'es' || lang === 'fr') useLanguageStore.getState().setLanguage(lang);
   window.dispatchEvent(new Event(EQ_CHANGED_EVENT));
 });
 

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type Language = 'es' | 'en';
+export type Language = 'es' | 'en' | 'fr';
 
 export const TRANSLATIONS = {
   es: {
@@ -159,6 +159,84 @@ export const TRANSLATIONS = {
     musicVideos: 'Music videos',
     canvas: 'Canvas',
   },
+  fr: {
+    // Navigation
+    home: 'Accueil',
+    search: 'Rechercher',
+    library: 'Votre bibliothèque',
+    create: 'Créer',
+    recents: 'Récents',
+    playlists: 'Playlists',
+    artists: 'Artistes',
+    albums: 'Albums',
+    downloaded: 'Téléchargé',
+    downloads: 'Téléchargements',
+    settings: 'Paramètres',
+    profile: 'Profil',
+    logout: 'Déconnexion',
+    login: 'Se connecter',
+    back: 'Retour',
+    all: 'Tout',
+    music: 'Musique',
+
+    // Library
+    likedSongs: 'Titres likés',
+    likedSongsSubtitle: 'Playlist • {count} titres',
+    playlist: 'Playlist',
+    artist: 'Artiste',
+    album: 'Album',
+    folder: 'Dossier',
+    searchInLibrary: 'Rechercher dans votre bibliothèque',
+    addToLibrary: 'Ajouter à votre bibliothèque',
+    importMusicTitle: 'Importez votre musique depuis d\'autres applications',
+    importMusicSubtitle: 'Importez vos playlists, titres et artistes.',
+    importLibraryBtn: 'Importer la bibliothèque',
+    deleteFromLibrary: 'Supprimer de votre bibliothèque',
+    editPlaylist: 'Modifier la playlist',
+    share: 'Partager',
+    confirmDelete: 'Voulez-vous vraiment supprimer cette playlist ?',
+    deletedFromLibraryToast: 'Supprimé de votre bibliothèque',
+
+    // DJ & Player
+    djTitle: 'DJ',
+    djMadeForYou: 'Playlist • Fait pour vous',
+    djQueue: 'File d\'attente DJ',
+    djSessionLive: 'Session en direct',
+    djQueueSongs: 'File d\'attente DJ • {count} titres',
+    djListening: 'À l\'écoute...',
+    djVoiceSelectorTitle: 'Voix du DJ IA',
+    djVoiceSelectorSubtitle: 'Choisissez la personnalité et le modèle vocal que votre DJ personnel utilisera pour présenter vos sessions.',
+    testVoice: 'Tester la voix',
+    speaking: 'En train de parler...',
+    askDJPlaceholder: 'Demandez ce que vous souhaitez écouter : genres, ambiances ou artistes.',
+    djThinking: 'Préparation du mix...',
+    nowPlaying: 'En cours de lecture',
+    queue: 'File d\'attente',
+    lyrics: 'Paroles',
+    officialVideo: 'Clip officiel',
+    addToPlaylist: 'Ajouter à la playlist',
+    newPlaylist: 'Nouvelle playlist',
+    done: 'Terminé',
+    savedToPlaylists: 'Enregistré dans vos playlists',
+    removedFromPlaylists: 'Supprimé de vos playlists',
+
+    // Settings
+    languageTitle: 'Langue',
+    languageSubtitle: 'Choisissez votre langue préférée pour l\'interface.',
+    storageTitle: 'Stockage et Cache',
+    storageSubtitle: 'Titres mis en cache et pochettes enregistrées.',
+    clearCache: 'Vider le cache',
+    cacheCleared: 'Cache vidé !',
+    playbackTitle: 'Lecture',
+    normalizeVolume: 'Normaliser le volume',
+    normalizeVolumeSubtitle: 'Applique le même niveau sonore à tous les titres.',
+    gaplessPlayback: 'Lecture en continu',
+    gaplessSubtitle: 'Transition continue sans silence entre les morceaux.',
+    crossfade: 'Fondu enchaîné',
+    equalizer: 'Égaliseur audio',
+    musicVideos: 'Clips musicaux',
+    canvas: 'Canvas',
+  },
 } as const;
 
 export type TranslationKey = keyof typeof TRANSLATIONS.es;
@@ -202,16 +280,47 @@ export const SPANISH_TIMEZONES = [
   'Africa/Malabo',
 ];
 
+export const FRENCH_TIMEZONES = [
+  'Europe/Paris',
+  'Europe/Brussels',
+  'Europe/Monaco',
+  'Europe/Luxembourg',
+  'Europe/Zurich',
+  'Africa/Dakar',
+  'Africa/Abidjan',
+  'Africa/Casablanca',
+  'America/Montreal',
+  'America/Toronto',
+  'Indian/Reunion',
+  'Pacific/Noumea',
+  'Pacific/Tahiti',
+  'America/Guadeloupe',
+  'America/Martinique',
+  'America/Cayenne',
+];
+
 export function isSpanishTimeZone(tz?: string): boolean {
   if (!tz) return false;
   const lower = tz.toLowerCase();
   return SPANISH_TIMEZONES.some((stz) => lower.startsWith(stz.toLowerCase()));
 }
 
+export function isFrenchTimeZone(tz?: string): boolean {
+  if (!tz) return false;
+  const lower = tz.toLowerCase();
+  return FRENCH_TIMEZONES.some((ftz) => lower.startsWith(ftz.toLowerCase()));
+}
+
 export function isSpanishLocale(localeStr?: string): boolean {
   if (!localeStr) return false;
   const clean = localeStr.trim().toLowerCase();
   return clean === 'es' || clean.startsWith('es-') || clean.startsWith('es_');
+}
+
+export function isFrenchLocale(localeStr?: string): boolean {
+  if (!localeStr) return false;
+  const clean = localeStr.trim().toLowerCase();
+  return clean === 'fr' || clean.startsWith('fr-') || clean.startsWith('fr_');
 }
 
 export function detectUserLanguage(): Language {
@@ -222,8 +331,10 @@ export function detectUserLanguage(): Language {
     const isManual = window.localStorage.getItem('spotifree_language_manual') === 'true';
     if (isManual) {
       const saved = window.localStorage.getItem('spotifree_language');
-      if (saved === 'en' || saved === 'es') return saved;
+      if (saved === 'en' || saved === 'es' || saved === 'fr') return saved;
       if (saved && saved.startsWith('en')) return 'en';
+      if (saved && saved.startsWith('fr')) return 'fr';
+      if (saved && saved.startsWith('es')) return 'es';
     }
   } catch {}
 
@@ -247,6 +358,14 @@ export function detectUserLanguage(): Language {
   try {
     userTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
   } catch {}
+
+  const inFrenchZone = isFrenchTimeZone(userTimeZone);
+  const speaksFrench = allLanguages.some((l) => isFrenchLocale(l));
+
+  // If user speaks French or resides in a French zone:
+  if (isFrenchLocale(primaryLang) || inFrenchZone || speaksFrench) {
+    return 'fr';
+  }
 
   const inSpanishZone = isSpanishTimeZone(userTimeZone);
   const speaksSpanish = allLanguages.some((l) => isSpanishLocale(l));
@@ -300,7 +419,7 @@ export function initAutoLanguageDetection(): void {
       } catch {}
 
       const current = useLanguageStore.getState().language;
-      const target: Language = data.detectedLanguage === 'es' ? 'es' : 'en';
+      const target: Language = data.detectedLanguage === 'es' ? 'es' : data.detectedLanguage === 'fr' ? 'fr' : 'en';
       if (current !== target) {
         useLanguageStore.getState().setLanguage(target, false);
       }

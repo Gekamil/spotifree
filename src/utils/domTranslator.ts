@@ -1,53 +1,61 @@
 /**
- * Live interface translation.
+ * Live interface translation for English and French.
  *
- * Most of the UI was written with the Spanish text inline, so instead of threading `t()`
- * through ~90 components, this module watches the rendered DOM and swaps every known
- * Spanish UI text (text nodes + placeholder/title/aria-label) for its English version
- * while the language is English. It remembers the original text of every node, so going
- * back to Spanish restores it, and whatever React renders later is translated as it lands.
+ * Watches the rendered DOM and swaps every known Spanish UI text
+ * (text nodes + placeholder/title/aria-label) for its English or French version.
+ * It remembers the original text of every node, so going back to Spanish restores it,
+ * and whatever React renders later is translated as it lands.
  *
- * Only exact UI phrases from the dictionary (and a few number patterns) are touched: song
- * titles, artists, lyrics and the user's own playlist names are left as they are. Elements
- * (or ancestors) with translate="no" / class "notranslate" are skipped.
+ * Only exact UI phrases from the dictionary (and a few number patterns) are touched:
+ * song titles, artists, lyrics and the user's own playlist names are left as they are.
+ * Elements with translate="no" or class "notranslate" are skipped.
  */
 import { EN_DICTIONARY } from './i18nDictionary';
 import { EN_DICTIONARY_EXTRA } from './i18nDictionaryExtra';
+import { FR_DICTIONARY } from './i18nDictionaryFr';
 import { TRANSLATIONS, useLanguageStore, type Language } from './i18n';
 
 type Pattern = { re: RegExp; to: string };
 
-const exact = new Map<string, string>();
-const patterns: Pattern[] = [];
+const exactEn = new Map<string, string>();
+const patternsEn: Pattern[] = [];
+const exactFr = new Map<string, string>();
+const patternsFr: Pattern[] = [];
 let built = false;
 
 function escapeRe(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function addEntry(es: string, en: string) {
+function addEntry(map: Map<string, string>, list: Pattern[], es: string, target: string) {
   const k = es.replace(/\s+/g, ' ').trim();
-  if (!k || !en) return;
+  if (!k || !target) return;
   if (/\{\d\}/.test(k)) {
     const re = new RegExp('^' + escapeRe(k).replace(/\\\{(\d)\\\}/g, '(.+?)') + '$');
-    // placeholders appear in order {0},{1}...; map group i -> {i}
-    patterns.push({ re, to: en });
-  } else if (!exact.has(k)) {
-    exact.set(k, en);
+    list.push({ re, to: target });
+  } else if (!map.has(k)) {
+    map.set(k, target);
   }
 }
 
 function build() {
   if (built) return;
   built = true;
-  for (const [es, en] of Object.entries(EN_DICTIONARY)) addEntry(es, en);
-  for (const [es, en] of Object.entries(EN_DICTIONARY_EXTRA)) addEntry(es, en);
-  // Keys of the small i18n table too (same texts, used by t())
-  const es = TRANSLATIONS.es as Record<string, string>;
-  const en = TRANSLATIONS.en as Record<string, string>;
-  for (const k of Object.keys(es)) if (en[k]) addEntry(es[k], en[k]);
-  // Generic number / time patterns
-  patterns.push(
+
+  // English dictionary
+  for (const [es, en] of Object.entries(EN_DICTIONARY)) addEntry(exactEn, patternsEn, es, en);
+  for (const [es, en] of Object.entries(EN_DICTIONARY_EXTRA)) addEntry(exactEn, patternsEn, es, en);
+  const esObj = TRANSLATIONS.es as Record<string, string>;
+  const enObj = TRANSLATIONS.en as Record<string, string>;
+  for (const k of Object.keys(esObj)) if (enObj[k]) addEntry(exactEn, patternsEn, esObj[k], enObj[k]);
+
+  // French dictionary
+  for (const [es, fr] of Object.entries(FR_DICTIONARY)) addEntry(exactFr, patternsFr, es, fr);
+  const frObj = TRANSLATIONS.fr as Record<string, string>;
+  for (const k of Object.keys(esObj)) if (frObj[k]) addEntry(exactFr, patternsFr, esObj[k], frObj[k]);
+
+  // English number & time patterns
+  patternsEn.push(
     { re: /^(\d[\d.,]*) canciones$/, to: '{0} songs' },
     { re: /^(\d[\d.,]*) canción$/, to: '{0} song' },
     { re: /^(\d[\d.,]*) canciones, (.+)$/, to: '{0} songs, {1}' },
@@ -76,6 +84,37 @@ function build() {
     { re: /^(\d[\d.,]*) álbumes$/i, to: '{0} albums' },
     { re: /^(\d[\d.,]*) álbum$/i, to: '{0} album' },
   );
+
+  // French number & time patterns
+  patternsFr.push(
+    { re: /^(\d[\d.,]*) canciones$/, to: '{0} titres' },
+    { re: /^(\d[\d.,]*) canción$/, to: '{0} titre' },
+    { re: /^(\d[\d.,]*) canciones, (.+)$/, to: '{0} titres, {1}' },
+    { re: /^(\d[\d.,]*) oyentes mensuales$/, to: '{0} auditeurs mensuels' },
+    { re: /^(\d[\d.,]*) seguidores$/, to: '{0} abonnés' },
+    { re: /^(\d[\d.,]*) me gusta$/i, to: '{0} j\'aime' },
+    { re: /^(\d+) h (\d+) min$/, to: '{0} h {1} min' },
+    { re: /^(\d+) min (\d+) s$/, to: '{0} min {1} s' },
+    { re: /^aprox\. (.+)$/, to: 'environ {0}' },
+    { re: /^(.+) ocupados en «(.+)»$/, to: '{0} occupés dans «{1}»' },
+    { re: /^Hace (\d+) (minutos?|horas?|días?|semanas?|meses|mes)$/i, to: 'Il y a {0} {1}' },
+    { re: /^hace (\d+) (minutos?|horas?|días?|semanas?|meses|mes)$/i, to: 'il y a {0} {1}' },
+    { re: /^(\d+) (minutos?|horas?|días?|semanas?) restantes?$/, to: '{0} {1} restant(s)' },
+    { re: /^(\d[\d.,]*) listas públicas$/i, to: '{0} playlists publiques' },
+    { re: /^(\d[\d.,]*) lista pública$/i, to: '{0} playlist publique' },
+    { re: /^(\d[\d.,]*) horas escuchadas$/i, to: '{0} heures écoutées' },
+    { re: /^(\d[\d.,]*) hora escuchada$/i, to: '{0} heure écoutée' },
+    { re: /^(\d[\d.,]*) min escuchados$/i, to: '{0} min écoutées' },
+    { re: /^(\d[\d.,]*) min escuchado$/i, to: '{0} min écoutée' },
+    { re: /^(\d[\d.,]*) participantes$/i, to: '{0} participants' },
+    { re: /^(\d[\d.,]*) participante$/i, to: '{0} participant' },
+    { re: /^y (\d[\d.,]*) canciones más$/i, to: 'et {0} titres de plus' },
+    { re: /^y (\d[\d.,]*) canción más$/i, to: 'et {0} titre de plus' },
+    { re: /^(\d[\d.,]*) artistas$/i, to: '{0} artistes' },
+    { re: /^(\d[\d.,]*) artista$/i, to: '{0} artiste' },
+    { re: /^(\d[\d.,]*) álbumes$/i, to: '{0} albums' },
+    { re: /^(\d[\d.,]*) álbum$/i, to: '{0} album' },
+  );
 }
 
 const UNIT_EN: Record<string, string> = {
@@ -83,35 +122,46 @@ const UNIT_EN: Record<string, string> = {
   semana: 'week', semanas: 'weeks', mes: 'month', meses: 'months',
 };
 
-/** English for a Spanish UI string, or null when it is not a known UI text. */
-export function translateToEnglish(text: string): string | null {
+const UNIT_FR: Record<string, string> = {
+  minuto: 'minute', minutos: 'minutes', hora: 'heure', horas: 'heures', día: 'jour', días: 'jours',
+  semana: 'semaine', semanas: 'semaines', mes: 'mois', meses: 'mois',
+};
+
+/** Translates a Spanish UI string to English or French, or returns null when not matched. */
+export function translateText(text: string, targetLang: 'en' | 'fr'): string | null {
   build();
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
   if (!m) return null;
   const core = m[2].replace(/\s+/g, ' ');
   if (!core || core.length > 400 || !/[A-Za-zÁÉÍÓÚáéíóúñÑ]/.test(core)) return null;
-  let out = exact.get(core);
+
+  const exactMap = targetLang === 'fr' ? exactFr : exactEn;
+  const patternList = targetLang === 'fr' ? patternsFr : patternsEn;
+  const unitMap = targetLang === 'fr' ? UNIT_FR : UNIT_EN;
+
+  let out = exactMap.get(core);
   if (out === undefined) {
-    for (const p of patterns) {
+    for (const p of patternList) {
       const mm = p.re.exec(core);
       if (!mm) continue;
       out = p.to.replace(/\{(\d)\}/g, (_, i) => {
         const v = mm[Number(i) + 1] ?? '';
-        const unit = UNIT_EN[v.toLowerCase()];
+        const unit = unitMap[v.toLowerCase()];
         if (unit) return unit;
-        return exact.get(v) ?? v;
+        return exactMap.get(v) ?? v;
       });
       break;
     }
   }
+
   if (out === undefined) {
-    // Composite labels ("Playlist • 12 canciones", "Lista • Hecha para Ana"): translate each part
+    // Composite labels ("Playlist • 12 canciones", "Lista • Hecha para Ana")
     for (const sep of [' • ', ' · ', ' | ']) {
       if (!core.includes(sep)) continue;
       const parts = core.split(sep);
       let changed = false;
       const tr = parts.map((p) => {
-        const t = translateToEnglish(p);
+        const t = translateText(p, targetLang);
         if (t !== null && t !== p) {
           changed = true;
           return t;
@@ -124,8 +174,17 @@ export function translateToEnglish(text: string): string | null {
       }
     }
   }
+
   if (out === undefined) return null;
   return m[1] + out + m[3];
+}
+
+export function translateToEnglish(text: string): string | null {
+  return translateText(text, 'en');
+}
+
+export function translateToFrench(text: string): string | null {
+  return translateText(text, 'fr');
 }
 
 // ---------------------------------------------------------------------------
@@ -151,14 +210,15 @@ function skipElement(el: Element | null): boolean {
 }
 
 function processText(n: Text) {
-  if (lang !== 'en') return;
+  if (lang === 'es') return;
   const cur = n.data;
   if (textSet.get(n) === cur) return; // our own write
-  textOrig.set(n, cur);
+  if (!textOrig.has(n)) {
+    textOrig.set(n, cur);
+  }
   textSet.delete(n);
-  if (lang !== 'en') return;
   if (skipElement(n.parentElement)) return;
-  const tr = translateToEnglish(cur);
+  const tr = translateText(textOrig.get(n) || cur, lang as 'en' | 'fr');
   if (tr !== null && tr !== cur) {
     textSet.set(n, tr);
     n.data = tr;
@@ -166,7 +226,7 @@ function processText(n: Text) {
 }
 
 function processAttrs(el: Element) {
-  if (lang !== 'en') return;
+  if (lang === 'es') return;
   for (const a of ATTRS) {
     const cur = el.getAttribute(a);
     if (cur === null) continue;
@@ -174,10 +234,12 @@ function processAttrs(el: Element) {
     if (set?.get(a) === cur) continue;
     let orig = attrOrig.get(el);
     if (!orig) attrOrig.set(el, (orig = new Map()));
-    orig.set(a, cur);
+    if (!orig.has(a)) {
+      orig.set(a, cur);
+    }
     set?.delete(a);
-    if (lang !== 'en' || skipElement(el)) continue;
-    const tr = translateToEnglish(cur);
+    if (skipElement(el)) continue;
+    const tr = translateText(orig.get(a) || cur, lang as 'en' | 'fr');
     if (tr !== null && tr !== cur) {
       let s = attrSet.get(el);
       if (!s) attrSet.set(el, (s = new Map()));
@@ -229,8 +291,8 @@ function restoreAll() {
 
 function applyTitle() {
   if (originalTitle === null) originalTitle = document.title;
-  if (lang === 'en') {
-    const tr = translateToEnglish(document.title);
+  if (lang === 'en' || lang === 'fr') {
+    const tr = translateText(originalTitle, lang);
     if (tr) document.title = tr;
   } else if (originalTitle) {
     document.title = originalTitle;
@@ -239,10 +301,12 @@ function applyTitle() {
 
 function setLanguage(next: Language) {
   if (next === lang) return;
+  restoreAll();
   lang = next;
   document.documentElement.lang = next;
-  if (next === 'en') walk(document.body);
-  else restoreAll();
+  if (next === 'en' || next === 'fr') {
+    walk(document.body);
+  }
   applyTitle();
 }
 

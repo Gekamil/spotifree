@@ -231,6 +231,8 @@ export const DesktopSettingsView: React.FC = () => {
   const handleLanguageSelect = (val: string) => {
     if (val.startsWith('en')) {
       setLanguage('en');
+    } else if (val.startsWith('fr')) {
+      setLanguage('fr');
     } else {
       setLanguage('es');
     }
@@ -417,14 +419,9 @@ export const DesktopSettingsView: React.FC = () => {
   };
 
   const LANGUAGE_OPTIONS = [
-    { value: 'es-ES', label: 'Español de España (European Spanish)' },
-    { value: 'en-US', label: 'English (English)' },
-    { value: 'es-419', label: 'Español de Latinoamérica (Latin American)' },
-    { value: 'fr-FR', label: 'Français (French)' },
-    { value: 'de-DE', label: 'Deutsch (German)' },
-    { value: 'it-IT', label: 'Italiano (Italian)' },
-    { value: 'pt-BR', label: 'Português do Brasil (Brazilian Portuguese)' },
-    { value: 'ja-JP', label: '日本語 (Japanese)' },
+    { value: 'es', label: 'Español' },
+    { value: 'en', label: 'English' },
+    { value: 'fr', label: 'Français' },
   ];
 
   const isGuestInSession = useSharedSessionStore((s) => s.isInSession && !s.isHost);
@@ -477,7 +474,7 @@ export const DesktopSettingsView: React.FC = () => {
             <span className="text-sm font-semibold text-white">Cookie de sesión (sp_dc)</span>
             {savedSpotifyCookieSuccess && (
               <span className="text-xs font-bold text-[#1ed760] animate-in fade-in">
-                ✓ Guardada
+                Guardada
               </span>
             )}
           </div>
@@ -533,7 +530,7 @@ export const DesktopSettingsView: React.FC = () => {
               className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all shadow active:scale-95 cursor-pointer shrink-0 flex items-center gap-1.5"
               title="Copiar cookie sp_dc"
             >
-              <span>{copiedCookie ? '✓ Copiada' : 'Copiar'}</span>
+              <span>{copiedCookie ? 'Copiada' : 'Copiar'}</span>
             </button>
           )}
           <button
@@ -676,10 +673,10 @@ export const DesktopSettingsView: React.FC = () => {
           </p>
         </div>
         <SpotifyCustomSelect
-          value={language === 'en' ? 'en-US' : 'es-ES'}
+          value={language}
           options={LANGUAGE_OPTIONS}
           onChange={handleLanguageSelect}
-          minWidth="250px"
+          minWidth="220px"
         />
       </div>
 
@@ -1102,7 +1099,7 @@ export const DesktopSettingsView: React.FC = () => {
           onClick={handleClearCache}
           className="px-5 py-2 rounded-full border border-[#727272] hover:border-white text-xs font-bold text-white hover:scale-104 active:scale-95 transition-all cursor-pointer shrink-0"
         >
-          {cacheCleared ? (language === 'en' ? '✓ Cache cleared!' : '¡Caché borrada!') : (language === 'en' ? 'Clear cache' : 'Borrar caché')}
+          {cacheCleared ? (language === 'en' ? 'Cache cleared!' : language === 'fr' ? 'Cache vidé !' : '¡Caché borrada!') : (language === 'en' ? 'Clear cache' : language === 'fr' ? 'Vider le cache' : 'Borrar caché')}
         </button>
       </div>
     </div>

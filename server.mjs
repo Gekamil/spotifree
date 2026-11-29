@@ -185,14 +185,27 @@ const server = http.createServer(async (req, res) => {
     ).toString().toUpperCase();
 
     const acceptLang = (req.headers['accept-language'] || '').toLowerCase();
+    const frenchCountries = [
+      'FR', 'BE', 'MC', 'LU', 'CH', 'CA', 'SN', 'CI', 'CD', 'MG', 'CM',
+      'BF', 'NE', 'ML', 'RW', 'TD', 'GN', 'BI', 'BJ', 'TG', 'CF', 'CG',
+      'GA', 'DJ', 'KM', 'GQ', 'SC', 'VU', 'HT'
+    ];
     const spanishCountries = [
       'ES', 'MX', 'AR', 'CO', 'CL', 'PE', 'VE', 'EC', 'GT', 'CU',
       'BO', 'DO', 'HN', 'PY', 'SV', 'NI', 'CR', 'PA', 'UY', 'PR', 'GQ'
     ];
 
+    const isFrenchCountry = frenchCountries.includes(country);
+    const isFrenchLanguage = acceptLang.startsWith('fr') || /\bfr[-,;]/.test(acceptLang);
     const isSpanishCountry = spanishCountries.includes(country);
     const isSpanishLanguage = acceptLang.startsWith('es') || /\bes[-,;]/.test(acceptLang);
-    const detectedLanguage = isSpanishCountry || isSpanishLanguage ? 'es' : 'en';
+
+    let detectedLanguage = 'en';
+    if (isFrenchCountry || isFrenchLanguage) {
+      detectedLanguage = 'fr';
+    } else if (isSpanishCountry || isSpanishLanguage) {
+      detectedLanguage = 'es';
+    }
 
     res.setHeader('Content-Type', 'application/json');
     res.statusCode = 200;

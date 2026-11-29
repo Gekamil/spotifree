@@ -78,13 +78,17 @@ describe('Spotifree: Auto Location and Language Detection', () => {
     assert.equal(isSpanishLocaleSim('ja'), false);
   });
 
-  it('3. detectUserLanguage sets Spanish for Spanish location or language, and English for international users', () => {
+  it('3. detectUserLanguage sets Spanish for Spanish users, French for French users, and English for international users', () => {
     const detectSim = ({ tz, navLangs, manual, saved }) => {
-      if (manual && (saved === 'en' || saved === 'es')) return saved;
+      if (manual && (saved === 'en' || saved === 'es' || saved === 'fr')) return saved;
 
       const primary = (navLangs && navLangs[0]) || '';
       const inSpanishZone = [
         'Europe/Madrid', 'America/Mexico_City', 'America/Bogota', 'America/Buenos_Aires'
+      ].some((s) => (tz || '').toLowerCase().startsWith(s.toLowerCase()));
+
+      const inFrenchZone = [
+        'Europe/Paris', 'Europe/Brussels', 'America/Montreal'
       ].some((s) => (tz || '').toLowerCase().startsWith(s.toLowerCase()));
 
       const isSpanishLocaleSim = (loc) => {
@@ -93,8 +97,18 @@ describe('Spotifree: Auto Location and Language Detection', () => {
         return clean === 'es' || clean.startsWith('es-') || clean.startsWith('es_');
       };
 
-      const speaksSpanish = (navLangs || []).some((l) => isSpanishLocaleSim(l));
+      const isFrenchLocaleSim = (loc) => {
+        if (!loc) return false;
+        const clean = loc.trim().toLowerCase();
+        return clean === 'fr' || clean.startsWith('fr-') || clean.startsWith('fr_');
+      };
 
+      const speaksFrench = (navLangs || []).some((l) => isFrenchLocaleSim(l));
+      if (isFrenchLocaleSim(primary) || inFrenchZone || speaksFrench) {
+        return 'fr';
+      }
+
+      const speaksSpanish = (navLangs || []).some((l) => isSpanishLocaleSim(l));
       if (inSpanishZone || isSpanishLocaleSim(primary) || speaksSpanish) {
         return 'es';
       }
@@ -111,7 +125,7 @@ describe('Spotifree: Auto Location and Language Detection', () => {
     assert.equal(detectSim({ tz: 'Europe/Berlin', navLangs: ['de-DE', 'de', 'en'], manual: false }), 'en');
 
     // User in France with French browser
-    assert.equal(detectSim({ tz: 'Europe/Paris', navLangs: ['fr-FR', 'fr'], manual: false }), 'en');
+    assert.equal(detectSim({ tz: 'Europe/Paris', navLangs: ['fr-FR', 'fr'], manual: false }), 'fr');
 
     // User in Spain with Spanish browser
     assert.equal(detectSim({ tz: 'Europe/Madrid', navLangs: ['es-ES', 'es'], manual: false }), 'es');
@@ -125,6 +139,7 @@ describe('Spotifree: Auto Location and Language Detection', () => {
     // Manual user override takes precedence over location
     assert.equal(detectSim({ tz: 'Europe/Madrid', navLangs: ['es-ES'], manual: true, saved: 'en' }), 'en');
     assert.equal(detectSim({ tz: 'America/New_York', navLangs: ['en-US'], manual: true, saved: 'es' }), 'es');
+    assert.equal(detectSim({ tz: 'Europe/Paris', navLangs: ['fr-FR'], manual: true, saved: 'fr' }), 'fr');
   });
 
   it('4. server.mjs exposes /api/locale endpoint with geo header detection', () => {

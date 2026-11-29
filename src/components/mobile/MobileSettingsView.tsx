@@ -395,6 +395,15 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
               >
                 English
               </button>
+              <button
+                type="button"
+                onClick={() => setLanguage('fr')}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                  language === 'fr' ? 'bg-[#1ed760] text-black shadow-md' : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                Français
+              </button>
             </div>
           </div>
         </div>
