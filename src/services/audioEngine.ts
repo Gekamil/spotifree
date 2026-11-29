@@ -147,7 +147,44 @@ export function getSourceOverride(trackId?: string | null): string | null {
   const id = trackId.replace(/^spotify:track:/i, '');
   return readOverrides()[id] || null;
 }
-export function setSourceOverride(trackId: string, videoId: string | null) {
+export async function saveCommunitySource(
+  trackId: string,
+  videoId: string | null,
+  query?: string,
+  meta?: { manual?: boolean; title?: string; artist?: string }
+): Promise<boolean> {
+  if (!videoId || typeof window === 'undefined') return false;
+  try {
+    const cleanId = trackId.replace(/^spotify:track:/i, '').trim();
+    const params = new URLSearchParams({
+      action: 'set-override',
+      trackId: cleanId,
+      videoId,
+      source: meta?.manual ? 'manual' : 'auto',
+    });
+    if (query) params.set('q', query);
+    if (meta?.title) params.set('title', meta.title);
+    if (meta?.artist) params.set('artist', meta.artist);
+
+    fetch(`${API_BASE}/api/audio?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trackId: cleanId,
+        videoId,
+        query,
+        title: meta?.title || '',
+        artist: meta?.artist || '',
+        source: meta?.manual ? 'manual' : 'auto',
+      }),
+    }).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function setSourceOverride(trackId: string, videoId: string | null, query?: string) {
   if (typeof window === 'undefined') return;
   const id = trackId.replace(/^spotify:track:/i, '');
   const all = readOverrides();
@@ -158,6 +195,9 @@ export function setSourceOverride(trackId: string, videoId: string | null) {
   try {
     window.localStorage.setItem(SOURCE_OVERRIDE_KEY, JSON.stringify(all));
   } catch {}
+  if (videoId) {
+    void saveCommunitySource(id, videoId, query, { manual: true });
+  }
 }
 
 // Source the app switched to by itself for a song (the first one didn't match it): used again
@@ -174,7 +214,7 @@ export function getAutoSource(trackId?: string | null): string | null {
   if (!trackId || typeof window === 'undefined') return null;
   return readAutoSources()[trackId.replace(/^spotify:track:/i, '')] || null;
 }
-export function setAutoSource(trackId: string, videoId: string | null) {
+export function setAutoSource(trackId: string, videoId: string | null, query?: string) {
   if (typeof window === 'undefined') return;
   const id = trackId.replace(/^spotify:track:/i, '');
   const all = readAutoSources();
@@ -185,6 +225,9 @@ export function setAutoSource(trackId: string, videoId: string | null) {
   try {
     window.localStorage.setItem(AUTO_SOURCE_KEY, JSON.stringify(all));
   } catch {}
+  if (videoId) {
+    void saveCommunitySource(id, videoId, query, { manual: false });
+  }
 }
 
 function normWords(s: string): string[] {
@@ -3240,19 +3283,96 @@ class AudioEngine {
       // Remembered for this song: by hand as the user's choice, automatically as the app's own choice
       // (the automatic one used to be only in the search cache, which other lookups could replace,
       // so the wrong audio came back the next time the song played)
-      if (opts.manual) setSourceOverride(trackId, target);
-      else setAutoSource(trackId, target);
+      if (opts.manual) setSourceOverride(trackId, target, query);
+      else setAutoSource(trackId, target, query);
       persistVideoId(query, target);
       this.verifiedSources.add(`${trackId}|${target}`);
       console.info(`[AudioEngine] Audio source -> ${target}${opts.reason ? ` (${opts.reason})` : ''}`);
 
+      void saveCommunitySource(trackId, target, query, {
+        manual: Boolean(opts.manual),
+        title: track.name,
+        artist: track.artists?.[0]?.name || '',
+      });
+
       if (this.isCrossfading) this.resetTransitionState();
       this.preloadedNext = null;
       const pos = Math.max(0, (usePlayerStore.getState().progressMs || 0) / 1000);
-      const wasPlaying = usePlayerStore.getState().isPlaying;
+      const shouldPlay = !this.isExplicitlyPaused;
+      const isHtml5Target =
+        target === 'offline' ||
+        target.startsWith('sc:') ||
+        target.startsWith('sc-') ||
+        target.startsWith('mono:') ||
+        target.startsWith('dsp:') ||
+        target.startsWith('http://') ||
+        target.startsWith('https://');
+
+      if (isHtml5Target) {
+        for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
+        const normId = target.startsWith('dsp:')
+          ? target.slice(4)
+          : target.startsWith('mono:')
+          ? target.slice(5)
+          : target.startsWith('sc-')
+          ? `sc:${target.slice(3)}`
+          : target;
+        const streamUrl = target === 'offline'
+          ? await this.resolveOfflinePlaybackUrl(track)
+          : this.buildStreamUrl(track, query, normId);
+
+        this.resetKaraokeForTrack(trackId);
+        this.activeEngine = 'html5';
+        this.currentVideoId = target === 'offline' ? null : target;
+        this.currentTrackId = trackId;
+        this.currentTrackQuery = query;
+        this.lastTrackStartTime = Date.now();
+        this.html5LastSec = pos;
+        this.html5LastAdvanceTime = Date.now();
+        this.html5StuckAttempts = 0;
+        const { isMuted } = usePlayerStore.getState();
+        this.audio.muted = isMuted;
+        this.audio.volume = isMuted ? 0 : this.getEffectiveVolume();
+        if (streamUrl) {
+          this.setHtml5DeckSource(this.activeAudioIndex, streamUrl, pos > 2 ? pos : 0);
+          if (shouldPlay) {
+            try {
+              await this.audio.play();
+              usePlayerStore.setState({ isPlaying: true });
+              this.startProgressTicker();
+              this.startCarrier();
+            } catch (playErr) {
+              console.warn('[AudioEngine] HTML5 switchSource play error:', playErr);
+            }
+          }
+        }
+        setTimeout(() => this.preloadUpcomingTracks(), 1500);
+        return true;
+      }
+
       await this.ensureYouTubeReady();
       const p = this.ytPlayer;
-      if (!p || typeof p.loadVideoById !== 'function') return false;
+      if (!p || typeof p.loadVideoById !== 'function') {
+        const altUrl = this.buildStreamUrl(track, query, target);
+        if (altUrl) {
+          for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
+          this.activeEngine = 'html5';
+          this.currentVideoId = target;
+          this.currentTrackId = trackId;
+          this.currentTrackQuery = query;
+          this.audio.volume = this.getEffectiveVolume();
+          this.setHtml5DeckSource(this.activeAudioIndex, altUrl, pos > 2 ? pos : 0);
+          if (shouldPlay) {
+            await this.audio.play().catch(() => {});
+            usePlayerStore.setState({ isPlaying: true });
+            this.startProgressTicker();
+            this.startCarrier();
+          }
+          return true;
+        }
+        return false;
+      }
+
       for (const a of this.audios) this.silenceHtml5Deck(a, true);
       for (const op of this.ytPlayers) {
         if (op && op !== p) this.silenceYtDeck(op, true);
@@ -3269,12 +3389,40 @@ class AudioEngine {
       const { isMuted } = usePlayerStore.getState();
       if (typeof p.unMute === 'function') p.unMute();
       if (typeof p.setVolume === 'function') p.setVolume(isMuted ? 0 : Math.round(this.getEffectiveVolume() * 100));
-      if (wasPlaying) {
-        p.loadVideoById({ videoId: target, startSeconds: pos > 2 ? pos : 0 });
+
+      const safePos = pos > 2 ? pos : 0;
+      if (shouldPlay) {
+        p.loadVideoById({ videoId: target, startSeconds: safePos });
         p.playVideo();
+        usePlayerStore.setState({ isPlaying: true });
         this.startProgressTicker();
+        this.startCarrier();
       } else {
-        p.cueVideoById({ videoId: target, startSeconds: pos > 2 ? pos : 0 });
+        p.cueVideoById({ videoId: target, startSeconds: safePos });
+      }
+
+      // Vehicle & mobile stall watchdog: if YouTube deck does not start within 2500ms, rescue via HTML5 stream
+      if (shouldPlay) {
+        setTimeout(async () => {
+          if (this.playSequenceId !== switchSeq || this.currentTrackId !== trackId) return;
+          const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+          const ct = typeof p.getCurrentTime === 'function' ? p.getCurrentTime() : 0;
+          if (st !== 1 && ct < 0.1 && !this.isExplicitlyPaused) {
+            console.warn('[AudioEngine] Switched YouTube source stalled, rescuing via HTML5 stream');
+            this.failedVideoIds.add(target);
+            for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
+            this.activeEngine = 'html5';
+            const rescueUrl = this.buildStreamUrl(track, query, target);
+            this.audio.volume = this.getEffectiveVolume();
+            this.setHtml5DeckSource(this.activeAudioIndex, rescueUrl, safePos);
+            try {
+              await this.audio.play();
+              usePlayerStore.setState({ isPlaying: true });
+              this.startProgressTicker();
+              this.startCarrier();
+            } catch {}
+          }
+        }, 2500);
       }
       setTimeout(() => this.preloadUpcomingTracks(), 1500);
       return true;
@@ -3946,10 +4094,6 @@ class AudioEngine {
           (await this.resolveVideoId(query, track.id, track.name, artist)) ||
           '';
         this.karaokeState.originalSourceId = null;
-        if (this.secondaryYtPlayer) this.silenceYtDeck(this.secondaryYtPlayer, true);
-        if (this.secondaryAudio) this.silenceHtml5Deck(this.secondaryAudio, true);
-        this.secondaryKaraokeLoadedSource = null;
-        this.isSecondaryKaraokePreparing = false;
         if (restoreId && this.currentVideoId !== restoreId) {
           const ok = await this.seamlessAudioSourceSwap(restoreId, posSec, wasPlaying, track);
           if (!ok) {
@@ -4117,15 +4261,46 @@ class AudioEngine {
           secYt.setVolume(instVol);
         }
 
-        // At 100% full original vocals, silence secondary deck
-        if (clamped === 100 && typeof secYt.setVolume === 'function') {
-          secYt.setVolume(0);
-          try {
-            secYt.mute?.();
-            secYt.pauseVideo?.();
-          } catch {}
-          this.secondaryKaraokeLoadedSource = null;
-          this.isSecondaryKaraokePreparing = false;
+        // At 100% full original vocals, silence secondary deck and restore primary deck
+        if (clamped === 100) {
+          if (typeof activeYt.unMute === 'function') {
+            try { activeYt.unMute(); } catch {}
+          }
+          if (typeof activeYt.setVolume === 'function') {
+            activeYt.setVolume(Math.round(masterVol * 100));
+          }
+          if (this.ytPlayer && typeof this.ytPlayer.setVolume === 'function') {
+            this.ytPlayer.setVolume(Math.round(masterVol * 100));
+          }
+
+          if (secYt && typeof secYt.getCurrentTime === 'function' && typeof activeYt.seekTo === 'function') {
+            try {
+              const secTime = secYt.getCurrentTime();
+              const actTime = typeof activeYt.getCurrentTime === 'function' ? activeYt.getCurrentTime() : 0;
+              if (secTime > 0.5 && Math.abs(secTime - actTime) > 0.3) {
+                activeYt.seekTo(secTime, true);
+              }
+            } catch {}
+          }
+
+          if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused && typeof activeYt.playVideo === 'function') {
+            try {
+              const pState = typeof activeYt.getPlayerState === 'function' ? activeYt.getPlayerState() : -1;
+              if (pState !== 1) {
+                activeYt.playVideo();
+              }
+            } catch {}
+          }
+
+          if (typeof secYt.setVolume === 'function') {
+            secYt.setVolume(0);
+            try {
+              secYt.mute?.();
+              secYt.pauseVideo?.();
+            } catch {}
+            this.secondaryKaraokeLoadedSource = null;
+            this.isSecondaryKaraokePreparing = false;
+          }
         }
 
         // Debounced volume stabilization at 0%
@@ -4159,6 +4334,9 @@ class AudioEngine {
           for (const a of this.audios) this.silenceHtml5Deck(a, true);
           this.secondaryKaraokeLoadedSource = null;
           this.isSecondaryKaraokePreparing = false;
+          if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused && typeof activeYt.playVideo === 'function') {
+            try { activeYt.playVideo(); } catch {}
+          }
         }
       }
     }
@@ -4187,17 +4365,31 @@ class AudioEngine {
         this.audio.volume = masterVol * finalVocalRatio;
         this.secondaryAudio.volume = clamped === 100 ? 0 : masterVol * (clamped === 0 ? 1 : instRatio);
         if (clamped === 100) {
-          this.silenceHtml5Deck(this.secondaryAudio, true);
+          if (this.secondaryAudio) {
+            if (this.secondaryAudio.currentTime > 0.5 && Math.abs(this.audio.currentTime - this.secondaryAudio.currentTime) > 0.3) {
+              try { this.audio.currentTime = this.secondaryAudio.currentTime; } catch {}
+            }
+            this.silenceHtml5Deck(this.secondaryAudio, true);
+          }
           this.secondaryKaraokeLoadedSource = null;
           this.isSecondaryKaraokePreparing = false;
           this.audio.volume = masterVol;
+          this.audio.muted = false;
+          if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused && this.audio.paused) {
+            this.audio.play().catch(() => {});
+          }
         }
       } else {
         this.audio.volume = masterVol * (clamped === 0 ? 1 : finalVocalRatio);
-        if (clamped === 100 && this.secondaryAudio) {
-          this.silenceHtml5Deck(this.secondaryAudio, true);
+        if (clamped === 100) {
+          if (this.secondaryAudio) this.silenceHtml5Deck(this.secondaryAudio, true);
           this.secondaryKaraokeLoadedSource = null;
           this.isSecondaryKaraokePreparing = false;
+          this.audio.volume = masterVol;
+          this.audio.muted = false;
+          if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused && this.audio.paused) {
+            this.audio.play().catch(() => {});
+          }
         }
       }
     }
@@ -4245,6 +4437,14 @@ class AudioEngine {
         }
       }
     } catch {}
+
+    if (clamped === 100 && usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused) {
+      this.startProgressTicker();
+      this.startCarrier();
+      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+        try { navigator.mediaSession.playbackState = 'playing'; } catch {}
+      }
+    }
   }
 
   /**

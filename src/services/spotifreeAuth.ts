@@ -12,7 +12,14 @@ import {
   subscribeToUserDataFirestore,
   onFirebaseAuthStateChanged,
 } from './firebase';
-import { useSpotifyDataStore, slimPlaylistForStorage } from '../store/useSpotifyDataStore';
+import {
+  useSpotifyDataStore,
+  slimPlaylistForStorage,
+  getGuestPlaylists,
+  DEFAULT_SESSION_USER,
+  DEFAULT_PUBLIC_SHELVES,
+} from '../store/useSpotifyDataStore';
+import { useUIStore } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useStatsStore } from '../store/useStatsStore';
 import { useLabsStore } from './labsService';
@@ -91,6 +98,46 @@ export function getSavedSpotifreeAccount(): SpotifreeAccount | null {
   return null;
 }
 
+export function isGuestSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('spotifree_is_guest') === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function loginAsGuest(): void {
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem('spotify_logged_out');
+    window.localStorage.setItem('spotifree_active_user_id', 'guest');
+    window.localStorage.setItem('spotifree_is_guest', 'true');
+  }
+
+  const guestPlaylists = getGuestPlaylists();
+
+  useSpotifyDataStore.setState({
+    isAuthenticated: true,
+    isGuest: true,
+    user: DEFAULT_SESSION_USER,
+    playlists: guestPlaylists,
+    dynamicShelves: DEFAULT_PUBLIC_SHELVES,
+    quickAccessCards: [],
+    isLoading: false,
+  });
+
+  if (typeof window !== 'undefined') {
+    try {
+      const rawLikes = window.localStorage.getItem('spotifree_liked_tracks');
+      const likedIds = rawLikes ? JSON.parse(rawLikes) : [];
+      usePlayerStore.setState({ likedTrackIds: likedIds });
+    } catch {}
+  }
+
+  useUIStore.getState().closeLoginModal();
+  showGlobalToast('Has entrado como Invitado. Tus cambios se guardarán solo en este dispositivo.');
+}
+
 function safeSetLocalStorage(key: string, value: string, fallbackValue?: () => string): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -136,6 +183,50 @@ function syncSavedLibraryIdsFromPlaylists(playlists: Playlist[], deletedSet: Set
     }
     window.localStorage.setItem('spotifree_saved_library_playlists', JSON.stringify(Array.from(nextSet)));
   } catch {}
+}
+
+/**
+ * Merges two playlist collections (e.g. cloud snapshot and local device playlists),
+ * ensuring newly created playlists on mobile/desktop are never erased by cross-device sync
+ * unless explicitly present in deletedSet.
+ */
+export function mergeAccountPlaylists(
+  primary: Playlist[],
+  secondary: Playlist[],
+  deletedSet?: Set<string>
+): Playlist[] {
+  const map = new Map<string, Playlist>();
+  const cleanPid = (id: string) => (id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+  const isDeleted = (id: string) => {
+    if (!id || !deletedSet) return false;
+    const c = cleanPid(id);
+    return deletedSet.has(id) || deletedSet.has(c) || deletedSet.has(`spotify:playlist:${c}`);
+  };
+
+  const processList = (list: Playlist[]) => {
+    if (!Array.isArray(list)) return;
+    for (const p of list) {
+      if (!p?.id || isDeleted(p.id)) continue;
+      const c = cleanPid(p.id);
+      const existing = map.get(p.id) || (c ? map.get(c) : undefined);
+      if (!existing) {
+        map.set(p.id, p);
+        if (c) map.set(c, p);
+      } else {
+        const existingCount = existing.tracks?.items?.length || 0;
+        const incomingCount = p.tracks?.items?.length || 0;
+        if (incomingCount > existingCount) {
+          map.set(p.id, p);
+          if (c) map.set(c, p);
+        }
+      }
+    }
+  };
+
+  processList(primary);
+  processList(secondary);
+
+  return Array.from(new Set(map.values()));
 }
 
 export function saveCurrentSpotifreeAccount(account: SpotifreeAccount | null): void {
@@ -241,6 +332,10 @@ export async function registerSpotifreeAccount(
 
     // Sync stores
     applyAccountToAppStores(newAcc);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('spotifree_is_guest');
+    }
+    showGlobalToast('Cuenta creada con éxito. Tus listas y canciones se han sincronizado.');
 
     return { success: true, account: newAcc };
   }
@@ -321,6 +416,9 @@ export async function loginSpotifreeAccount(
 
     // Sync stores
     applyAccountToAppStores(mergedAcc);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem('spotifree_is_guest');
+    }
 
     return { success: true, account: mergedAcc };
   }
@@ -389,6 +487,9 @@ export async function loginWithGoogleAccount(): Promise<{ success: boolean; acco
   await saveUserDataToFirestore(uid, acc);
   saveCurrentSpotifreeAccount(acc);
   applyAccountToAppStores(acc);
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem('spotifree_is_guest');
+  }
 
   subscribeToUserDataFirestore(uid, (updated) => {
     applyAccountToAppStores({ ...acc, ...updated });
@@ -466,6 +567,7 @@ export async function logoutSpotifreeAccount(): Promise<void> {
     window.localStorage.removeItem('spotifree_guest_liked_songs');
     window.localStorage.removeItem('spotifree_last_playback_local');
     window.localStorage.removeItem('spotifree_last_playback_guest');
+    window.localStorage.removeItem('spotifree_is_guest');
     window.localStorage.setItem('spotify_logged_out', 'true');
     window.sessionStorage.removeItem('spotify_403_premium');
   }
@@ -523,11 +625,12 @@ export async function syncSpotifreeAccount(
   // Source of playlists
   const storeState = useSpotifyDataStore.getState();
   const sameStoreUser = storeState.isAuthenticated && (storeState.user?.id === uid || storeState.user?.email === email);
-  const rawPlaylists =
-    payload.playlists ||
-    (sameStoreUser && storeState.playlists.length > (current?.playlists?.length || 0) ? storeState.playlists : null) ||
-    current?.playlists ||
-    [];
+  const hasPlaylistsInPayload = Array.isArray(payload.playlists);
+  const rawPlaylists = hasPlaylistsInPayload
+    ? mergeAccountPlaylists(payload.playlists!, current?.playlists || [], deletedSet)
+    : (sameStoreUser && storeState.playlists.length > (current?.playlists?.length || 0)
+        ? mergeAccountPlaylists(storeState.playlists, current?.playlists || [], deletedSet)
+        : current?.playlists || []);
   const cleanPlaylists = rawPlaylists
     .filter((p) => p && p.id && !deletedSet.has(p.id))
     .map((p) => {
@@ -550,8 +653,11 @@ export async function syncSpotifreeAccount(
     });
 
   // Source of liked tracks
+  const hasLikesInPayload = Array.isArray(payload.likedTracks);
   const likedRemovedSet = getRemovedTrackIdsForPlaylist('liked-songs');
-  const rawLikedTracks = payload.likedTracks || current?.likedTracks || [];
+  const rawLikedTracks = hasLikesInPayload
+    ? payload.likedTracks!
+    : (current?.likedTracks || []);
   const cleanLikedTracks = Array.from(
     new Set(
       rawLikedTracks.filter((id) => {
@@ -592,7 +698,32 @@ export async function syncSpotifreeAccount(
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
     // Offline the save waits in Firestore's queue and goes out when the connection is back
     useCloudSync.setState({ state: offline ? 'offline' : 'saving' });
-    const ok = await saveUserDataToFirestore(uid, merged);
+
+    // Partial payload: only overwrite playlists or likedTracks in the cloud when explicitly provided
+    // This prevents background stats/settings/playback syncs from overwriting cloud playlists with an outdated snapshot
+    const firestorePayload: Partial<SpotifreeAccount> = {
+      ...payload,
+      email,
+      uid,
+      updatedAt: Date.now(),
+    };
+    if (hasPlaylistsInPayload) {
+      firestorePayload.playlists = cleanPlaylists;
+      firestorePayload.deletedPlaylistIds = Array.from(deletedSet);
+    } else {
+      delete (firestorePayload as any).playlists;
+      delete (firestorePayload as any).deletedPlaylistIds;
+    }
+    if (hasLikesInPayload) {
+      firestorePayload.likedTracks = cleanLikedTracks;
+    } else {
+      delete (firestorePayload as any).likedTracks;
+    }
+    if (merged.stats) {
+      firestorePayload.stats = merged.stats;
+    }
+
+    const ok = await saveUserDataToFirestore(uid, firestorePayload);
     if (ok) useCloudSync.setState({ state: 'saved', savedAt: Date.now(), error: '' });
     else useCloudSync.setState({ state: 'error', error: lastCloudSaveError || 'sin conexión' });
     // A failed save used to be silent: the change then never reached the other devices
@@ -869,14 +1000,17 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
         const local = s.playlistDetailsCache[p.id] || s.playlists.find((x) => x.id === p.id);
         return local?.tracks?.items?.length ? { ...p, tracks: local.tracks } : p;
       });
+      // Preserve any locally created custom playlists that are not deleted and not yet in the cloud list
+      const localCustom = s.playlists.filter((p) => (p as any).is_custom && !deletedSet.has(p.id) && !cleanIds.has(p.id));
+      const combined = [...withSongs, ...localCustom, ...remainingSystem];
       const updatedCache = { ...s.playlistDetailsCache };
-      withSongs.forEach((p) => {
+      combined.forEach((p) => {
         if (p && p.id) {
           updatedCache[p.id] = p;
         }
       });
       return {
-        playlists: [...withSongs, ...remainingSystem],
+        playlists: combined,
         playlistDetailsCache: updatedCache,
       };
     });
@@ -926,23 +1060,55 @@ export function reconcileAccountWithLocalSnapshot(
   baseCloudAcc: SpotifreeAccount,
   localSaved: SpotifreeAccount | null
 ): { account: SpotifreeAccount; hasNewerLocal: boolean } {
-  const cloudTs = Number(baseCloudAcc.updatedAt || 0);
-  const localTs = Number(localSaved?.updatedAt || 0);
-  if (localSaved && localSaved.uid && localSaved.uid === baseCloudAcc.uid && localTs > cloudTs) {
-    return {
-      account: {
-        ...baseCloudAcc,
-        ...localSaved,
-        stats: {
-          ...((baseCloudAcc as any).stats || {}),
-          ...((localSaved as any).stats || {}),
-        },
-        updatedAt: localTs,
-      },
-      hasNewerLocal: true,
-    };
+  if (!localSaved || !localSaved.uid || localSaved.uid !== baseCloudAcc.uid) {
+    return { account: baseCloudAcc, hasNewerLocal: false };
   }
-  return { account: baseCloudAcc, hasNewerLocal: false };
+
+  const cloudTs = Number(baseCloudAcc.updatedAt || 0);
+  const localTs = Number(localSaved.updatedAt || 0);
+
+  // Union deleted playlist IDs
+  const deletedSet = new Set<string>([
+    ...(Array.isArray(baseCloudAcc.deletedPlaylistIds) ? baseCloudAcc.deletedPlaylistIds : []),
+    ...(Array.isArray(localSaved.deletedPlaylistIds) ? localSaved.deletedPlaylistIds : []),
+  ]);
+
+  // Two-way merge playlists so no playlist created on mobile or locally is lost
+  const cloudPlaylists = Array.isArray(baseCloudAcc.playlists) ? baseCloudAcc.playlists : [];
+  const localPlaylists = Array.isArray(localSaved.playlists) ? localSaved.playlists : [];
+  const mergedPlaylists = mergeAccountPlaylists(cloudPlaylists, localPlaylists, deletedSet);
+
+  // Two-way merge liked tracks
+  const likedRemovedSet = getRemovedTrackIdsForPlaylist('liked-songs');
+  const cloudLikes = Array.isArray(baseCloudAcc.likedTracks) ? baseCloudAcc.likedTracks : [];
+  const localLikes = Array.isArray(localSaved.likedTracks) ? localSaved.likedTracks : [];
+  const mergedLikes = Array.from(new Set([...cloudLikes, ...localLikes])).filter((id) => {
+    const c = (id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    return !likedRemovedSet.has(id) && !likedRemovedSet.has(c);
+  });
+
+  const hasNewerLocal = localTs > cloudTs;
+  const hasLocalPlaylistsMissingInCloud = localPlaylists.some(
+    (lp) => lp && lp.id && !cloudPlaylists.some((cp) => cp && cp.id === lp.id) && !deletedSet.has(lp.id)
+  );
+
+  const reconciled: SpotifreeAccount = {
+    ...baseCloudAcc,
+    ...(hasNewerLocal ? localSaved : {}),
+    playlists: mergedPlaylists,
+    deletedPlaylistIds: Array.from(deletedSet),
+    likedTracks: mergedLikes,
+    stats: {
+      ...((baseCloudAcc as any).stats || {}),
+      ...((localSaved as any).stats || {}),
+    },
+    updatedAt: Math.max(cloudTs, localTs),
+  };
+
+  return {
+    account: reconciled,
+    hasNewerLocal: hasNewerLocal || hasLocalPlaylistsMissingInCloud,
+  };
 }
 
 /**
@@ -995,8 +1161,33 @@ export function initAuthListener(): () => void {
         const currentLocal = getSavedSpotifreeAccount();
         const freshTs = Number(fresh.updatedAt || 0);
         const localTs = Number(currentLocal?.updatedAt || 0);
-        // Never overwrite newer local edits with an older cloud snapshot / initial echo
-        if (currentLocal && currentLocal.uid === user.uid && localTs > freshTs) {
+
+        // Gather deleted playlist IDs
+        const deletedSet = new Set<string>([
+          ...(Array.isArray(fresh.deletedPlaylistIds) ? fresh.deletedPlaylistIds : []),
+          ...(Array.isArray(currentLocal?.deletedPlaylistIds) ? currentLocal.deletedPlaylistIds : []),
+        ]);
+
+        // Merge fresh cloud playlists with current local playlists to preserve any locally added playlists
+        const cloudPlaylists = Array.isArray(fresh.playlists) ? fresh.playlists : [];
+        const localPlaylists = Array.isArray(currentLocal?.playlists) ? currentLocal.playlists : [];
+        const mergedPlaylists = mergeAccountPlaylists(cloudPlaylists, localPlaylists, deletedSet);
+
+        // Merge liked tracks
+        const likedRemovedSet = getRemovedTrackIdsForPlaylist('liked-songs');
+        const cloudLikes = Array.isArray(fresh.likedTracks) ? fresh.likedTracks : [];
+        const localLikes = Array.isArray(currentLocal?.likedTracks) ? currentLocal.likedTracks : [];
+        const mergedLikes = Array.from(new Set([...cloudLikes, ...localLikes])).filter((id) => {
+          const c = (id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+          return !likedRemovedSet.has(id) && !likedRemovedSet.has(c);
+        });
+
+        const hasLocalMissingInCloud = localPlaylists.some(
+          (lp) => lp && lp.id && !cloudPlaylists.some((cp) => cp && cp.id === lp.id) && !deletedSet.has(lp.id)
+        );
+
+        // Never overwrite newer local edits with an older cloud snapshot / initial echo unless local was missing items
+        if (currentLocal && currentLocal.uid === user.uid && localTs > freshTs && !hasLocalMissingInCloud) {
           if (firstSnapshot) {
             firstSnapshot = false;
             void saveUserDataToFirestore(user.uid, currentLocal).catch(() => {});
@@ -1011,14 +1202,18 @@ export function initAuthListener(): () => void {
           avatarUrl: fresh.avatarUrl || fresh.photoURL || user.photoURL || null,
           bannerUrl: fresh.bannerUrl || null,
           spotifyCookie: fresh.spotifyCookie,
-          playlists: fresh.playlists || [],
-          deletedPlaylistIds: fresh.deletedPlaylistIds || [],
-          likedTracks: fresh.likedTracks || [],
+          playlists: mergedPlaylists,
+          deletedPlaylistIds: Array.from(deletedSet),
+          likedTracks: mergedLikes,
           stats: (fresh as any).stats,
-          updatedAt: fresh.updatedAt || Date.now(),
+          updatedAt: Math.max(fresh.updatedAt || Date.now(), localTs),
         };
         saveCurrentSpotifreeAccount(freshAcc);
         applyAccountToAppStores(freshAcc);
+
+        if (hasLocalMissingInCloud) {
+          void saveUserDataToFirestore(user.uid, freshAcc).catch(() => {});
+        }
         // Real time: a change made on another device just arrived (the first value is just the load)
         if (firstSnapshot) {
           firstSnapshot = false;

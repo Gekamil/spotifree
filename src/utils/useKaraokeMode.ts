@@ -42,9 +42,11 @@ export function useKaraokeMode(track: Track | null | undefined, enabled: boolean
     await audioEngine.setKaraokeLevel(level, track);
   }, [track]);
 
+  const hasInstrumental = Boolean(state.instrumental?.sourceId);
+
   return {
-    available: true, // Always available so the vocal slider can control vocal attenuation on any song with lyrics
-    active: state.active,
+    available: hasInstrumental,
+    active: state.active && hasInstrumental,
     switching: state.switching,
     instrumental: state.instrumental,
     vocalLevel: state.vocalLevel ?? 100,

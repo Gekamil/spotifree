@@ -207,7 +207,12 @@ export function scoreInstrumentalCandidate(
   const titleTokens = tokenizeNormalized(stripMusicNoise(title));
   if (titleTokens.length > 0) {
     const hits = titleTokens.filter((tok) => normCand.includes(tok)).length;
-    if (hits / titleTokens.length < 0.6) return { matched: false, score: -999 };
+    const ratio = hits / titleTokens.length;
+    if (ratio < 0.6) return { matched: false, score: -999 };
+    if (titleTokens.length === 1 && hits === 1) {
+      const singleWordRegex = new RegExp(`\\b${titleTokens[0]}\\b`, 'i');
+      if (!singleWordRegex.test(normCand)) return { matched: false, score: -999 };
+    }
   }
 
   let score = 50;
@@ -215,10 +220,17 @@ export function scoreInstrumentalCandidate(
   else if (/\bkaraoke\b/i.test(fullRaw)) score += 10;
 
   const artistTokens = tokenizeNormalized(artist);
-  if (artistTokens.length > 0) {
-    const artistHits = artistTokens.filter((tok) => normCand.includes(tok)).length;
-    if (artistHits > 0) score += Math.round((artistHits / artistTokens.length) * 35);
-    else score -= 20;
+  const significantArtistTokens = artistTokens.filter((tok) => tok.length >= 2);
+  if (significantArtistTokens.length > 0) {
+    const artistHits = significantArtistTokens.filter((tok) => normCand.includes(tok)).length;
+    if (artistHits > 0) {
+      score += Math.round((artistHits / significantArtistTokens.length) * 40);
+    } else {
+      if (titleTokens.length <= 3) {
+        return { matched: false, score: -999 };
+      }
+      score -= 45;
+    }
   }
 
   if (expectedDurationSec > 35 && candDurationSec > 0) {
@@ -226,8 +238,8 @@ export function scoreInstrumentalCandidate(
     if (diff <= 3) score += 35;
     else if (diff <= 8) score += 20;
     else if (diff <= 14) score += 5;
-    else if (diff <= 26) score -= 10;
-    else score -= 20;
+    else if (diff <= 22) score -= 15;
+    else score -= 40;
   }
 
   return { matched: score >= 55, score };

@@ -11,14 +11,29 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.7.1';
+export const APP_VERSION = '1.8.0';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '1.8',
+    date: '29 de noviembre, 2026',
+    title: 'Spotifree 1.8: Modo Invitado, sincronizacion multidispositivo sin sobrescrituras, persistencia comunitaria de audios y validacion estricta de karaoke',
+    isLatest: true,
+    highlights: [
+      'Modo Continuar como invitado: permite explorar Spotifree al instante sin registrarse, con reproduccion completa, busqueda y recomendaciones de exitos generales. Los datos se almacenan exclusivamente en el dispositivo.',
+      'Migracion automatica al registrarse: al crear una cuenta desde el modo invitado, todas las canciones con me gusta y playlists creadas en local se sincronizan inmediatamente con la nueva cuenta en la nube.',
+      'Sincronizacion multidispositivo sin conflictos (Cross-Device Sync): implementada fusion bidireccional de playlists y me gusta entre movil y ordenador. Se eliminaron las sobrescrituras accidentales causadas por dispositivos con estados locales antiguos o sincronizaciones de estadisticas.',
+      'Persistencia comunitaria de fuentes de audio: cuando un usuario cambia una fuente de audio o se resuelve un audio alternativo correcto, se guarda en el servidor de Spotifree como principal para toda la comunidad.',
+      'Proteccion de fuentes en vehiculos y Bluetooth: watchdog con cambio automatico a flujo HTML5 ante bloqueos de reproduccion en coches y dispositivos moviles.',
+      'Validacion estricta de pistas instrumentales en modo Karaoke: se oculta el boton de microfono cuando una cancion no tiene instrumental coincidente o verificada, evitando canciones equivocadas de otros artistas.',
+      'Continuidad de audio al salir del modo karaoke: reactivacion inmediata del volumen principal, alineacion de segundo y reproduccion continua al desactivar el karaoke sin silencios.',
+    ],
+  },
   {
     version: '1.7.1',
     date: '28 de noviembre, 2026',
     title: 'Spotifree 1.7.1: Menu de tres puntos en artistas, descargas predeterminadas en dispositivo, seleccion multiple y correccion de aleatorio en descargadas',
-    isLatest: true,
+    isLatest: false,
     highlights: [
       'Boton de 3 puntitos y menu de opciones en perfiles de artistas: tanto en la barra de acciones de escritorio como en movil, los artistas cuentan con menu de 3 puntos con acciones exclusivas para seguir/dejar de seguir, anadir sus temas destacados a la cola, ir a su radio y copiar su enlace.',
       'Descargas predeterminadas en el dispositivo: las canciones descargadas ahora se guardan por defecto en la carpeta del dispositivo y se escriben directamente en el almacenamiento fisico del movil (Music/Spotifree) sin pasos intermedios.',

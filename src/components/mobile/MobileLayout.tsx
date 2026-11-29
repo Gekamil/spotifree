@@ -26,6 +26,7 @@ import { MobileStatsView } from './MobileStatsView';
 import { MobileAddLibraryItemsModal, type LibraryCandidateItem } from './MobileAddLibraryItemsModal';
 import { MessagesNotificationsModal } from '../modals/MessagesNotificationsModal';
 import { LoginModal } from '../desktop/LoginModal';
+import { loginAsGuest } from '../../services/spotifreeAuth';
 import { AIDJView } from '../dj/AIDJView';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
 import { InteractiveMusicWaves } from '../dj/InteractiveMusicWaves';
@@ -411,7 +412,7 @@ export const MobileLayout: React.FC = () => {
     );
   };
 
-  const { isAuthenticated, user, playlists, dynamicShelves, quickAccessCards, featuredMessage, isLoading } = useSpotifyDataStore();
+  const { isAuthenticated, isGuest, user, playlists, dynamicShelves, quickAccessCards, featuredMessage, isLoading } = useSpotifyDataStore();
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
   const autoCoverVersion = useAutoCovers((s) => s.version); // playlist collages ready → repaint
@@ -828,17 +829,42 @@ export const MobileLayout: React.FC = () => {
                   <p className="text-xs text-[#b3b3b3] leading-relaxed max-w-xs">
                     Inicia sesión o crea tu cuenta de Spotifree para acceder a tu biblioteca, tus playlists y tus recomendaciones personalizadas.
                   </p>
-                  <button
-                    onClick={openLoginModal}
-                    className="px-8 py-3.5 rounded-full bg-[#1ed760] text-black font-bold text-xs uppercase tracking-wider active:scale-95 shadow-xl mt-2 cursor-pointer"
-                  >
-                    Iniciar sesión o registrarse
-                  </button>
+                  <div className="flex flex-col gap-2.5 w-full max-w-xs mt-2">
+                    <button
+                      onClick={openLoginModal}
+                      className="w-full py-3.5 rounded-full bg-[#1ed760] text-black font-bold text-xs uppercase tracking-wider active:scale-95 shadow-xl cursor-pointer"
+                    >
+                      Iniciar sesión o registrarse
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => loginAsGuest()}
+                      className="w-full py-3 rounded-full border border-[#727272] hover:border-white text-white font-bold text-xs uppercase tracking-wider active:scale-95 cursor-pointer hover:bg-white/5"
+                    >
+                      Continuar como invitado
+                    </button>
+                  </div>
                 </div>
               ) : isAuthenticated && isLoading && (shortcuts.length === 0 && shelves.length === 0) ? (
                 <SpotifyHomeSkeleton isMobile={true} />
               ) : (
                 <>
+                {/* Guest Account Info Banner */}
+                {isGuest && (
+                  <div className="mx-4 mb-3 p-3 bg-[#181818] rounded-xl border border-white/10 flex items-center justify-between gap-3 shadow-md">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white">Modo Invitado</p>
+                      <p className="text-[11px] text-[#a7a7a7] truncate">Tus cambios se guardan solo en este móvil</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openLoginModal}
+                      className="px-3.5 py-1.5 rounded-full bg-white text-black font-bold text-xs shrink-0 active:scale-95 shadow cursor-pointer hover:bg-[#e0e0e0]"
+                    >
+                      Crear cuenta
+                    </button>
+                  </div>
+                )}
                 {/* Quick Access 2-Column Grid (Sleek, compact Spotify mobile proportions) */}
                 {shortcuts && shortcuts.length > 0 && (
                   <div className="px-4 pt-1 mb-5">
@@ -1101,9 +1127,12 @@ export const MobileLayout: React.FC = () => {
                 {librarySearchQuery && (
                   <button
                     onClick={() => setLibrarySearchQuery('')}
-                    className="absolute right-3 top-2.5 text-[#b3b3b3] hover:text-white text-xs p-1"
+                    className="absolute right-3 top-2.5 text-[#b3b3b3] hover:text-white p-1"
+                    title="Borrar"
                   >
-                    ✕
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                    </svg>
                   </button>
                 )}
               </div>

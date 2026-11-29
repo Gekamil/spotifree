@@ -360,6 +360,7 @@ export function buildDynamicShelves(
 
 interface SpotifyDataState {
   isAuthenticated: boolean;
+  isGuest?: boolean;
   isLoading: boolean;
   user: UserProfile | null;
   playlists: Playlist[];
@@ -717,11 +718,11 @@ export function getInitialPlaylists(userId?: string): Playlist[] {
   return [];
 }
 
-function getInitialSession(): { user: UserProfile | null; isAuthenticated: boolean } {
+function getInitialSession(): { user: UserProfile | null; isAuthenticated: boolean; isGuest?: boolean } {
   if (typeof window !== 'undefined') {
     try {
       if (window.localStorage.getItem('spotify_logged_out') === 'true') {
-        return { user: null, isAuthenticated: false };
+        return { user: null, isAuthenticated: false, isGuest: false };
       }
 
       // Check cloud account
@@ -739,6 +740,7 @@ function getInitialSession(): { user: UserProfile | null; isAuthenticated: boole
               followers: { total: 0 },
             } as any,
             isAuthenticated: true,
+            isGuest: false,
           };
         }
       }
@@ -752,13 +754,23 @@ function getInitialSession(): { user: UserProfile | null; isAuthenticated: boole
           return {
             user: session.user,
             isAuthenticated: true,
+            isGuest: false,
           };
         }
+      }
+
+      // Check Guest session
+      if (window.localStorage.getItem('spotifree_is_guest') === 'true') {
+        return {
+          user: DEFAULT_SESSION_USER,
+          isAuthenticated: true,
+          isGuest: true,
+        };
       }
     } catch {}
   }
   // NEW DEVICE / VISITOR STARTS LOGGED OUT WITH NO LEAKED ACCOUNT
-  return { user: null, isAuthenticated: false };
+  return { user: null, isAuthenticated: false, isGuest: false };
 }
 
 const initialSession = getInitialSession();
@@ -784,6 +796,7 @@ const savedTaste = getSavedTaste();
 
 const store = create<SpotifyDataState>((set, get) => ({
   isAuthenticated: initialSession.isAuthenticated,
+  isGuest: Boolean(initialSession.isGuest),
   isLoading: false,
   user: initialSession.user,
   authWarning: null,
@@ -1668,8 +1681,25 @@ const store = create<SpotifyDataState>((set, get) => ({
       if (isLoggedOut) {
         set({
           isAuthenticated: false,
+          isGuest: false,
           user: null,
           playlists: [],
+          dynamicShelves: DEFAULT_PUBLIC_SHELVES,
+          quickAccessCards: [],
+          isLoading: false,
+        });
+        return;
+      }
+
+      // Check if user is in Guest Mode and has no active account
+      const isGuestMode = typeof window !== 'undefined' && window.localStorage.getItem('spotifree_is_guest') === 'true';
+      if (isGuestMode && !cloudAcc) {
+        const guestPlaylists = getGuestPlaylists();
+        set({
+          isAuthenticated: true,
+          isGuest: true,
+          user: DEFAULT_SESSION_USER,
+          playlists: guestPlaylists,
           dynamicShelves: DEFAULT_PUBLIC_SHELVES,
           quickAccessCards: [],
           isLoading: false,
@@ -2045,11 +2075,13 @@ const store = create<SpotifyDataState>((set, get) => ({
       window.localStorage.removeItem('spotifree_guest_liked_songs');
       window.localStorage.removeItem('spotifree_last_playback_local');
       window.localStorage.removeItem('spotifree_last_playback_guest');
+      window.localStorage.removeItem('spotifree_is_guest');
       window.localStorage.setItem('spotify_logged_out', 'true');
       window.sessionStorage.removeItem('spotify_403_premium');
     }
     set({
       isAuthenticated: false,
+      isGuest: false,
       user: null,
       playlists: [],
       dynamicShelves: DEFAULT_PUBLIC_SHELVES,

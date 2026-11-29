@@ -21,7 +21,7 @@ export const MobileProfileDrawer: React.FC<MobileProfileDrawerProps> = ({
   onOpenNotifications,
   onOpenLogin,
 }) => {
-  const { user, isAuthenticated, logout } = useSpotifyDataStore();
+  const { user, isAuthenticated, isGuest, logout } = useSpotifyDataStore();
   const [isActivitySharing, setIsActivitySharing] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     return window.localStorage.getItem('spotifree_sharing_activity') !== 'false';
@@ -285,10 +285,10 @@ export const MobileProfileDrawer: React.FC<MobileProfileDrawerProps> = ({
               </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-[14px] font-bold text-white tracking-tight leading-tight">
-                  Añadir cuenta
+                  {isGuest ? 'Crear cuenta o Iniciar sesión' : 'Añadir cuenta'}
                 </span>
                 <span className="text-[11.5px] text-[#a7a7a7] truncate font-normal">
-                  Añade una cuenta infantil o de adulto
+                  {isGuest ? 'Sincroniza tus listas y canciones' : 'Añade una cuenta infantil o de adulto'}
                 </span>
               </div>
             </button>
@@ -442,7 +442,7 @@ export const MobileProfileDrawer: React.FC<MobileProfileDrawerProps> = ({
               })}
               className="w-full py-2.5 rounded-full border border-[#727272] hover:border-white text-white font-bold text-xs uppercase tracking-wider active:scale-95 transition-all text-center cursor-pointer hover:bg-white/5"
             >
-              Cerrar sesión
+              {isGuest ? 'Salir del modo invitado' : 'Cerrar sesión'}
             </button>
           </div>
         )}

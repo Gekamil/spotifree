@@ -63,9 +63,10 @@ export default function AudioSourceSheet() {
 
   const choose = async (videoId: string | null) => {
     setBusy(videoId || 'auto');
+    const query = `${track.name} ${track.artists?.[0]?.name || ''}`.trim();
     try {
       if (videoId === null) {
-        setSourceOverride(track.id, null);
+        setSourceOverride(track.id, null, query);
         setOverride(null);
         if (isCurrent) {
           const best = (cands || []).find((c) => c.match)?.videoId;
@@ -73,7 +74,7 @@ export default function AudioSourceSheet() {
         }
         showGlobalToast(en ? 'Audio source: automatic' : 'Fuente de audio: automática');
       } else {
-        setSourceOverride(track.id, videoId);
+        setSourceOverride(track.id, videoId, query);
         setOverride(videoId);
         if (isCurrent) await audioEngine.switchSource(videoId, { manual: true, reason: 'elegida a mano' });
         showGlobalToast(en ? 'Audio source changed' : 'Fuente de audio cambiada');

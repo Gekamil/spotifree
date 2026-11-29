@@ -35,7 +35,7 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
   } = useUIStore();
 
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const { isAuthenticated, user } = useSpotifyDataStore();
+  const { isAuthenticated, isGuest, user } = useSpotifyDataStore();
 
   useEffect(() => {
     // Attempt local Chrome dev session synchronization only when developing locally (never on Capacitor APK)
@@ -215,8 +215,8 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
 
       {/* Right: Descubrir Premium / Conectar, Instalar app, Bell, Friends, Avatar J */}
       <div className="flex items-center justify-end gap-2 shrink-0 relative">
-        {/* Estado no autenticado: opciones limpias estilo Spotify */}
-        {!isAuthenticated && (
+        {/* Estado no autenticado o invitado: opciones limpias estilo Spotify */}
+        {!isAuthenticated ? (
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveMainTab('guide')}
@@ -230,6 +230,16 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
               title="Iniciar sesión"
             >
               <span>Iniciar sesión</span>
+            </button>
+          </div>
+        ) : isGuest && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => openLoginModal()}
+              className="bg-white hover:scale-104 active:scale-98 text-black text-xs font-bold px-3.5 py-2 rounded-full transition-transform shrink-0 shadow-sm flex items-center justify-center cursor-pointer"
+              title="Crear cuenta para sincronizar tus listas y canciones"
+            >
+              <span>Crear cuenta</span>
             </button>
           </div>
         )}
@@ -269,21 +279,21 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
           )}
         </button>
 
-        {/* User avatar & Profile dropdown (rendered for both authenticated and guest users) */}
+        {/* User avatar & Profile dropdown (rendered for authenticated, guest, and visitor users) */}
         <button
           onClick={toggleProfile}
           className="w-12 h-12 rounded-full bg-[#1f1f1f] hover:scale-104 active:scale-96 transition-transform flex items-center justify-center p-2 relative cursor-pointer shrink-0"
-          title={isAuthenticated ? (user?.display_name || 'Perfil') : 'Invitado / Ajustes'}
+          title={isGuest ? 'Modo Invitado / Ajustes' : isAuthenticated ? (user?.display_name || 'Perfil') : 'Invitado / Ajustes'}
         >
-          {isAuthenticated && user?.images && user.images.length > 0 && user.images[0]?.url ? (
+          {isAuthenticated && !isGuest && user?.images && user.images.length > 0 && user.images[0]?.url ? (
             <img
               src={user.images[0].url}
               alt={user?.display_name || 'Usuario'}
               className="w-8 h-8 rounded-full object-cover shadow"
             />
           ) : (
-            <span className={`w-8 h-8 rounded-full ${isAuthenticated ? 'bg-[#ff6437] text-black font-bold' : 'bg-[#333] text-[#b3b3b3] hover:text-white'} flex items-center justify-center text-sm shadow`}>
-              {isAuthenticated ? (user?.display_name || 'U').charAt(0).toUpperCase() : (
+            <span className={`w-8 h-8 rounded-full ${isGuest ? 'bg-[#333] text-white font-bold' : isAuthenticated ? 'bg-[#ff6437] text-black font-bold' : 'bg-[#333] text-[#b3b3b3] hover:text-white'} flex items-center justify-center text-sm shadow`}>
+              {isGuest ? 'I' : isAuthenticated ? (user?.display_name || 'U').charAt(0).toUpperCase() : (
                 <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
                   <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm2-3a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm4 8c0 1-1 1-1 1H3s-1 0-1-1 1-4 6-4 6 3 6 4zm-1-.004c-.001-.246-.154-.986-.832-1.664C11.516 10.68 10.289 10 8 10c-2.29 0-3.516.68-4.168 1.332-.678.678-.83 1.418-.832 1.664h10z" />
                 </svg>

@@ -2,6 +2,8 @@
  * Consolidated Spotifree Audio API: Resolve & Stream
  * Serves /api/audio/resolve and /api/audio/stream
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   extractViaMonochrome,
   extractViaSoundCloud,
@@ -16,7 +18,64 @@ import {
 
 const RESOLVE_CACHE = new Map();
 const INSTRUMENTAL_CACHE = new Map();
+const COMMUNITY_SOURCES = new Map();
+const COMMUNITY_FILE = path.resolve('src/data/communityAudioSources.json');
 let YT_BOT_BLOCKED_UNTIL = 0;
+
+function loadCommunitySources() {
+  try {
+    if (fs.existsSync(COMMUNITY_FILE)) {
+      const data = JSON.parse(fs.readFileSync(COMMUNITY_FILE, 'utf8'));
+      for (const [k, v] of Object.entries(data)) {
+        COMMUNITY_SOURCES.set(k.toLowerCase().trim(), v);
+      }
+    }
+  } catch {}
+}
+loadCommunitySources();
+
+function saveCommunitySources() {
+  try {
+    const obj = {};
+    for (const [k, v] of COMMUNITY_SOURCES.entries()) {
+      obj[k] = v;
+    }
+    fs.writeFileSync(COMMUNITY_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  } catch {}
+}
+
+function getCommunitySource(trackId, query) {
+  if (trackId) {
+    const cleanId = String(trackId).replace(/^spotify:track:/i, '').toLowerCase().trim();
+    if (COMMUNITY_SOURCES.has(cleanId)) return COMMUNITY_SOURCES.get(cleanId);
+  }
+  if (query) {
+    const normQ = normForMatch(cleanQuery(query));
+    if (normQ && COMMUNITY_SOURCES.has(`q:${normQ}`)) return COMMUNITY_SOURCES.get(`q:${normQ}`);
+  }
+  return null;
+}
+
+function setCommunitySource({ trackId, videoId, query, title = '', artist = '', source = 'manual' }) {
+  if (!videoId) return false;
+  const entry = {
+    videoId,
+    title,
+    artist,
+    source,
+    updatedAt: Date.now(),
+  };
+  if (trackId) {
+    const cleanId = String(trackId).replace(/^spotify:track:/i, '').toLowerCase().trim();
+    COMMUNITY_SOURCES.set(cleanId, entry);
+  }
+  if (query) {
+    const normQ = normForMatch(cleanQuery(query));
+    if (normQ) COMMUNITY_SOURCES.set(`q:${normQ}`, entry);
+  }
+  saveCommunitySources();
+  return true;
+}
 
 function getVerifiedVideoId(q, title = '', artist = '') {
   if (!q && !title) return null;
@@ -1300,18 +1359,49 @@ export default async function handler(req, res) {
     url.pathname.includes('/download') ? 'download' :
     url.pathname.includes('/recommendations') ? 'recommendations' :
     url.pathname.includes('/candidates') ? 'candidates' :
+    url.pathname.includes('/override') ? 'override' :
+    url.pathname.includes('/community') ? 'community-sources' :
     url.pathname.includes('/prepare-sc') ? 'prepare-sc' :
     url.pathname.includes('/warm') ? 'warm' :
     'resolve'
   );
 
-  // 0. WARM KEEPALIVE ACTION (only called during active SoundCloud sessions to avoid cold starts)
+  // 0a. COMMUNITY SOURCE OVERRIDE ACTION
+  // When a user changes an audio source (manual or auto-remedied), it is saved for ALL users as the primary audio.
+  if (action === 'override' || action === 'set-override') {
+    const trackId = (req.query?.trackId || req.body?.trackId || '').trim();
+    const videoId = (req.query?.videoId || req.body?.videoId || '').trim();
+    const query = (req.query?.q || req.query?.query || req.body?.q || req.body?.query || '').trim();
+    const title = (req.query?.title || req.body?.title || '').trim();
+    const artist = (req.query?.artist || req.body?.artist || '').trim();
+    const source = (req.query?.source || req.body?.source || 'manual').trim();
+
+    if (!videoId) {
+      return res.status(400).json({ success: false, error: 'Missing videoId' });
+    }
+    const saved = setCommunitySource({ trackId, videoId, query, title, artist, source });
+    if (trackId) {
+      for (const [k] of RESOLVE_CACHE.entries()) {
+        if (k.includes(trackId.toLowerCase())) RESOLVE_CACHE.delete(k);
+      }
+    }
+    return res.status(200).json({ success: true, saved, videoId, trackId });
+  }
+
+  if (action === 'community-sources' || action === 'get-override') {
+    const trackId = (req.query?.trackId || '').trim();
+    const query = (req.query?.q || req.query?.query || '').trim();
+    const found = getCommunitySource(trackId, query);
+    return res.status(200).json({ success: true, found: Boolean(found), candidate: found || null });
+  }
+
+  // 0b. WARM KEEPALIVE ACTION (only called during active SoundCloud sessions to avoid cold starts)
   if (action === 'warm') {
     res.setHeader('Cache-Control', 'no-store');
     return res.status(204).end();
   }
 
-  // 0b. PREPARE-SC ACTION: checks Spotifree native match strictly first, otherwise pre-warms SoundCloud cache in RAM
+  // 0c. PREPARE-SC ACTION: checks Spotifree native match strictly first, otherwise pre-warms SoundCloud cache in RAM
   if (action === 'prepare-sc') {
     const rawQ = (req.query?.q || req.query?.query || '').trim();
     const rawTitle = (req.query?.title || '').trim();
@@ -1702,6 +1792,22 @@ export default async function handler(req, res) {
 
   if (verifiedId && !excludeSet.has(verifiedId)) {
     return res.status(200).json({ success: true, videoId: verifiedId, verified: true });
+  }
+
+  // Check community-saved source first (highest priority across all users)
+  const reqTrackId = (req.query?.trackId || req.query?.id || '').trim();
+  const commHit = getCommunitySource(reqTrackId, q);
+  if (commHit?.videoId && !excludeSet.has(commHit.videoId)) {
+    const commResult = {
+      videoId: commHit.videoId,
+      title: commHit.title || rawTitle || q,
+      artist: commHit.artist || rawArtist,
+      source: 'community',
+      found: true,
+      fromCommunity: true,
+    };
+    if (excludeSet.size === 0) RESOLVE_CACHE.set(cacheKey, commResult);
+    return res.status(200).json({ success: true, found: true, ...commResult });
   }
 
   if (excludeSet.size === 0 && RESOLVE_CACHE.has(cacheKey)) {
