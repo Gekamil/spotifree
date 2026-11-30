@@ -16,11 +16,13 @@ import {
 } from '../../utils/recentSearches';
 import { parseTrackArtists } from '../../utils/trackArtists';
 import { handleImageError, INLINE_SVG_FALLBACK } from '../../utils/imageFallback';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 
 import { useDailyCategoryHub } from '../../services/dailyCategoryHub';
+import { BROWSE_CATEGORIES, type BrowseCategory } from '../../data/browseCategories';
 
 const CategoryCardItem: React.FC<{
-  cat: typeof officialCategories[0];
+  cat: BrowseCategory;
   onClick: () => void;
 }> = ({ cat, onClick }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -53,86 +55,7 @@ const CategoryCardItem: React.FC<{
   );
 };
 
-const officialCategories = [
-  {
-    id: 'cat-musica',
-    title: 'Música',
-    bgColor: 'rgb(220, 20, 140)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-eventos',
-    title: 'Eventos en directo',
-    bgColor: 'rgb(115, 88, 255)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/3d/ac/6a/3dac6a5f-d4be-32c6-6e4a-c7a79fe5bfd9/715187754720.png/600x600bb.jpg',
-  },
-  {
-    id: 'cat-para-ti',
-    title: 'Especialmente para ti',
-    bgColor: 'rgb(30, 50, 100)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4a/b8/51/4ab851d0-7c24-2406-6647-d6622f99d39b/199066743287.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-novedades',
-    title: 'Novedades',
-    bgColor: 'rgb(45, 70, 185)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-latina',
-    title: 'Latina',
-    bgColor: 'rgb(13, 115, 236)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/b1/e2/3f/b1e23f6e-29ba-c816-cd4a-2f995c19a25d/886447345481.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-pop',
-    title: 'Pop',
-    bgColor: 'rgb(20, 138, 8)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/33/87/c8/3387c827-adaa-681d-bd10-ce7d8e888b9c/22UMGIM21054.rgb.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-rock',
-    title: 'Rock',
-    bgColor: 'rgb(188, 89, 0)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/3d/ac/6a/3dac6a5f-d4be-32c6-6e4a-c7a79fe5bfd9/715187754720.png/600x600bb.jpg',
-  },
-  {
-    id: 'cat-futbol',
-    title: 'Fútbol',
-    bgColor: 'rgb(13, 115, 236)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a5/7e/97/a57e978e-6c3c-7ff5-d683-9976e754faac/8445888314351.png/600x600bb.jpg',
-  },
-  {
-    id: 'cat-listas',
-    title: 'Listas de éxitos',
-    bgColor: 'rgb(141, 103, 171)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/f1/74/df/f174df13-f2f9-51ad-0801-5a0168f0a1c5/cover.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-urbano',
-    title: 'Urbano latino',
-    bgColor: 'rgb(188, 89, 0)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/69/49/f1/6949f1a9-db34-b9cb-4e58-6321d007c79b/artwork.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-indie',
-    title: 'Indie',
-    bgColor: 'rgb(96, 129, 8)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/9c/ae/7a/9cae7a72-29ed-08aa-1b42-913776bbb6ec/886443855571.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-dance',
-    title: 'Dance / Electrónica',
-    bgColor: 'rgb(220, 20, 140)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6c/c5/c2/6cc5c243-7151-05b8-6942-b98168cefa01/21UMGIM47963.rgb.jpg/600x600bb.jpg',
-  },
-  {
-    id: 'cat-descubrir',
-    title: 'Descubrir',
-    bgColor: 'rgb(141, 103, 171)',
-    imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
-  },
-];
+const officialCategories = BROWSE_CATEGORIES;
 
 interface FullSearchResults {
   tracks: any[];
@@ -900,8 +823,9 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                                       {track.scVariantLabel}
                                     </span>
                                   )}
-                                  <span className="text-xs text-[#b3b3b3] truncate">
-                                    {parseTrackArtists(track.artists).map((a: any) => a.name).join(', ')}
+                                  <span className="text-xs text-[#b3b3b3] truncate flex items-center">
+                                    {isExplicitTrack(track) && <ExplicitBadge />}
+                                    <span className="truncate">{parseTrackArtists(track.artists).map((a: any) => a.name).join(', ')}</span>
                                   </span>
                                 </div>
                               </div>
@@ -1008,8 +932,9 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                                     <span className="shrink-0 rounded-[2px] px-1.5 py-0.5 text-[9px] font-semibold bg-white/10 text-[#b3b3b3]">
                                       {track.isOfficial ? (track.scVariantLabel || 'Remix Oficial') : (track.scVariantLabel || 'SoundCloud')}
                                     </span>
-                                    <span className="text-xs text-[#b3b3b3] truncate">
-                                      {parseTrackArtists(track.artists).map((a: any) => a.name).join(', ')}
+                                    <span className="text-xs text-[#b3b3b3] truncate flex items-center">
+                                      {isExplicitTrack(track) && <ExplicitBadge />}
+                                      <span className="truncate">{parseTrackArtists(track.artists).map((a: any) => a.name).join(', ')}</span>
                                     </span>
                                   </div>
                                 </div>
@@ -1176,8 +1101,9 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                                 <span className="shrink-0 rounded-[2px] px-1.5 py-0.5 text-[9px] font-semibold bg-white/10 text-[#b3b3b3]">
                                   {track.isOfficial ? (track.scVariantLabel || 'Remix Oficial') : (track.scVariantLabel || 'SoundCloud')}
                                 </span>
-                                <span className="text-xs text-[#b3b3b3] truncate">
-                                  {parseTrackArtists(track.artists).map((a: any) => a.name).join(', ')}
+                                <span className="text-xs text-[#b3b3b3] truncate flex items-center">
+                                  {isExplicitTrack(track) && <ExplicitBadge />}
+                                  <span className="truncate">{parseTrackArtists(track.artists).map((a: any) => a.name).join(', ')}</span>
                                 </span>
                               </div>
                             </div>

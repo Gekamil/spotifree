@@ -14,6 +14,7 @@ import {
   type RecentSearchItem,
 } from '../../utils/recentSearches';
 import { parseTrackArtists } from '../../utils/trackArtists';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { CloseNativeIcon, SearchNativeIcon, PlaylistNoteNativeIcon } from '../icons/SpotifyNativeIcons';
 import { BROWSE_CATEGORIES } from '../../data/browseCategories';
 import { useDailyCategoryHub } from '../../services/dailyCategoryHub';
@@ -441,8 +442,9 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
                               {trk.scVariantLabel}
                             </span>
                           )}
-                          <span className="text-xs text-[#b3b3b3] truncate">
-                            {parseTrackArtists(trk.artists).map((a: any) => a.name).join(', ')}
+                          <span className="text-xs text-[#b3b3b3] truncate flex items-center">
+                            {isExplicitTrack(trk) && <ExplicitBadge />}
+                            <span className="truncate">{parseTrackArtists(trk.artists).map((a: any) => a.name).join(', ')}</span>
                           </span>
                         </div>
                       </div>
@@ -516,8 +518,9 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
                           <span className="shrink-0 rounded-[2px] px-1.5 py-0.5 text-[9px] font-semibold bg-white/10 text-[#b3b3b3]">
                             {trk.isOfficial ? (trk.scVariantLabel || 'Remix Oficial') : (trk.scVariantLabel || 'SoundCloud')}
                           </span>
-                          <span className="text-xs text-[#b3b3b3] truncate">
-                            {parseTrackArtists(trk.artists).map((a: any) => a.name).join(', ')}
+                          <span className="text-xs text-[#b3b3b3] truncate flex items-center">
+                            {isExplicitTrack(trk) && <ExplicitBadge />}
+                            <span className="truncate">{parseTrackArtists(trk.artists).map((a: any) => a.name).join(', ')}</span>
                           </span>
                         </div>
                       </div>

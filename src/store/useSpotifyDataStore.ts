@@ -205,9 +205,132 @@ export interface DynamicShelf {
 
 export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
   {
+    id: 'shelf-global-hits',
+    title: 'Éxitos internacionales',
+    prefix: 'Tendencias mundiales',
+    type: 'featured',
+    hasSeeAll: true,
+    cards: [
+      {
+        id: '37i9dQZF1DXcBWIGoYBM5M',
+        title: "Today's Top Hits",
+        subtitle: 'Los mayores exitos del momento en todo el mundo',
+        image: 'https://i.scdn.co/image/ab67706f00000002e8ccdd567fff6a597b87586b',
+      },
+      {
+        id: '37i9dQZF1DX4JAvHpjipBk',
+        title: 'New Music Friday',
+        subtitle: 'Los lanzamientos mas esperados a nivel global',
+        image: 'https://i.scdn.co/image/ab67706f00000002eaecef062c2877a5c0f5f10e',
+      },
+      {
+        id: '37i9dQZF1DX0XUsuxWHRQd',
+        title: 'RapCaviar',
+        subtitle: 'El mejor hip-hop mundial y temas urbanos en tendencia',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/69/49/f1/6949f1a9-db34-b9cb-4e58-6321d007c79b/artwork.jpg/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZF1DWUa8ZRTfalHk',
+        title: 'Pop Rising',
+        subtitle: 'Las nuevas estrellas del pop que conquistan el mundo',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/33/87/c8/3387c827-adaa-681d-bd10-ce7d8e888b9c/22UMGIM21054.rgb.jpg/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZF1DX4o1oenSJRJd',
+        title: 'All Out 2000s',
+        subtitle: 'Los himnos que marcaron una decada inolvidable',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/3d/ac/6a/3dac6a5f-d4be-32c6-6e4a-c7a79fe5bfd9/715187754720.png/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZF1DXbITWG1ZJKYt',
+        title: 'Jazz in the Background',
+        subtitle: 'Melodias suaves y clasicas para concentrarse o descansar',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/f1/74/df/f174df13-f2f9-51ad-0801-5a0168f0a1c5/cover.jpg/600x600bb.jpg',
+      },
+    ],
+  },
+  {
+    id: 'shelf-top-charts',
+    title: 'Top listas y rankings mundiales',
+    prefix: 'Rankings por paises',
+    type: 'featured',
+    hasSeeAll: true,
+    cards: [
+      {
+        id: '37i9dQZEVXbMDoHDwVN2tF',
+        title: 'Top 50: Global',
+        subtitle: 'Actualizacion diaria con los 50 temas mas escuchados del planeta',
+        image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_global_default.jpg',
+      },
+      {
+        id: '37i9dQZEVXbLRQDuF5jeBp',
+        title: 'Top 50: USA',
+        subtitle: 'Las canciones numero uno ahora mismo en Estados Unidos',
+        image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_us_default.jpg',
+      },
+      {
+        id: '37i9dQZEVXbIPWwFssbupI',
+        title: 'Top 50: France',
+        subtitle: 'Le classement quotidien des titres les plus ecoutes en France',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZEVXbNFJfN1Vw8d9',
+        title: 'Top 50: España',
+        subtitle: 'Tu actualizacion diaria de las canciones mas escuchadas en España',
+        image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_es_default.jpg',
+      },
+      {
+        id: '37i9dQZEVXbLnolsZ8PSNw',
+        title: 'Top 50: United Kingdom',
+        subtitle: 'Daily update of the most listened tracks in the UK',
+        image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_gb_default.jpg',
+      },
+      {
+        id: '37i9dQZEVXbLiRSasKsNU9',
+        title: 'Top Canciones: Viral Global',
+        subtitle: 'Las canciones virales que estan explotando en redes',
+        image: 'https://charts-images.scdn.co/assets/locale_en/viral/daily/region_global_default.jpg',
+      },
+    ],
+  },
+  {
+    id: 'shelf-french-hits',
+    title: 'Hits francophones & Europe',
+    prefix: 'Musique francaise',
+    type: 'featured',
+    hasSeeAll: true,
+    cards: [
+      {
+        id: '37i9dQZF1DX1X23oo91SSv',
+        title: 'Hits du Moment',
+        subtitle: 'Les plus gros tubes en France et a l international',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZF1DX186v583rmzp',
+        title: 'Rap Français',
+        subtitle: 'Le meilleur de la scene rap et urbaine francaise',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/69/49/f1/6949f1a9-db34-b9cb-4e58-6321d007c79b/artwork.jpg/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZF1DWVlYsZCUQIMh',
+        title: 'Grand Hit',
+        subtitle: 'Toutes les nouveautes francaises incontournables',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/b1/e2/3f/b1e23f6e-29ba-c816-cd4a-2f995c19a25d/886447345481.jpg/600x600bb.jpg',
+      },
+      {
+        id: '37i9dQZF1DX9tPFwDMOaN1',
+        title: 'Variété d aujourd hui',
+        subtitle: 'Les plus belles voix de la chanson et pop francaise',
+        image: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/33/87/c8/3387c827-adaa-681d-bd10-ce7d8e888b9c/22UMGIM21054.rgb.jpg/600x600bb.jpg',
+      },
+    ],
+  },
+  {
     id: 'shelf-popular-playlists',
-    title: 'Éxitos y novedades',
-    prefix: 'Listas populares',
+    title: 'Éxitos en español y música latina',
+    prefix: 'Música en español',
     type: 'featured',
     hasSeeAll: true,
     cards: [
@@ -243,33 +366,6 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
       },
     ],
   },
-  {
-    id: 'shelf-top-charts',
-    title: 'Top listas',
-    prefix: 'Rankings',
-    type: 'featured',
-    hasSeeAll: true,
-    cards: [
-      {
-        id: '37i9dQZEVXbNFJfN1Vw8d9',
-        title: 'Top 50: España',
-        subtitle: 'Tu actualización diaria de las canciones más escuchadas en España',
-        image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_es_default.jpg',
-      },
-      {
-        id: '37i9dQZEVXbMDoHDwVN2tF',
-        title: 'Top 50: Global',
-        subtitle: 'Tu actualización diaria de las canciones más escuchadas en el mundo',
-        image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_global_default.jpg',
-      },
-      {
-        id: '37i9dQZEVXbLiRSasKsNU9',
-        title: 'Top Canciones: Viral España',
-        subtitle: 'Las canciones más virales en España',
-        image: 'https://charts-images.scdn.co/assets/locale_en/viral/daily/region_es_default.jpg',
-      },
-    ],
-  },
 ];
 
 export function buildExtractedShelves(_userName: string = 'Para ti'): DynamicShelf[] {
@@ -279,6 +375,56 @@ export function buildExtractedShelves(_userName: string = 'Para ti'): DynamicShe
 
 export const DEFAULT_PUBLIC_PLAYLISTS: Playlist[] = [
   {
+    id: '37i9dQZF1DXcBWIGoYBM5M',
+    name: "Today's Top Hits",
+    description: 'Los mayores exitos del momento en todo el mundo.',
+    images: [{ url: 'https://i.scdn.co/image/ab67706f00000002e8ccdd567fff6a597b87586b' }],
+    owner: { display_name: 'Spotify', id: 'spotify' },
+    tracks: { total: 50, items: [] },
+    color: '#1a4b4c',
+    is_pinned: true,
+  } as any,
+  {
+    id: '37i9dQZEVXbMDoHDwVN2tF',
+    name: 'Top 50: Global',
+    description: 'Los 50 temas mas reproducidos en el planeta.',
+    images: [{ url: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_global_default.jpg' }],
+    owner: { display_name: 'Spotify', id: 'spotify' },
+    tracks: { total: 50, items: [] },
+    color: '#1a3a4b',
+    is_pinned: false,
+  } as any,
+  {
+    id: '37i9dQZEVXbLRQDuF5jeBp',
+    name: 'Top 50: USA',
+    description: 'Las canciones mas escuchadas en Estados Unidos.',
+    images: [{ url: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_us_default.jpg' }],
+    owner: { display_name: 'Spotify', id: 'spotify' },
+    tracks: { total: 50, items: [] },
+    color: '#2e1a4b',
+    is_pinned: false,
+  } as any,
+  {
+    id: '37i9dQZEVXbIPWwFssbupI',
+    name: 'Top 50: France',
+    description: 'Le classement quotidien des titres les plus ecoutes en France.',
+    images: [{ url: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg' }],
+    owner: { display_name: 'Spotify', id: 'spotify' },
+    tracks: { total: 50, items: [] },
+    color: '#4b1a2e',
+    is_pinned: false,
+  } as any,
+  {
+    id: '37i9dQZF1DX1X23oo91SSv',
+    name: 'Hits du Moment',
+    description: 'Les plus gros tubes en France et a l international.',
+    images: [{ url: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg' }],
+    owner: { display_name: 'Spotify', id: 'spotify' },
+    tracks: { total: 50, items: [] },
+    color: '#1a4b2e',
+    is_pinned: false,
+  } as any,
+  {
     id: '37i9dQZF1DWZdsS73T1ogG',
     name: 'el nuevo urbano',
     description: 'Lo más nuevo de la música urbana.',
@@ -286,7 +432,7 @@ export const DEFAULT_PUBLIC_PLAYLISTS: Playlist[] = [
     owner: { display_name: 'Spotify', id: 'spotify' },
     tracks: { total: 50, items: [] },
     color: '#704838',
-    is_pinned: true,
+    is_pinned: false,
   } as any,
   {
     id: '37i9dQZF1DX2EiUAL7Wdfc',
@@ -296,16 +442,6 @@ export const DEFAULT_PUBLIC_PLAYLISTS: Playlist[] = [
     owner: { display_name: 'Spotify', id: 'spotify' },
     tracks: { total: 50, items: [] },
     color: '#8b3a1a',
-    is_pinned: false,
-  } as any,
-  {
-    id: '37i9dQZF1DXcBWIGoYBM5M',
-    name: 'Éxitos España',
-    description: 'Los éxitos más escuchados en España.',
-    images: [{ url: 'https://i.scdn.co/image/ab67706f00000002e8ccdd567fff6a597b87586b' }],
-    owner: { display_name: 'Spotify', id: 'spotify' },
-    tracks: { total: 50, items: [] },
-    color: '#1a4b4c',
     is_pinned: false,
   } as any,
   {

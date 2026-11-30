@@ -79,6 +79,8 @@ import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../..
 import { deduplicateTracks } from '../../utils/trackDeduplication';
 import { PLAYLIST_SORTS, loadPlaylistSort, savePlaylistSort, sortPlaylistTracks, type PlaylistSortKey } from '../mobile/PlaylistTools';
 import { AddedByAvatar, SharedMembersRow, useSharedCode, useSharedMembers } from '../common/SharedPlaylistBits';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
+import { ArtistTourSection } from '../common/ArtistTourSection';
 
 /** "Fecha en la que se añadió" like Spotify: "hace 3 días" when recent, "12 mar 2024" otherwise */
 function formatAddedAt(v?: string | null): string {
@@ -2624,33 +2626,36 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5 group-hover:text-white transition-colors">
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5 group-hover:text-white transition-colors flex items-center">
+                          {isExplicitTrack(track) && <ExplicitBadge />}
                           {sharedCode && (
                             <span className="inline-flex align-[-2px] mr-1.5">
                               <AddedByAvatar members={sharedMembers} track={track} />
                             </span>
                           )}
-                          {(() => {
-                            const parsed = parseTrackArtists(track.artists);
-                            return parsed.map((a, aIdx) => (
-                              <span
-                                key={`${track.id}-art-${aIdx}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (onSelectPlaylistById) {
-                                    const artId = a.id?.startsWith('art-')
-                                      ? a.id
-                                      : `art-${(a.name || '').toLowerCase().replace(/[\s&]+/g, '-')}`;
-                                    onSelectPlaylistById(artId, a.name);
-                                  }
-                                }}
-                                className="hover:underline hover:text-white cursor-pointer"
-                              >
-                                {a.name}
-                                {aIdx < parsed.length - 1 ? ', ' : ''}
-                              </span>
-                            ));
-                          })()}
+                          <span className="truncate">
+                            {(() => {
+                              const parsed = parseTrackArtists(track.artists);
+                              return parsed.map((a, aIdx) => (
+                                <span
+                                  key={`${track.id}-art-${aIdx}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (onSelectPlaylistById) {
+                                      const artId = a.id?.startsWith('art-')
+                                        ? a.id
+                                        : `art-${(a.name || '').toLowerCase().replace(/[\s&]+/g, '-')}`;
+                                      onSelectPlaylistById(artId, a.name);
+                                    }
+                                  }}
+                                  className="hover:underline hover:text-white cursor-pointer"
+                                >
+                                  {a.name}
+                                  {aIdx < parsed.length - 1 ? ', ' : ''}
+                                </span>
+                              ));
+                            })()}
+                          </span>
                         </p>
                       </div>
                     </div>
@@ -2848,23 +2853,23 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
       {/* Similar Artists Shelf ("Fans también escuchan") - Only on Artist Profiles */}
       {isArtist && (similarArtists.length > 0 || isLoadingSimilar) && (
-        <div className="px-8 pt-10 pb-12 mt-6 border-t border-white/10">
+        <div className="px-8 pt-10 pb-12 mt-6 border-t border-white/10 relative group/fans">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-2xl font-black text-white font-['SpotifyMixUITitle']">
               Fans también escuchan
             </h2>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6">
+          <div className="flex items-start gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 scroll-smooth no-scrollbar">
             {isLoadingSimilar && similarArtists.length === 0
               ? [1, 2, 3, 4, 5, 6].map((idx) => (
-                  <div key={`skeleton-art-${idx}`} className="p-4 rounded-lg bg-[#181818] animate-pulse flex flex-col items-center">
-                    <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-[#282828] mb-3" />
+                  <div key={`skeleton-art-${idx}`} className="w-[180px] min-w-[180px] shrink-0 p-4 rounded-lg bg-[#181818] animate-pulse flex flex-col items-center">
+                    <div className="w-32 h-32 rounded-full bg-[#282828] mb-3" />
                     <div className="h-4 w-20 bg-[#282828] rounded mb-2" />
                     <div className="h-3 w-12 bg-[#282828] rounded" />
                   </div>
                 ))
-              : similarArtists.slice(0, 6).map((relArtist) => {
+              : similarArtists.map((relArtist) => {
                   const artId = relArtist.id ? `art-${relArtist.id}` : `art-${relArtist.name.toLowerCase().replace(/[\s&]+/g, '-')}`;
                   const formattedFans = relArtist.fans && relArtist.fans > 1000
                     ? relArtist.fans >= 1000000
@@ -2876,9 +2881,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                     <div
                       key={artId}
                       onClick={() => onSelectPlaylistById?.(artId, relArtist.name, relArtist.picture || undefined)}
-                      className="p-4 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col items-center text-center shadow-md hover:shadow-xl relative"
+                      className="w-[180px] min-w-[180px] shrink-0 p-4 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col items-center text-center shadow-md hover:shadow-xl relative"
                     >
-                      <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
+                      <div className="w-32 h-32 rounded-full overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
                         {relArtist.picture ? (
                           <img
                             src={relArtist.picture}
@@ -2914,6 +2919,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 })}
           </div>
         </div>
+      )}
+
+      {/* Artist Tour ("De gira") matching Real Spotify Image 2 */}
+      {isArtist && (
+        <ArtistTourSection artistName={dynamicPlaylist.name} />
       )}
 
       {/* Artist About / Biography Card - Always shown on Artist Profiles matching Real Spotify */}

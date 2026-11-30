@@ -3,6 +3,7 @@ import { getValidAccessToken } from './spotifyAuth';
 import { filterMusicTracksOnly } from '../utils/trackFilter';
 import { withoutNotInterested } from '../utils/notInterested';
 import { rankSearchTracks, rankSearchPlaylists } from '../utils/searchRanking';
+import { BROWSE_CATEGORIES } from '../data/browseCategories';
 
 export async function fetchPlaylistDetails(id: string, options?: { refresh?: boolean }): Promise<Playlist | null> {
   try {
@@ -213,7 +214,7 @@ export async function fetchUserPlaylists(): Promise<Playlist[]> {
 }
 
 export async function fetchBrowseCategories(): Promise<any[]> {
-  return [];
+  return BROWSE_CATEGORIES;
 }
 
 export async function fetchFeaturedPlaylists(): Promise<any[]> {

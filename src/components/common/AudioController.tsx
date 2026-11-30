@@ -83,26 +83,58 @@ export const AudioController: React.FC = () => {
     registerMediaSessionHandlers();
   }, []);
 
-  // 5. Interruption & background handling: stay safely paused without forcing auto-play across devices
+  // 5. Automatic recovery from transient phone calls and continuous background playback
   useEffect(() => {
     let removeCapAppListener: (() => void) | null = null;
+
+    const handleResumeFromInterruption = () => {
+      if (audioEngine.wasPlayingBeforeInterruption) {
+        setTimeout(() => {
+          audioEngine.recoverFromSystemInterruption();
+        }, 400);
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleResumeFromInterruption);
+      window.addEventListener('pageshow', handleResumeFromInterruption);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          handleResumeFromInterruption();
+        }
+      });
+    }
 
     try {
       if (Capacitor.isPluginAvailable('App')) {
         CapApp.addListener('appStateChange', ({ isActive }) => {
-          if (!isActive) {
-            if (usePlayerStore.getState().isPlaying) {
-              audioEngine.markInterruptedBySystem();
-            }
+          if (isActive) {
+            handleResumeFromInterruption();
           }
+          // When !isActive (app minimized/backgrounded), do NOT pause audio.
+          // Native background playback and carrier continue playing like Spotify.
         }).then((h) => {
           removeCapAppListener = () => h.remove();
         }).catch(() => {});
       }
     } catch {}
 
+    const interval = setInterval(() => {
+      if (audioEngine.wasPlayingBeforeInterruption) {
+        const timeSince = Date.now() - audioEngine.interruptionTimestamp;
+        if (timeSince > 2500) {
+          audioEngine.recoverFromSystemInterruption();
+        }
+      }
+    }, 2000);
+
     return () => {
+      clearInterval(interval);
       removeCapAppListener?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleResumeFromInterruption);
+        window.removeEventListener('pageshow', handleResumeFromInterruption);
+      }
     };
   }, []);
 

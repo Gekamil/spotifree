@@ -44,6 +44,7 @@ import { showGlobalToast } from '../../utils/globalToast';
 import { isTrackDownloaded } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
 import { parseTrackArtists } from '../../utils/trackArtists';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { openDevicePickerSheet, useAudioOutputStore } from '../../services/audioOutputService';
 
 interface MobileNowPlayingModalProps {
@@ -732,23 +733,26 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                 <h1 className="text-2xl font-black text-white truncate font-['SpotifyMixUITitle']">
                   {currentTrack.name}
                 </h1>
-                <p className="text-base text-[#b3b3b3] truncate mt-0.5">
-                  {(() => {
-                    const parsed = parseTrackArtists(currentTrack.artists);
-                    return parsed.map((a, i) => (
-                      <span
-                        key={a.id || i}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClose();
-                          onSelectPlaylistById?.(a.id, a.name);
-                        }}
-                        className="hover:underline hover:text-white active:text-white"
-                      >
-                        {a.name}{i < parsed.length - 1 ? ', ' : ''}
-                      </span>
-                    ));
-                  })()}
+                <p className="text-base text-[#b3b3b3] truncate mt-0.5 flex items-center">
+                  {isExplicitTrack(currentTrack) && <ExplicitBadge />}
+                  <span className="truncate">
+                    {(() => {
+                      const parsed = parseTrackArtists(currentTrack.artists);
+                      return parsed.map((a, i) => (
+                        <span
+                          key={a.id || i}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onClose();
+                            onSelectPlaylistById?.(a.id, a.name);
+                          }}
+                          className="hover:underline hover:text-white active:text-white"
+                        >
+                          {a.name}{i < parsed.length - 1 ? ', ' : ''}
+                        </span>
+                      ));
+                    })()}
+                  </span>
                 </p>
               </div>
             </div>

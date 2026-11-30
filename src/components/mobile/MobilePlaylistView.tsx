@@ -74,6 +74,7 @@ import {
   TrackArtwork,
 } from '../../utils/trackCovers';
 import { parseTrackArtists } from '../../utils/trackArtists';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import {
   getCustomLikedSongs,
   saveCustomLikedSong,
@@ -2180,6 +2181,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                           )}
                         </div>
                         <span className="text-xs text-[#b3b3b3] truncate mt-0.5 flex items-center gap-1.5">
+                          {isExplicitTrack(track) && <ExplicitBadge />}
                           {sharedCode && <AddedByAvatar members={sharedMembers} track={track} />}
                           {(findDeviceMatch(track) || downloadedTrackIds.has(cleanTrackId)) && (
                             <span title="Suena sin conexión (Modo avión)" className="shrink-0 -mr-0.5">

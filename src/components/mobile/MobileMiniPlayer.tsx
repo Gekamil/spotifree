@@ -12,6 +12,7 @@ import { resolveVibrantColor } from '../../utils/spotifyColor';
 import { getTrackCoverUrl, resolveTrackCoversBatch, isPlaylistOrGenericCover, handleTrackCoverError } from '../../utils/trackCovers';
 import { useUIStore } from '../../store/useUIStore';
 import { parseTrackArtists } from '../../utils/trackArtists';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { openDevicePickerSheet, useAudioOutputStore } from '../../services/audioOutputService';
 
 interface MobileMiniPlayerProps {
@@ -184,8 +185,9 @@ export const MobileMiniPlayer: React.FC<MobileMiniPlayerProps> = ({ onOpenFullPl
               {currentTrack.name}
             </span>
           </div>
-          <span className="text-[11.5px] text-white/70 truncate leading-tight mt-0.5">
-            {parseTrackArtists(currentTrack.artists).map((a) => a.name).join(', ') || 'Spotifree'}
+          <span className="text-[11.5px] text-white/70 truncate leading-tight mt-0.5 flex items-center">
+            {isExplicitTrack(currentTrack) && <ExplicitBadge />}
+            <span className="truncate">{parseTrackArtists(currentTrack.artists).map((a) => a.name).join(', ') || 'Spotifree'}</span>
           </span>
         </div>
       </div>

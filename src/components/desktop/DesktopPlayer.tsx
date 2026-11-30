@@ -27,6 +27,7 @@ import { DevicePickerButton, MiniPlayerButton, restoreAudioOutput } from './Play
 import { useLabsStore, openSpeedControlSheet, isTrackDisliked } from '../../services/labsService';
 import { isNotInterested, undoNotInterested } from '../../utils/notInterested';
 import { showGlobalToast } from '../../utils/globalToast';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 
 interface DesktopPlayerProps {
   onSelectPlaylistById?: (id: string, customName?: string, customImage?: string) => void;
@@ -306,25 +307,28 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({ onSelectPlaylistBy
               >
                 {currentTrack.name}
               </span>
-              <span className="text-[#b3b3b3] text-[11px] truncate mt-0.5">
-                {(() => {
-                  const parsed = parseTrackArtists(currentTrack.artists);
-                  return parsed.map((a, i) => (
-                    <span
-                      key={a.id || i}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const artId = a.id?.startsWith('art-')
-                          ? a.id
-                          : `art-${(a.name || '').toLowerCase().replace(/[\s&]+/g, '-')}`;
-                        onSelectPlaylistById?.(artId, a.name);
-                      }}
-                      className="hover:underline hover:text-white cursor-pointer"
-                    >
-                      {a.name}{i < parsed.length - 1 ? ', ' : ''}
-                    </span>
-                  ));
-                })()}
+              <span className="text-[#b3b3b3] text-[11px] truncate mt-0.5 flex items-center">
+                {isExplicitTrack(currentTrack) && <ExplicitBadge />}
+                <span className="truncate">
+                  {(() => {
+                    const parsed = parseTrackArtists(currentTrack.artists);
+                    return parsed.map((a, i) => (
+                      <span
+                        key={a.id || i}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const artId = a.id?.startsWith('art-')
+                            ? a.id
+                            : `art-${(a.name || '').toLowerCase().replace(/[\s&]+/g, '-')}`;
+                          onSelectPlaylistById?.(artId, a.name);
+                        }}
+                        className="hover:underline hover:text-white cursor-pointer"
+                      >
+                        {a.name}{i < parsed.length - 1 ? ', ' : ''}
+                      </span>
+                    ));
+                  })()}
+                </span>
               </span>
             </div>
 

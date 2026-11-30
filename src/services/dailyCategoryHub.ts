@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import { CATEGORY_HUBS, type HubCard, type HubShelf } from '../data/categoryHubs';
+import { BROWSE_CATEGORIES } from '../data/browseCategories';
 import { searchSpotify } from './spotifyApi';
 
 /** Searches per category: two of them are used each day */
@@ -89,6 +90,120 @@ const CATEGORY_SEARCHES: Record<string, Array<{ q: string; title: string }>> = {
     { q: 'techno', title: 'Techno' },
     { q: 'edm', title: 'EDM' },
   ],
+  'cat-hiphop': [
+    { q: 'hip hop', title: 'Hip-Hop' },
+    { q: 'rap', title: 'Rap internacional' },
+    { q: 'trap', title: 'Trap' },
+    { q: 'old school hip hop', title: 'Old School' },
+  ],
+  'cat-rnb': [
+    { q: 'r&b', title: 'R&B contemporáneo' },
+    { q: 'soul r&b', title: 'Soul & R&B' },
+    { q: 'slow jams', title: 'Slow Jams' },
+  ],
+  'cat-flamenco': [
+    { q: 'flamenco', title: 'Flamenco puro' },
+    { q: 'flamenco fusión', title: 'Flamenco fusión' },
+    { q: 'rumba', title: 'Rumba' },
+  ],
+  'cat-dormir': [
+    { q: 'sleep', title: 'Música para dormir' },
+    { q: 'ambient sleep', title: 'Ambiente nocturno' },
+    { q: 'ruido blanco', title: 'Sonidos relajantes' },
+  ],
+  'cat-chill': [
+    { q: 'chillout', title: 'Chill Out' },
+    { q: 'lo-fi beats', title: 'Lo-Fi' },
+    { q: 'relax acústico', title: 'Relax' },
+  ],
+  'cat-concentracion': [
+    { q: 'estudio concentración', title: 'Música para concentrarse' },
+    { q: 'piano instrumental', title: 'Piano relajante' },
+    { q: 'deep focus', title: 'Deep Focus' },
+  ],
+  'cat-entrenar': [
+    { q: 'workout gym', title: 'Para entrenar a tope' },
+    { q: 'fitness motivation', title: 'Motivación fitness' },
+    { q: 'running', title: 'Para correr' },
+  ],
+  'cat-fiesta': [
+    { q: 'fiesta party', title: 'Modo fiesta' },
+    { q: 'temazos discoteca', title: 'Temazos para bailar' },
+    { q: 'club hits', title: 'Club Hits' },
+  ],
+  'cat-coche': [
+    { q: 'música en el coche', title: 'Viaje en carretera' },
+    { q: 'cantar en el coche', title: 'Para cantar a todo volumen' },
+  ],
+  'cat-animo': [
+    { q: 'buen rollo felicidad', title: 'Buen rollo' },
+    { q: 'energía positiva', title: 'Energía positiva' },
+  ],
+  'cat-bienestar': [
+    { q: 'meditación bienestar', title: 'Meditación y calma' },
+    { q: 'yoga spa', title: 'Yoga & Spa' },
+  ],
+  'cat-clasica': [
+    { q: 'música clásica', title: 'Grandes obras maestras' },
+    { q: 'piano clásico', title: 'Piano clásico' },
+  ],
+  'cat-jazz': [
+    { q: 'jazz clásico', title: 'Clásicos del jazz' },
+    { q: 'smooth jazz', title: 'Smooth Jazz' },
+  ],
+  'cat-metal': [
+    { q: 'heavy metal', title: 'Heavy Metal' },
+    { q: 'metalcore', title: 'Metalcore & Hard Rock' },
+  ],
+  'cat-soul': [
+    { q: 'soul funk', title: 'Soul & Funk' },
+    { q: 'motown classics', title: 'Clásicos Motown' },
+  ],
+  'cat-kpop': [
+    { q: 'k-pop hits', title: 'K-Pop Top Hits' },
+    { q: 'k-pop girl groups', title: 'K-Pop Stars' },
+  ],
+  'cat-country': [
+    { q: 'country hits', title: 'Country Hits' },
+    { q: 'modern country', title: 'Modern Country' },
+  ],
+  'cat-gaming': [
+    { q: 'gaming electro', title: 'Música para jugar' },
+    { q: 'synthwave', title: 'Synthwave & Electro' },
+  ],
+  'cat-reggae': [
+    { q: 'reggae roots', title: 'Reggae Roots' },
+    { q: 'dancehall', title: 'Dancehall & Caribe' },
+  ],
+  'cat-decadas': [
+    { q: 'éxitos de los 2000', title: 'Éxitos de los 2000' },
+    { q: 'éxitos de los 90', title: 'Años 90' },
+    { q: 'éxitos de los 80', title: 'Años 80' },
+  ],
+  'cat-punk': [
+    { q: 'punk rock', title: 'Punk Rock' },
+    { q: 'pop punk', title: 'Pop Punk' },
+  ],
+  'cat-acustico': [
+    { q: 'acústico pop', title: 'Versiones acústicas' },
+    { q: 'guitarra acústica', title: 'Guitarra acústica' },
+  ],
+  'cat-soundtracks': [
+    { q: 'bandas sonoras cine', title: 'Bandas sonoras míticas' },
+    { q: 'movie themes', title: 'Cine & Series' },
+  ],
+  'cat-verano': [
+    { q: 'canciones del verano', title: 'Hits de verano' },
+    { q: 'playa sol', title: 'Playa y sol' },
+  ],
+  'cat-viajes': [
+    { q: 'música para viajar', title: 'Para viajar' },
+    { q: 'wanderlust', title: 'Ruta y aventura' },
+  ],
+  'cat-familia': [
+    { q: 'música infantil niños', title: 'Canciones para niños' },
+    { q: 'familia Disney', title: 'En familia' },
+  ],
   'cat-descubrir': [
     { q: 'descubrir', title: 'Por descubrir' },
     { q: 'joyas ocultas', title: 'Joyas ocultas' },
@@ -127,7 +242,22 @@ function seededShuffle<T>(items: T[], seed: number): T[] {
 
 /** The curated shelves of a category, reshuffled for the day (no network) */
 export function curatedShelvesForDay(categoryId: string, day = todayKey()): HubShelf[] {
-  const shelves = (CATEGORY_HUBS[categoryId] || CATEGORY_HUBS['cat-musica']).shelves;
+  let shelves = CATEGORY_HUBS[categoryId]?.shelves;
+  if (!shelves || shelves.length === 0) {
+    const cat = BROWSE_CATEGORIES.find((c) => c.id === categoryId);
+    const searches = CATEGORY_SEARCHES[categoryId] || [{ q: cat?.title || 'musica', title: cat?.title || 'Populares' }];
+    shelves = searches.slice(0, 3).map((s) => ({
+      title: s.title,
+      cards: [
+        {
+          id: cat?.playlistId || '37i9dQZF1DXcBWIGoYBM5M',
+          title: `${cat?.title || 'Musica'} - ${s.title}`,
+          subtitle: `Lo mejor y novedades de ${cat?.title || 'este genero'}`,
+          image: cat?.imgSrc || 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
+        },
+      ],
+    }));
+  }
   const seed = hashString(`${categoryId}:${day}`);
   return seededShuffle(
     shelves.map((s, i) => ({ title: s.title, cards: seededShuffle(s.cards, seed + i * 7919) })),

@@ -27,6 +27,7 @@ export interface Track {
   added_by?: string | { id?: string; name?: string; avatarUrl?: string };
   playlistId?: string;
   preview_url?: string | null;
+  explicit?: boolean;
   isSmartRecommendation?: boolean;
   canvasUrl?: string | null;
   scAltId?: string;

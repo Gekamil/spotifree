@@ -4,6 +4,7 @@ import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import { toHDImage } from '../../utils/formatters';
 import { getArtistPicture } from '../../utils/artistImage';
+import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 
 export interface FeedCard {
   id: string;
@@ -15,6 +16,7 @@ export interface FeedCard {
   badgeColor?: string;
   isRadio?: boolean;
   video?: string | null;
+  explicit?: boolean;
 }
 
 function cleanSubtitle(text?: string): string {
@@ -212,8 +214,11 @@ const CarouselCard: React.FC<{
       <h3 className="font-bold text-white text-[13px] truncate mb-1 font-['SpotifyMixUI']">
         {card.title}
       </h3>
-      <p className="text-[#b3b3b3] text-xs line-clamp-2 leading-relaxed">
-        {cleanSubtitle(card.subtitle)}
+      <p className="text-[#b3b3b3] text-xs line-clamp-2 leading-relaxed flex items-center">
+        {(card.explicit || isExplicitTrack({ name: card.title })) && (
+          <ExplicitBadge />
+        )}
+        <span className="truncate">{cleanSubtitle(card.subtitle)}</span>
       </p>
     </div>
   );

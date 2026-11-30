@@ -16,10 +16,16 @@ export const APP_VERSION = '1.8.0';
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
     version: '1.8',
-    date: '29 de noviembre, 2026',
-    title: 'Spotifree 1.8: Boton Entrar como invitado, control de acceso sin sesion, reproduccion pausada entre dispositivos y coche, sincronizacion multidispositivo sin sobrescrituras y persistencia comunitaria de audios',
+    date: '30 de noviembre, 2026',
+    title: 'Spotifree 1.8: Perfiles de artistas con giras y scroll horizontal, badge explicito [E], catalogo completo de 38 categorias, modo invitado internacional y reproduccion continua en segundo plano',
     isLatest: true,
     highlights: [
+      'Diseno no encogible con scroll horizontal en perfil de artista: las portadas de albumes, discografia, sencillos y artistas relacionados mantienen sus dimensiones fijas y no se reducen al abrir la barra lateral del reproductor en escritorio, permitiendo navegacion fluida con desplazamiento horizontal.',
+      'Badge oficial de contenido explicito [E]: anadida la etiqueta cuadrada oscura con la letra E en blanco con el diseno exacto de Spotify en pistas, tarjetas de feed, vistas de busqueda, cola y reproductores de escritorio y movil.',
+      'Seccion de conciertos y giras de artistas ("De gira"): integracion completa del calendario de conciertos en perfiles de artistas (ejemplo Milo J con fechas autenticas en Santo Domingo, Miami Beach y Brooklyn), con selector de mes y dia, ciudad, recinto, hora y enlace a entradas.',
+      'Catalogo completo de Explorar todo (38 categorias): ampliadas las categorias de busqueda a 38 apartados oficiales de Spotify (Hip-Hop, R&B, Flamenco, Dormir, Chill, Concentracion, Entrenar, Fiesta, En el coche, Clasica, Jazz, Metal, K-Pop, Gaming y mas), cada uno con portadas coloreadas, imagenes dinamicas y playlists exclusivas.',
+      'Recomendaciones internacionales para el Modo Invitado: la sesion de invitado ahora cuenta con listas globales e internacionales de multiples idiomas y regiones (Top 50 USA, France, United Kingdom, exitos mundiales y hits francofonos), mas alla de los rankings de Espana.',
+      'Reproduccion nativa continua en segundo plano: la musica se mantiene reproduciendose al minimizar o salir de la aplicacion en el movil o bloquear la pantalla, conservando el comportamiento nativo de Spotify sin pausas como reproductor web.',
       'Boton blanco "Entrar como invitado" exclusivo en la pantalla principal: ubicado justo debajo del boton verde de inicio de sesion, con diseno identico a la interfaz de Spotify. Permite explorar Spotifree al instante sin registrarse, con reproduccion completa, busqueda y recomendaciones de exitos.',
       'Control de acceso estricto sin sesion: cualquier intento de acceder a busqueda, biblioteca, cola o reproduccion sin haber iniciado sesion o entrado como invitado solicita autenticacion y mantiene protegida la aplicacion.',
       'Fin de reproduccion forzada entre dispositivos y coche: al apagar el vehiculo o desconectar el audio, la musica no vuelve a encenderse automaticamente al abrir la app en el movil; se mantiene en pausa con la cancion y segundo listos para que el usuario la reanude manualmente cuando lo desee.',

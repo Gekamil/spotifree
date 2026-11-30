@@ -10,6 +10,8 @@ import {
   type DiscographyFilter,
 } from '../../utils/artistDiscography';
 
+import { ArtistTourSection } from './ArtistTourSection';
+
 export type { ArtistReleaseItem, ArtistPlaylistItem, DiscographyFilter };
 
 interface DesktopArtistDiscographyProps {
@@ -27,6 +29,10 @@ export const DesktopArtistDiscographySection: React.FC<DesktopArtistDiscographyP
 }) => {
   const [filter, setFilter] = useState<DiscographyFilter>('popular');
   const [showAll, setShowAll] = useState(false);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
 
   const availableFilters = useMemo(() => {
     const hasAlbums = items.some((i) => i.recordType === 'album');
@@ -43,17 +49,43 @@ export const DesktopArtistDiscographySection: React.FC<DesktopArtistDiscographyP
 
   const activeFilter: DiscographyFilter = availableFilters.some((f) => f.id === filter) ? filter : 'popular';
   const filtered = useMemo(() => filterAndSortDiscography(items, activeFilter), [items, activeFilter]);
-  const visible = showAll ? filtered : filtered.slice(0, 6);
+
+  const checkScroll = React.useCallback(() => {
+    if (!scrollRef.current) return;
+    const { scrollLeft, scrollWidth, clientWidth } = scrollRef.current;
+    setCanScrollLeft(scrollLeft > 10);
+    setCanScrollRight(scrollLeft < scrollWidth - clientWidth - 10);
+  }, []);
+
+  React.useEffect(() => {
+    checkScroll();
+    window.addEventListener('resize', checkScroll);
+    return () => window.removeEventListener('resize', checkScroll);
+  }, [filtered, checkScroll]);
+
+  const scroll = (direction: 'left' | 'right') => {
+    if (!scrollRef.current) return;
+    const distance = scrollRef.current.clientWidth * 0.75;
+    scrollRef.current.scrollBy({
+      left: direction === 'left' ? -distance : distance,
+      behavior: 'smooth',
+    });
+    setTimeout(checkScroll, 400);
+  };
 
   if (!isLoading && items.length === 0) return null;
 
   return (
-    <div className="px-8 pt-8 pb-4 mt-4 border-t border-white/10">
+    <div
+      className="px-8 pt-8 pb-4 mt-4 border-t border-white/10 relative group/disc"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-2xl font-black text-white font-['SpotifyMixUITitle']">
           Discografía
         </h2>
-        {filtered.length > 6 && (
+        {filtered.length > 5 && (
           <button
             type="button"
             onClick={() => setShowAll((v) => !v)}
@@ -86,58 +118,137 @@ export const DesktopArtistDiscographySection: React.FC<DesktopArtistDiscographyP
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-5">
-        {isLoading && items.length === 0
-          ? [1, 2, 3, 4, 5, 6].map((idx) => (
-              <div key={`skel-disc-${idx}`} className="p-3.5 rounded-lg bg-[#181818] animate-pulse">
-                <div className="aspect-square w-full rounded-[4px] bg-[#282828] mb-3" />
-                <div className="h-4 w-3/4 bg-[#282828] rounded mb-2" />
-                <div className="h-3 w-1/2 bg-[#282828] rounded" />
+      {showAll ? (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-5">
+          {filtered.map((item) => (
+            <div
+              key={item.id}
+              onClick={() => onSelectAlbum(item)}
+              className="p-3.5 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col shadow-md hover:shadow-xl relative"
+            >
+              <div className="aspect-square w-full rounded-[4px] overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
+                {item.cover ? (
+                  <img
+                    src={item.cover}
+                    alt={item.name}
+                    onError={handleImageError}
+                    className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                    loading="lazy"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[#b3b3b3]">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+                    </svg>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayAlbum(item);
+                  }}
+                  className="absolute bottom-2 right-2 w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-106 shadow-xl flex items-center justify-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 cursor-pointer"
+                  title={`Reproducir ${item.name}`}
+                >
+                  <PlayNativeIcon size={18} className="text-black ml-0.5" />
+                </button>
               </div>
-            ))
-          : visible.map((item) => (
-              <div
-                key={item.id}
-                onClick={() => onSelectAlbum(item)}
-                className="p-3.5 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col shadow-md hover:shadow-xl relative"
-              >
-                <div className="aspect-square w-full rounded-[4px] overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
-                  {item.cover ? (
-                    <img
-                      src={item.cover}
-                      alt={item.name}
-                      onError={handleImageError}
-                      className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#b3b3b3]">
-                      <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
-                      </svg>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPlayAlbum(item);
-                    }}
-                    className="absolute bottom-2 right-2 w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-106 shadow-xl flex items-center justify-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 cursor-pointer"
-                    title={`Reproducir ${item.name}`}
+              <span className="font-bold text-white text-sm truncate w-full group-hover:underline">
+                {item.name}
+              </span>
+              <span className="text-xs text-[#b3b3b3] mt-1 truncate w-full">
+                {formatDesktopReleaseSubtitle(item)}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="relative">
+          {canScrollLeft && isHovered && (
+            <button
+              type="button"
+              onClick={() => scroll('left')}
+              className="w-10 h-10 rounded-full bg-[#121212]/90 hover:bg-[#282828] text-white flex items-center justify-center absolute -left-3 top-1/2 -translate-y-1/2 shadow-2xl border border-white/10 z-30 transition-transform hover:scale-106 active:scale-95 cursor-pointer"
+              title="Desplazar hacia la izquierda"
+            >
+              <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M11.03.47a.75.75 0 0 1 0 1.06L4.81 7.75l6.22 6.22a.75.75 0 1 1-1.06 1.06l-6.75-6.75a.75.75 0 0 1 0-1.06l6.75-6.75a.75.75 0 0 1 1.06 0z" />
+              </svg>
+            </button>
+          )}
+
+          <div
+            ref={scrollRef}
+            onScroll={checkScroll}
+            className="flex items-start gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 scroll-smooth no-scrollbar"
+          >
+            {isLoading && items.length === 0
+              ? [1, 2, 3, 4, 5, 6].map((idx) => (
+                  <div key={`skel-disc-${idx}`} className="w-[180px] min-w-[180px] shrink-0 p-3.5 rounded-lg bg-[#181818] animate-pulse">
+                    <div className="aspect-square w-full rounded-[4px] bg-[#282828] mb-3" />
+                    <div className="h-4 w-3/4 bg-[#282828] rounded mb-2" />
+                    <div className="h-3 w-1/2 bg-[#282828] rounded" />
+                  </div>
+                ))
+              : filtered.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => onSelectAlbum(item)}
+                    className="w-[180px] min-w-[180px] shrink-0 p-3.5 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col shadow-md hover:shadow-xl relative"
                   >
-                    <PlayNativeIcon size={18} className="text-black ml-0.5" />
-                  </button>
-                </div>
-                <span className="font-bold text-white text-sm truncate w-full group-hover:underline">
-                  {item.name}
-                </span>
-                <span className="text-xs text-[#b3b3b3] mt-1 truncate w-full">
-                  {formatDesktopReleaseSubtitle(item)}
-                </span>
-              </div>
-            ))}
-      </div>
+                    <div className="aspect-square w-full rounded-[4px] overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
+                      {item.cover ? (
+                        <img
+                          src={item.cover}
+                          alt={item.name}
+                          onError={handleImageError}
+                          className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[#b3b3b3]">
+                          <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+                          </svg>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayAlbum(item);
+                        }}
+                        className="absolute bottom-2 right-2 w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-106 shadow-xl flex items-center justify-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 cursor-pointer"
+                        title={`Reproducir ${item.name}`}
+                      >
+                        <PlayNativeIcon size={18} className="text-black ml-0.5" />
+                      </button>
+                    </div>
+                    <span className="font-bold text-white text-sm truncate w-full group-hover:underline">
+                      {item.name}
+                    </span>
+                    <span className="text-xs text-[#b3b3b3] mt-1 truncate w-full">
+                      {formatDesktopReleaseSubtitle(item)}
+                    </span>
+                  </div>
+                ))}
+          </div>
+
+          {canScrollRight && isHovered && (
+            <button
+              type="button"
+              onClick={() => scroll('right')}
+              className="w-10 h-10 rounded-full bg-[#121212]/90 hover:bg-[#282828] text-white flex items-center justify-center absolute -right-3 top-1/2 -translate-y-1/2 shadow-2xl border border-white/10 z-30 transition-transform hover:scale-106 active:scale-95 cursor-pointer"
+              title="Desplazar hacia la derecha"
+            >
+              <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.97.47a.75.75 0 0 0 0 1.06L11.19 7.75 4.97 13.97a.75.75 0 1 0 1.06 1.06l6.75-6.75a.75.75 0 0 0 0-1.06l-6.75-6.75a.75.75 0 0 0-1.06 0z" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -156,18 +267,47 @@ export const DesktopArtistPlaylistsSection: React.FC<DesktopArtistPlaylistsProps
   onPlayPlaylist,
 }) => {
   const [showAll, setShowAll] = useState(false);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
+
+  const checkScroll = React.useCallback(() => {
+    if (!scrollRef.current) return;
+    const { scrollLeft, scrollWidth, clientWidth } = scrollRef.current;
+    setCanScrollLeft(scrollLeft > 10);
+    setCanScrollRight(scrollLeft < scrollWidth - clientWidth - 10);
+  }, []);
+
+  React.useEffect(() => {
+    checkScroll();
+    window.addEventListener('resize', checkScroll);
+    return () => window.removeEventListener('resize', checkScroll);
+  }, [playlists, checkScroll]);
+
+  const scroll = (direction: 'left' | 'right') => {
+    if (!scrollRef.current) return;
+    const distance = scrollRef.current.clientWidth * 0.75;
+    scrollRef.current.scrollBy({
+      left: direction === 'left' ? -distance : distance,
+      behavior: 'smooth',
+    });
+    setTimeout(checkScroll, 400);
+  };
 
   if (!playlists || playlists.length === 0) return null;
 
-  const visible = showAll ? playlists : playlists.slice(0, 6);
-
   return (
-    <div className="px-8 pt-8 pb-4 mt-4 border-t border-white/10">
+    <div
+      className="px-8 pt-8 pb-4 mt-4 border-t border-white/10 relative group/pl"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       <div className="flex items-center justify-between mb-5">
         <h2 className="text-2xl font-black text-white font-['SpotifyMixUITitle']">
           Incluye a {artistName}
         </h2>
-        {playlists.length > 6 && (
+        {playlists.length > 5 && (
           <button
             type="button"
             onClick={() => setShowAll((v) => !v)}
@@ -178,50 +318,129 @@ export const DesktopArtistPlaylistsSection: React.FC<DesktopArtistPlaylistsProps
         )}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-5">
-        {visible.map((pl) => (
-          <div
-            key={pl.id}
-            onClick={() => onSelectPlaylist(pl)}
-            className="p-3.5 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col shadow-md hover:shadow-xl relative"
-          >
-            <div className="aspect-square w-full rounded-[4px] overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
-              {pl.image ? (
-                <img
-                  src={pl.image}
-                  alt={pl.name}
-                  onError={handleImageError}
-                  className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
-                  loading="lazy"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[#b3b3b3]">
-                  <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
-                  </svg>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onPlayPlaylist(pl);
-                }}
-                className="absolute bottom-2 right-2 w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-106 shadow-xl flex items-center justify-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 cursor-pointer"
-                title={`Reproducir ${pl.name}`}
-              >
-                <PlayNativeIcon size={18} className="text-black ml-0.5" />
-              </button>
+      {showAll ? (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-5">
+          {playlists.map((pl) => (
+            <div
+              key={pl.id}
+              onClick={() => onSelectPlaylist(pl)}
+              className="p-3.5 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col shadow-md hover:shadow-xl relative"
+            >
+              <div className="aspect-square w-full rounded-[4px] overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
+                {pl.image ? (
+                  <img
+                    src={pl.image}
+                    alt={pl.name}
+                    onError={handleImageError}
+                    className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                    loading="lazy"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[#b3b3b3]">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+                    </svg>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayPlaylist(pl);
+                  }}
+                  className="absolute bottom-2 right-2 w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-106 shadow-xl flex items-center justify-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 cursor-pointer"
+                  title={`Reproducir ${pl.name}`}
+                >
+                  <PlayNativeIcon size={18} className="text-black ml-0.5" />
+                </button>
+              </div>
+              <span className="font-bold text-white text-sm truncate w-full group-hover:underline">
+                {pl.name}
+              </span>
+              <span className="text-xs text-[#b3b3b3] mt-1 truncate w-full">
+                {pl.owner ? `De ${pl.owner}` : 'Spotify'}
+              </span>
             </div>
-            <span className="font-bold text-white text-sm truncate w-full group-hover:underline">
-              {pl.name}
-            </span>
-            <span className="text-xs text-[#b3b3b3] mt-1 truncate w-full">
-              {pl.owner ? `De ${pl.owner}` : 'Spotify'}
-            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="relative">
+          {canScrollLeft && isHovered && (
+            <button
+              type="button"
+              onClick={() => scroll('left')}
+              className="w-10 h-10 rounded-full bg-[#121212]/90 hover:bg-[#282828] text-white flex items-center justify-center absolute -left-3 top-1/2 -translate-y-1/2 shadow-2xl border border-white/10 z-30 transition-transform hover:scale-106 active:scale-95 cursor-pointer"
+              title="Desplazar hacia la izquierda"
+            >
+              <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M11.03.47a.75.75 0 0 1 0 1.06L4.81 7.75l6.22 6.22a.75.75 0 1 1-1.06 1.06l-6.75-6.75a.75.75 0 0 1 0-1.06l6.75-6.75a.75.75 0 0 1 1.06 0z" />
+              </svg>
+            </button>
+          )}
+
+          <div
+            ref={scrollRef}
+            onScroll={checkScroll}
+            className="flex items-start gap-5 overflow-x-auto pb-4 pt-1 -mx-2 px-2 scroll-smooth no-scrollbar"
+          >
+            {playlists.map((pl) => (
+              <div
+                key={pl.id}
+                onClick={() => onSelectPlaylist(pl)}
+                className="w-[180px] min-w-[180px] shrink-0 p-3.5 rounded-lg bg-[#181818] hover:bg-[#282828] transition-all cursor-pointer group flex flex-col shadow-md hover:shadow-xl relative"
+              >
+                <div className="aspect-square w-full rounded-[4px] overflow-hidden mb-3 relative shadow-lg bg-[#242424] flex items-center justify-center">
+                  {pl.image ? (
+                    <img
+                      src={pl.image}
+                      alt={pl.name}
+                      onError={handleImageError}
+                      className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[#b3b3b3]">
+                      <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+                      </svg>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlayPlaylist(pl);
+                    }}
+                    className="absolute bottom-2 right-2 w-11 h-11 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-106 shadow-xl flex items-center justify-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 cursor-pointer"
+                    title={`Reproducir ${pl.name}`}
+                  >
+                    <PlayNativeIcon size={18} className="text-black ml-0.5" />
+                  </button>
+                </div>
+                <span className="font-bold text-white text-sm truncate w-full group-hover:underline">
+                  {pl.name}
+                </span>
+                <span className="text-xs text-[#b3b3b3] mt-1 truncate w-full">
+                  {pl.owner ? `De ${pl.owner}` : 'Spotify'}
+                </span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+
+          {canScrollRight && isHovered && (
+            <button
+              type="button"
+              onClick={() => scroll('right')}
+              className="w-10 h-10 rounded-full bg-[#121212]/90 hover:bg-[#282828] text-white flex items-center justify-center absolute -right-3 top-1/2 -translate-y-1/2 shadow-2xl border border-white/10 z-30 transition-transform hover:scale-106 active:scale-95 cursor-pointer"
+              title="Desplazar hacia la derecha"
+            >
+              <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M4.97.47a.75.75 0 0 0 0 1.06L11.19 7.75 4.97 13.97a.75.75 0 1 0 1.06 1.06l6.75-6.75a.75.75 0 0 0 0-1.06l-6.75-6.75a.75.75 0 0 0-1.06 0z" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -466,6 +685,9 @@ export const MobileArtistDiscoverySections: React.FC<MobileArtistDiscoveryProps>
           </div>
         </div>
       )}
+
+      {/* 4. Artist Tour Dates ("De gira") matching Real Spotify Image 2 */}
+      <ArtistTourSection artistName={artistName} />
 
       {/* Full Discography Overlay Screen when tapping "Ver discografía" / "Mostrar todos" */}
       {isFullDiscographyOpen && (
