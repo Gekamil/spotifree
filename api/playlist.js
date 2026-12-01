@@ -94,6 +94,7 @@ function parseEmbedHtml(html, cleanId) {
  */
 export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = '', refresh = false, offset = 0, limit = 100 } = {}) {
   let cleanId = (playlistId || '')
+    .replace(/^imported-sp-/i, '')
     .replace(/^https?:\/\/(open\.spotify\.com|spotify\.link)\/(?:intl-[a-z]+\/)?(playlist|album)\//i, '')
     .replace(/^spotify:playlist:/i, '')
     .replace(/^spotify:album:/i, '')
@@ -1662,8 +1663,16 @@ export default async function handler(req, res) {
       }
       return res.status(404).json({ error: 'No se pudo resolver la playlist de SoundCloud.' });
     }
-    if (reqType === 'youtube' || id.startsWith('PL') || id.startsWith('RD') || id.startsWith('OLAK5uy_') || id.startsWith('yt-')) {
-      const cleanListId = id.replace(/^yt-/, '');
+    const cleanImportedYt = id.startsWith('imported-yt-') ? id.replace(/^imported-yt-/i, '') : '';
+    const isRealYtId =
+      reqType === 'youtube' ||
+      id.startsWith('PL') ||
+      id.startsWith('RD') ||
+      id.startsWith('OLAK5uy_') ||
+      id.startsWith('yt-') ||
+      /^(PL|RD|OLAK5uy_|UU)[a-zA-Z0-9_-]{8,}/.test(cleanImportedYt);
+    if (isRealYtId) {
+      const cleanListId = cleanImportedYt || id.replace(/^yt-/, '');
       try {
         const ytResult = await resolveYouTubePlaylist(cleanListId);
         return res.status(200).json(ytResult);

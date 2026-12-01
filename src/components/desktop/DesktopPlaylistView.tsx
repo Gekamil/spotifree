@@ -23,7 +23,7 @@ import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
 import { formatDuration, stripHtml } from '../../utils/formatters';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
-import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist } from '../../utils/userStorage';
+import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById } from '../../utils/userStorage';
 import { audioEngine } from '../../services/audioEngine';
 import {
   isPlaylistDownloaded,
@@ -198,28 +198,53 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
   const handleSyncPlaylistSongs = async () => {
     if (isRefreshingTracks) return;
+    const plId = dynamicPlaylist.id || playlist.id;
+    const cleanPl = plId.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+    const isImportedSpotify = /^imported-sp-/i.test(cleanPl);
+    const isNonRemoteCustom =
+      !isLikedInitially &&
+      !isImportedSpotify &&
+      (cleanPl.startsWith('custom-') ||
+        cleanPl.startsWith('pl-custom-') ||
+        cleanPl.startsWith('local-') ||
+        cleanPl.startsWith('imported-') ||
+        Boolean((dynamicPlaylist as any).is_custom));
+    if (isNonRemoteCustom) {
+      showGlobalToast('Lista guardada localmente en tu cuenta');
+      return;
+    }
+
     setIsRefreshingTracks(true);
     showGlobalToast('Sincronizando canciones...');
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
-      const plId = dynamicPlaylist.id || playlist.id;
       const isLiked = isLikedInitially;
-      const fetchId = isLiked ? 'collection-tracks' : plId;
+      const fetchId = isLiked
+        ? 'collection-tracks'
+        : isImportedSpotify
+        ? cleanPl.replace(/^imported-sp-/i, '')
+        : plId;
       const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
       const accessToken = typeof window !== 'undefined' ? window.localStorage.getItem('spotify_access_token') || '' : '';
       const headers: Record<string, string> = {};
       if (userCookie) headers['x-spotify-cookie'] = userCookie;
       if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
 
-      const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, { headers });
+      const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, {
+        headers,
+        signal: controller.signal,
+      });
       if (res.ok) {
         const data = await res.json();
         if (data?.tracks?.items) {
-          useSpotifyDataStore.getState().cachePlaylistDetails(data);
+          const preservedData = { ...data, id: plId, ...(isImportedSpotify ? { is_custom: true } : {}) };
+          useSpotifyDataStore.getState().cachePlaylistDetails(preservedData);
           useSpotifyDataStore.getState().updatePlaylist(plId, {
             tracks: data.tracks,
           });
           window.dispatchEvent(
-            new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: plId, data } })
+            new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: plId, data: preservedData } })
           );
           showGlobalToast(`Lista actualizada (${data.tracks.items.length} canciones)`);
           return;
@@ -229,6 +254,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     } catch {
       showGlobalToast('Error al actualizar la lista');
     } finally {
+      clearTimeout(timeoutId);
       setIsRefreshingTracks(false);
     }
   };
@@ -269,6 +295,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       }
     } catch {}
   }
+  const sharedInitPl = getSharedPlaylistById(playlist.id) || getSharedPlaylistById(cleanInitId);
   const rawBaseTracks = isLikedInitially
     ? deduplicateTracks([...customSaved, ...(playlist.tracks?.items || []), ...(storePl?.tracks?.items || []), ...(sfMix?.tracks?.items || []), ...offlineFallbackTracks])
     : ((playlist.tracks?.items && playlist.tracks.items.length > 0)
@@ -279,6 +306,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     ? storePl.tracks.items
     : offlineFallbackTracks.length > 0
     ? offlineFallbackTracks
+    : (sharedInitPl?.tracks && sharedInitPl.tracks.length > 0)
+    ? sharedInitPl.tracks
     : customSaved);
 
   const removedTrackIds = getRemovedTrackIdsForPlaylist(playlist.id);
@@ -435,8 +464,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           setDynamicPlaylist((prev) => ({
             ...prev,
             ...updated,
+            id: playlist.id,
             tracks: { total: filtered.length, items: filtered },
           }));
+          setLoading(false);
+          setNetworkError(false);
         }
       }
     };
@@ -461,8 +493,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           setDynamicPlaylist((prev) => ({
             ...prev,
             ...updatedPlaylist,
+            id: playlist.id,
             tracks: { total: filtered.length, items: filtered },
           }));
+          setLoading(false);
+          setNetworkError(false);
         }
       }
     };
@@ -853,9 +888,39 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
   useEffect(() => {
     let cancelled = false;
+    const activeAbortController = new AbortController();
+    const cleanInitId = (playlist.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
     const currentCustom = getSavedCustomTracks(playlist.id, isLikedInitially, user?.id);
     const customIds = new Set(currentCustom.map((t) => t.id));
-    const cachedDetailsEarly = useSpotifyDataStore.getState().playlistDetailsCache[playlist.id];
+    const storeState = useSpotifyDataStore.getState();
+    const cachedDetailsEarly =
+      storeState.playlistDetailsCache[playlist.id] ||
+      storeState.playlistDetailsCache[cleanInitId];
+    const storePlEarly = storeState.playlists.find(
+      (p) => p.id === playlist.id || (cleanInitId && p.id.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim() === cleanInitId)
+    );
+    const sharedPlEarly = getSharedPlaylistById(playlist.id) || getSharedPlaylistById(cleanInitId);
+    let storageFallbackEarly: Track[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const storedRaw =
+          window.localStorage.getItem(`spotifree_playlist_tracks_${cleanInitId}`) ||
+          window.localStorage.getItem(`spotifree_playlist_tracks_${playlist.id}`);
+        if (storedRaw) {
+          const parsed = JSON.parse(storedRaw);
+          if (Array.isArray(parsed)) storageFallbackEarly = parsed;
+        }
+        if (storageFallbackEarly.length === 0) {
+          const offlineRaw =
+            window.localStorage.getItem(`spotifree_offline_meta_${cleanInitId}`) ||
+            window.localStorage.getItem(`spotifree_offline_meta_${playlist.id}`);
+          if (offlineRaw) {
+            const parsed = JSON.parse(offlineRaw);
+            if (Array.isArray(parsed?.tracks?.items)) storageFallbackEarly = parsed.tracks.items;
+          }
+        }
+      } catch {}
+    }
     const foundMixEarly = playlist.id.startsWith('sf-')
       ? useSpotifreeMixes.getState().mixes.find((m) => m.id === playlist.id)
       : null;
@@ -864,9 +929,13 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         ? playlist.tracks.items
         : (cachedDetailsEarly?.tracks?.items && cachedDetailsEarly.tracks.items.length > 0)
         ? cachedDetailsEarly.tracks.items
+        : (storePlEarly?.tracks?.items && storePlEarly.tracks.items.length > 0)
+        ? storePlEarly.tracks.items
         : (foundMixEarly?.tracks?.items && foundMixEarly.tracks.items.length > 0)
         ? foundMixEarly.tracks.items
-        : [];
+        : (sharedPlEarly?.tracks && sharedPlEarly.tracks.length > 0)
+        ? sharedPlEarly.tracks
+        : storageFallbackEarly;
     const removedSet = getRemovedTrackIdsForPlaylist(playlist.id);
     const isNotRemoved = (t: Track) => {
       const c = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
@@ -1066,10 +1135,39 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         }
       }
 
-      const hasExistingTracks = Boolean(playlist.tracks?.items && playlist.tracks.items.length > 0);
+      const hasExistingTracks = Boolean(
+        mapped.length > 0 || (playlist.tracks?.items && playlist.tracks.items.length > 0)
+      );
+      const isImportedSpotify = /^imported-sp-/i.test(cleanInitId);
+      const isNonRemoteCustom =
+        !isLikedInitially &&
+        !isImportedSpotify &&
+        (cleanInitId.startsWith('custom-') ||
+          cleanInitId.startsWith('pl-custom-') ||
+          cleanInitId.startsWith('local-') ||
+          cleanInitId.startsWith('imported-') ||
+          Boolean((playlist as any).is_custom));
+
+      if (hasExistingTracks) {
+        setNetworkError(false);
+        setLoading(false);
+      }
+
+      // Custom and non-Spotify imported playlists are stored locally / synced via cloud account;
+      // do not query Spotify's endpoint with their local imported-* ID.
+      if (isNonRemoteCustom) {
+        setLoading(false);
+        return;
+      }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (!hasExistingTracks) setNetworkError(true);
+        setLoading(false);
+        return;
+      }
+
+      // Skip remote refresh if an imported Spotify playlist already has all its songs loaded
+      if (isImportedSpotify && mapped.length > 0 && mapped.length >= (playlist.tracks?.total || 0)) {
         setLoading(false);
         return;
       }
@@ -1080,8 +1178,13 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         setLoading(true);
       }
 
+      const fetchTimeout = setTimeout(() => activeAbortController.abort(), 15000);
       try {
-        const fetchId = isLikedInitially ? 'collection-tracks' : playlist.id;
+        const fetchId = isLikedInitially
+          ? 'collection-tracks'
+          : isImportedSpotify
+          ? cleanInitId.replace(/^imported-sp-/i, '')
+          : playlist.id;
         const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
         const accessToken = typeof window !== 'undefined' ? window.localStorage.getItem('spotify_access_token') || '' : '';
 
@@ -1092,6 +1195,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         // Always query with refresh=1 when revalidating or fetching Liked Songs / incomplete lists
         const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, {
           headers,
+          signal: activeAbortController.signal,
         });
         if (res.ok) {
           setNetworkError(false);
@@ -1121,11 +1225,13 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             const updated: Playlist = {
               ...playlist,
               ...data,
+              id: playlist.id,
               name: (data.name && data.name !== 'Tu biblioteca' && data.name !== 'Playlist' && !isSlugName) ? data.name : playlist.name,
               description: data.description || playlist.description,
               images: hasInitialHdImage ? playlist.images : (hasValidScrapedImage ? data.images : playlist.images),
               color: data.color || playlist.color,
               owner: data.owner || playlist.owner,
+              ...(isImportedSpotify || (playlist as any).is_custom ? { is_custom: true } : {}),
               tracks: { total: Math.max(data.tracks?.total || 0, combinedTracks.length), items: combinedTracks },
             };
             const hydrated = combinedTracks.map((t: Track) => {
@@ -1175,6 +1281,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         console.error('Error loading dynamic tracks:', err);
         if (!hasExistingTracks) setNetworkError(true);
       } finally {
+        clearTimeout(fetchTimeout);
         if (!cancelled) setLoading(false);
       }
     }
@@ -1182,8 +1289,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     loadTracks();
     return () => {
       cancelled = true;
+      activeAbortController.abort();
     };
-  }, [playlist.id, playlist.tracks, reloadCounter]);
+  }, [playlist.id, playlist.tracks?.items?.length || 0, reloadCounter]);
 
   // Synchronize dynamicPlaylist when props or cover image change from EditPlaylistModal
   useEffect(() => {

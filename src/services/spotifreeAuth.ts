@@ -28,7 +28,7 @@ import { useStatsStore } from '../store/useStatsStore';
 import { useLabsStore } from './labsService';
 import { useAIDJStore } from './aiDJService';
 import { audioEngine } from './audioEngine';
-import { getRemovedTrackIdsForPlaylist, setActiveUserId, clearActiveUserId } from '../utils/userStorage';
+import { getRemovedTrackIdsForPlaylist, getSharedPlaylistById, setActiveUserId, clearActiveUserId } from '../utils/userStorage';
 import { deduplicateTracks } from '../utils/trackDeduplication';
 import { applyRemoteSettings } from './settingsSync';
 import { applyRemotePlayback, resetPlaybackSyncCoordinator } from './playbackSync';
@@ -328,6 +328,9 @@ export function mergeAccountPlaylists(
   return Array.from(new Set(map.values()));
 }
 
+const isPreservedListForStorage = (p: any): boolean =>
+  Boolean(p?.is_custom || /^(custom-|pl-custom-|imported-|local-)/.test(String(p?.id || '')) || p?.id === 'liked-songs');
+
 export function saveCurrentSpotifreeAccount(account: SpotifreeAccount | null): void {
   if (typeof window === 'undefined') return;
   try {
@@ -342,7 +345,7 @@ export function saveCurrentSpotifreeAccount(account: SpotifreeAccount | null): v
       safeSetLocalStorage(STORAGE_KEY, JSON.stringify(slimAccount), () => {
         const ultraSlim = Array.isArray(slimPlaylists)
           ? slimPlaylists.map((p: any) =>
-              p?.is_custom || p?.id === 'liked-songs'
+              isPreservedListForStorage(p)
                 ? { ...p, tracks: { total: p.tracks?.total || 0, items: (p.tracks?.items || []).slice(0, 120) } }
                 : { ...p, tracks: { total: p.tracks?.total || 0, items: [] } }
             )
@@ -1062,7 +1065,7 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
         const slimClean = cleanPlaylists.map(slimPlaylistForStorage);
         safeSetLocalStorage('user_imported_playlists', JSON.stringify(slimClean), () =>
           JSON.stringify(slimClean.map((p: any) =>
-            p.is_custom || p.id === 'liked-songs'
+            isPreservedListForStorage(p)
               ? { ...p, tracks: { total: p.tracks?.total || 0, items: (p.tracks?.items || []).slice(0, 120) } }
               : { ...p, tracks: { total: p.tracks?.total || 0, items: [] } }
           ))
@@ -1074,7 +1077,17 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
         const cacheObj: Record<string, Playlist> = rawCache ? JSON.parse(rawCache) : {};
         slimClean.forEach((p) => {
           if (p && p.id) {
-            cacheObj[p.id] = p;
+            const c = cleanPid(p.id);
+            const incomingCount = p.tracks?.items?.length || 0;
+            const existingCount = cacheObj[p.id]?.tracks?.items?.length || 0;
+            if (incomingCount > 0 || existingCount === 0) {
+              cacheObj[p.id] = p;
+            }
+            if (incomingCount > 0 && isPreservedListForStorage(p) && c) {
+              try {
+                window.localStorage.setItem(`spotifree_playlist_tracks_${c}`, JSON.stringify(p.tracks.items));
+              } catch {}
+            }
           }
         });
         safeSetLocalStorage(`spotifree_playlist_cache_${userId}`, JSON.stringify(cacheObj));
@@ -1118,12 +1131,22 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
       const systemPlaylists = s.playlists.filter((p) => p.id === 'liked-songs' || p.id === 'user-liked-songs');
       const cleanIds = new Set(cleanPlaylists.map((p) => p.id));
       const remainingSystem = systemPlaylists.filter((p) => !cleanIds.has(p.id));
-      // A list that came from the cloud without its songs (they didn't fit in the account; Spotify
-      // gives them back) keeps the songs this device already has
+      // A list that came from the cloud without its songs keeps any songs this device already has
       const withSongs = cleanPlaylists.map((p) => {
-        if ((p.tracks?.items?.length || 0) > 0 || !(p.tracks?.total > 0)) return p;
-        const local = s.playlistDetailsCache[p.id] || s.playlists.find((x) => x.id === p.id);
-        return local?.tracks?.items?.length ? { ...p, tracks: local.tracks } : p;
+        if ((p.tracks?.items?.length || 0) > 0) return p;
+        const c = cleanPid(p.id);
+        const local =
+          s.playlistDetailsCache[p.id] ||
+          (c ? s.playlistDetailsCache[c] : undefined) ||
+          s.playlists.find((x) => x.id === p.id || (c && cleanPid(x.id) === c));
+        if (local?.tracks?.items?.length) {
+          return { ...p, tracks: local.tracks };
+        }
+        const shared = getSharedPlaylistById(p.id) || (c ? getSharedPlaylistById(c) : null);
+        if (shared?.tracks?.length) {
+          return { ...p, tracks: { total: Math.max(p.tracks?.total || 0, shared.tracks.length), items: shared.tracks } };
+        }
+        return p;
       });
       // Preserve any locally created custom playlists that are not deleted and not yet in the cloud list
       const localCustom = s.playlists.filter((p) => (p as any).is_custom && !deletedSet.has(p.id) && !cleanIds.has(p.id));

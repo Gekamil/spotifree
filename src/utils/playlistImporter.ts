@@ -335,11 +335,12 @@ export async function importExternalPlaylist(
           description: stripHtml(data.description) || `Importada desde Spotify por ${userName}`,
           images: data.images?.length > 0 ? data.images : [{ url: FALLBACK_COVER }],
           owner: { display_name: userName, id: userId },
+          is_custom: true,
           tracks: {
             total: allTracks.length,
             items: allTracks,
           },
-        };
+        } as any;
         finish(pl, userId, userName);
         return { success: true, playlist: pl, matched: allTracks.length, total: Math.max(total, allTracks.length) };
       }
@@ -386,8 +387,9 @@ export async function importExternalPlaylist(
         description: `Importada desde ${from}`,
         images: [{ url: tracks.find((t) => t.album?.images?.[0]?.url && !String(t.id).startsWith('imported-'))?.album?.images?.[0]?.url || cover }],
         owner: { display_name: userName, id: userId },
+        is_custom: true,
         tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: 'Hoy' })) },
-      };
+      } as any;
       finish(pl, userId, userName);
       return { success: true, playlist: pl, matched, total: songs.length };
     }
@@ -413,8 +415,9 @@ export async function importExternalPlaylist(
         description: `Importado por ${userName}`,
         images: [{ url: tracks[0]?.album?.images?.[0]?.url || FALLBACK_COVER }],
         owner: { display_name: userName, id: userId },
+        is_custom: true,
         tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: 'Hoy' })) },
-      };
+      } as any;
       finish(pl, userId, userName);
       return { success: true, playlist: pl, matched, total: songs.length };
     }

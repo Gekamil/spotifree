@@ -730,6 +730,9 @@ function safeSetStorageWithFallback(key: string, value: string, buildCompactValu
   }
 }
 
+const isPreservedListForStorage = (p: any): boolean =>
+  Boolean(p?.is_custom || /^(custom-|pl-custom-|imported-|local-)/.test(String(p?.id || '')) || p?.id === 'liked-songs');
+
 function persistLocalCloudAccountPlaylists(updatedPlaylists: Playlist[], deletedIds?: string[]): void {
   if (typeof window === 'undefined') return;
   try {
@@ -746,7 +749,7 @@ function persistLocalCloudAccountPlaylists(updatedPlaylists: Playlist[], deleted
     };
     safeSetStorageWithFallback('spotifree_current_cloud_account', JSON.stringify(nextAcc), () => {
       const ultraSlim = slimmed.map((p: any) =>
-        p.is_custom || p.id === 'liked-songs'
+        isPreservedListForStorage(p)
           ? { ...p, tracks: { total: p.tracks?.total || 0, items: (p.tracks?.items || []).slice(0, 150) } }
           : { ...p, tracks: { total: p.tracks?.total || 0, items: [] } }
       );
@@ -1071,7 +1074,7 @@ const store = create<SpotifyDataState>((set, get) => ({
           'user_imported_playlists',
           JSON.stringify(nextImported),
           () => JSON.stringify(nextImported.map((p: any) =>
-            p.is_custom || p.id === 'liked-songs'
+            isPreservedListForStorage(p)
               ? { ...p, tracks: { total: p.tracks?.total || 0, items: (p.tracks?.items || []).slice(0, 120) } }
               : { ...p, tracks: { total: p.tracks?.total || 0, items: [] } }
           ))

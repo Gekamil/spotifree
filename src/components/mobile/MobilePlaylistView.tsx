@@ -740,6 +740,20 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
     // 6. Fetch from backend endpoint with Spotify session / cookies
     async function fetchTracks() {
+      const isImportedSpotify = /^imported-sp-/i.test(cleanId);
+      const isNonRemoteCustom =
+        !isLikedPlaylist &&
+        !isImportedSpotify &&
+        (cleanId.startsWith('custom-') ||
+          cleanId.startsWith('pl-custom-') ||
+          cleanId.startsWith('local-') ||
+          cleanId.startsWith('imported-') ||
+          Boolean((playlist as any).is_custom));
+      if (isNonRemoteCustom) {
+        if (!cancelled) setLoading(false);
+        return;
+      }
+
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setNetworkError(true);
         setLoading(false);
@@ -749,6 +763,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       if ((switchedPlaylist || tracks.length === 0) && !cached?.tracks?.items?.length && !storePl?.tracks?.items?.length) {
         setLoading(true);
       }
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       try {
         const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
         const accessToken = typeof window !== 'undefined' ? window.localStorage.getItem('spotify_access_token') || '' : '';
@@ -756,8 +772,15 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         if (userCookie) headers['x-spotify-cookie'] = userCookie;
         if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
 
-        const fetchId = isLikedPlaylist ? 'collection-tracks' : cleanId;
-        const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, { headers });
+        const fetchId = isLikedPlaylist
+          ? 'collection-tracks'
+          : isImportedSpotify
+          ? cleanId.replace(/^imported-sp-/i, '')
+          : cleanId;
+        const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, {
+          headers,
+          signal: controller.signal,
+        });
         if (res.ok) {
           setNetworkError(false);
           const data = await res.json();
@@ -771,11 +794,13 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             const updatedActive: Playlist = {
               ...playlist,
               ...data,
+              id: playlist.id,
               name: (data.name && data.name !== 'Tu biblioteca' && data.name !== 'Playlist' && !isSlugName) ? data.name : playlist.name,
               description: data.description || playlist.description,
               images: hasInitialHd ? playlist.images : (hasScrapedImg ? data.images : playlist.images),
               color: data.color || playlist.color,
               owner: data.owner || playlist.owner,
+              ...(isImportedSpotify || (playlist as any).is_custom ? { is_custom: true } : {}),
               tracks: { total: Math.max(data.tracks?.total || 0, merged.length), items: merged },
             };
             setTracks(merged);
@@ -795,6 +820,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       } catch (err) {
         console.warn('Backend playlist fetch notice:', err);
         setNetworkError(true);
+      } finally {
+        clearTimeout(timeoutId);
       }
 
       if (!cancelled) setLoading(false);
