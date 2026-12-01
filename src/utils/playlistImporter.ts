@@ -336,6 +336,7 @@ export async function importExternalPlaylist(
           images: data.images?.length > 0 ? data.images : [{ url: FALLBACK_COVER }],
           owner: { display_name: userName, id: userId },
           is_custom: true,
+          sourceUrl: `https://open.spotify.com/playlist/${playlistId}`,
           tracks: {
             total: allTracks.length,
             items: allTracks,
@@ -388,6 +389,8 @@ export async function importExternalPlaylist(
         images: [{ url: tracks.find((t) => t.album?.images?.[0]?.url && !String(t.id).startsWith('imported-'))?.album?.images?.[0]?.url || cover }],
         owner: { display_name: userName, id: userId },
         is_custom: true,
+        sourceUrl: data.sourceUrl || input,
+        ...(data.scPlaylistId ? { scPlaylistId: data.scPlaylistId } : {}),
         tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: 'Hoy' })) },
       } as any;
       finish(pl, userId, userName);

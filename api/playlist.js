@@ -1,7 +1,12 @@
 const MEMORY_PLAYLIST_CACHE = new Map();
 import { toHDImage, cleanSpDcString, getWebPlayerAuth, extractEntityImage } from './_lib/extract-session.js';
 import { readExternalPlaylist } from './_lib/import-playlist.js';
-import { buildArtistSoundCloudVault, resolveSoundCloudUrl } from './_lib/musicFallback.js';
+import {
+  buildArtistSoundCloudVault,
+  resolveSoundCloudUrl,
+  resolveSoundCloudPlaylistById,
+  searchSoundCloudPlaylistByName,
+} from './_lib/musicFallback.js';
 
 function stripHtml(text) {
   if (!text) return '';
@@ -1643,6 +1648,23 @@ export default async function handler(req, res) {
         return res.status(200).json(vault);
       }
       return res.status(404).json({ error: `No se encontraron remixes o inéditas de ${artistName}` });
+    }
+    if (id.startsWith('sc-pl-') && !id.startsWith('sc-pl-url:')) {
+      const scResolved = await resolveSoundCloudPlaylistById(id);
+      if (scResolved?.kind === 'playlist' && scResolved.playlist) {
+        return res.status(200).json(scResolved.playlist);
+      }
+      return res.status(404).json({ error: 'No se pudo resolver la playlist de SoundCloud.' });
+    }
+    if (id.startsWith('sc-search-pl:')) {
+      let queryName = id.slice('sc-search-pl:'.length);
+      try { queryName = decodeURIComponent(queryName); } catch {}
+      const expectedTotal = Math.max(0, parseInt(url.searchParams.get('total') || '0', 10) || 0);
+      const scResolved = await searchSoundCloudPlaylistByName(queryName, expectedTotal);
+      if (scResolved?.kind === 'playlist' && scResolved.playlist) {
+        return res.status(200).json(scResolved.playlist);
+      }
+      return res.status(404).json({ error: 'No se encontro la playlist en SoundCloud.' });
     }
     if (id.startsWith('sc-pl-url:') || /^https?:\/\/(www\.|m\.|on\.)?soundcloud\.com\//i.test(id)) {
       const rawUrl = id.startsWith('sc-pl-url:') ? decodeURIComponent(id.slice('sc-pl-url:'.length)) : id;

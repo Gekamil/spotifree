@@ -925,6 +925,123 @@ export async function searchSoundCloudCatalog(
   }
 }
 
+async function hydrateSoundCloudPlaylistObject(resolved) {
+  if (!resolved || !Array.isArray(resolved.tracks)) return null;
+  const allRaw = [...resolved.tracks];
+  const missingIds = allRaw.filter((t) => t?.id && !t.title).map((t) => t.id);
+  if (missingIds.length > 0) {
+    const hydratedMap = new Map();
+    const batches = [];
+    for (let i = 0; i < missingIds.length; i += 50) {
+      batches.push(missingIds.slice(i, i + 50));
+    }
+    await Promise.all(
+      batches.map(async (batch) => {
+        try {
+          const batchTracks = await fetchSoundCloudJson(
+            (cid) => `https://api-v2.soundcloud.com/tracks?ids=${batch.map(encodeURIComponent).join('%2C')}&client_id=${cid}`
+          );
+          if (Array.isArray(batchTracks)) {
+            for (const tr of batchTracks) {
+              if (tr?.id) hydratedMap.set(tr.id, tr);
+            }
+          }
+        } catch {}
+      })
+    );
+    for (let i = 0; i < allRaw.length; i++) {
+      if (allRaw[i]?.id && !allRaw[i].title && hydratedMap.has(allRaw[i].id)) {
+        allRaw[i] = hydratedMap.get(allRaw[i].id);
+      }
+    }
+  }
+
+  const tracks = allRaw
+    .filter((t) => t?.id && (t.title || t.name))
+    .map((t) => scItemToSpotifreeTrack(t));
+  const cover = normalizeSoundCloudArtwork(resolved.artwork_url || resolved.user?.avatar_url || tracks[0]?.album?.images?.[0]?.url || '');
+  return {
+    kind: 'playlist',
+    playlist: {
+      id: `sc-pl-${resolved.id}`,
+      name: resolved.title || 'Playlist de SoundCloud',
+      description: `SoundCloud • ${tracks.length} canciones`,
+      type: 'playlist',
+      sourceUrl: resolved.permalink_url || undefined,
+      scPlaylistId: `sc-pl-${resolved.id}`,
+      images: cover ? [{ url: cover }] : [],
+      owner: {
+        display_name: resolved.user?.username || 'SoundCloud',
+        id: `sc-art-${resolved.user?.id || 'sc'}`,
+      },
+      tracks: { total: tracks.length, items: tracks },
+    },
+  };
+}
+
+export async function resolveSoundCloudPlaylistById(playlistNumId = '') {
+  const cleanId = String(playlistNumId || '').replace(/^sc-pl-/i, '').trim();
+  if (!/^\d+$/.test(cleanId)) return null;
+  try {
+    const resolved = await fetchSoundCloudJson(
+      (cid) => `https://api-v2.soundcloud.com/playlists/${cleanId}?client_id=${cid}`
+    );
+    return await hydrateSoundCloudPlaylistObject(resolved);
+  } catch {}
+  return null;
+}
+
+export async function searchSoundCloudPlaylistByName(playlistName = '', expectedCount = 0) {
+  const cleanName = String(playlistName || '').trim();
+  if (!cleanName) return null;
+  try {
+    const data = await fetchSoundCloudJson(
+      (cid) => `https://api-v2.soundcloud.com/search/playlists?q=${encodeURIComponent(cleanName)}&client_id=${cid}&limit=6`
+    );
+    const items = Array.isArray(data?.collection) ? data.collection : [];
+    if (items.length === 0) return null;
+
+    const norm = (s = '') =>
+      String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\w\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const targetNorm = norm(cleanName);
+
+    const scored = items
+      .filter((it) => it?.id && (it.track_count || (Array.isArray(it.tracks) ? it.tracks.length : 0)) > 0)
+      .map((it) => {
+        const itNorm = norm(it.title || '');
+        let score = 0;
+        if (itNorm === targetNorm) score += 100;
+        else if (itNorm.includes(targetNorm) || targetNorm.includes(itNorm)) score += 50;
+        const count = Number(it.track_count || (Array.isArray(it.tracks) ? it.tracks.length : 0) || 0);
+        if (expectedCount > 0 && count > 0) {
+          const diff = Math.abs(count - expectedCount);
+          if (diff === 0) score += 80;
+          else if (diff <= 3) score += 45;
+          else if (diff <= 10) score += 20;
+        } else if (count >= 3) {
+          score += 10;
+        }
+        return { it, score };
+      })
+      .filter((x) => x.score >= 50)
+      .sort((a, b) => b.score - a.score);
+
+    const winner = scored[0]?.it;
+    if (!winner?.id) return null;
+    if (Array.isArray(winner.tracks) && winner.tracks.length > 0) {
+      return await hydrateSoundCloudPlaylistObject(winner);
+    }
+    return await resolveSoundCloudPlaylistById(String(winner.id));
+  } catch {}
+  return null;
+}
+
 export async function resolveSoundCloudUrl(rawUrl = '') {
   const cleanUrl = String(rawUrl || '').trim();
   if (!/^https?:\/\/(www\.|m\.|on\.)?soundcloud\.com\//i.test(cleanUrl)) return null;
@@ -941,54 +1058,7 @@ export async function resolveSoundCloudUrl(rawUrl = '') {
     }
 
     if (resolved.kind === 'playlist' && Array.isArray(resolved.tracks)) {
-      const allRaw = [...resolved.tracks];
-      const missingIds = allRaw.filter((t) => t?.id && !t.title).map((t) => t.id);
-      if (missingIds.length > 0) {
-        const hydratedMap = new Map();
-        const batches = [];
-        for (let i = 0; i < missingIds.length; i += 50) {
-          batches.push(missingIds.slice(i, i + 50));
-        }
-        await Promise.all(
-          batches.map(async (batch) => {
-            try {
-              const batchTracks = await fetchSoundCloudJson(
-                (cid) => `https://api-v2.soundcloud.com/tracks?ids=${batch.map(encodeURIComponent).join('%2C')}&client_id=${cid}`
-              );
-              if (Array.isArray(batchTracks)) {
-                for (const tr of batchTracks) {
-                  if (tr?.id) hydratedMap.set(tr.id, tr);
-                }
-              }
-            } catch {}
-          })
-        );
-        for (let i = 0; i < allRaw.length; i++) {
-          if (allRaw[i]?.id && !allRaw[i].title && hydratedMap.has(allRaw[i].id)) {
-            allRaw[i] = hydratedMap.get(allRaw[i].id);
-          }
-        }
-      }
-
-      const tracks = allRaw
-        .filter((t) => t?.id && (t.title || t.name))
-        .map((t) => scItemToSpotifreeTrack(t));
-      const cover = normalizeSoundCloudArtwork(resolved.artwork_url || resolved.user?.avatar_url || tracks[0]?.album?.images?.[0]?.url || '');
-      return {
-        kind: 'playlist',
-        playlist: {
-          id: `sc-pl-${resolved.id}`,
-          name: resolved.title || 'Playlist de SoundCloud',
-          description: `SoundCloud • ${tracks.length} canciones`,
-          type: 'playlist',
-          images: cover ? [{ url: cover }] : [],
-          owner: {
-            display_name: resolved.user?.username || 'SoundCloud',
-            id: `sc-art-${resolved.user?.id || 'sc'}`,
-          },
-          tracks: { total: tracks.length, items: tracks },
-        },
-      };
+      return await hydrateSoundCloudPlaylistObject(resolved);
     }
   } catch {}
   return null;

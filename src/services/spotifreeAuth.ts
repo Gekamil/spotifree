@@ -1277,6 +1277,82 @@ export function reconcileAccountWithLocalSnapshot(
  * so users stay logged in across app restarts, reloads, and mobile PWA launches,
  * and maintains real-time bidirectional synchronization with Cloud Firestore.
  */
+const hydrateEmptyPlaylistsFromDevice = (playlists: Playlist[], userId?: string): { playlists: Playlist[]; recoveredAny: boolean } => {
+  if (!Array.isArray(playlists) || typeof window === 'undefined') {
+    return { playlists, recoveredAny: false };
+  }
+  let cacheObj: Record<string, Playlist> = {};
+  let importedList: Playlist[] = [];
+  try {
+    const rawCache =
+      (userId ? window.localStorage.getItem(`spotifree_playlist_cache_${userId}`) : null) ||
+      window.localStorage.getItem('spotifree_playlist_cache_active');
+    if (rawCache) cacheObj = JSON.parse(rawCache) || {};
+  } catch {}
+  try {
+    const rawImp = window.localStorage.getItem('user_imported_playlists');
+    if (rawImp) importedList = JSON.parse(rawImp) || [];
+  } catch {}
+
+  let recoveredAny = false;
+  const out = playlists.map((p) => {
+    if (!p?.id || (p.tracks?.items?.length || 0) > 0) return p;
+    const c = cleanPid(p.id);
+
+    let fallbackItems: Track[] = [];
+    const shared = getSharedPlaylistById(p.id) || (c ? getSharedPlaylistById(c) : null);
+    if (shared?.tracks?.length) fallbackItems = shared.tracks;
+
+    if (!fallbackItems.length) {
+      const impHit = importedList.find((x) => x?.id === p.id || (c && cleanPid(x?.id || '') === c));
+      if (impHit?.tracks?.items?.length) fallbackItems = impHit.tracks.items;
+    }
+
+    if (!fallbackItems.length) {
+      const cacheHit = cacheObj[p.id] || (c ? cacheObj[c] : undefined);
+      if (cacheHit?.tracks?.items?.length) fallbackItems = cacheHit.tracks.items;
+    }
+
+    if (!fallbackItems.length && c) {
+      try {
+        const rawTracks = window.localStorage.getItem(`spotifree_playlist_tracks_${c}`);
+        if (rawTracks) {
+          const parsed = JSON.parse(rawTracks);
+          if (Array.isArray(parsed) && parsed.length > 0) fallbackItems = parsed;
+        }
+      } catch {}
+    }
+
+    if (!fallbackItems.length && c) {
+      try {
+        const rawOff =
+          window.localStorage.getItem(`spotifree_offline_meta_${c}`) ||
+          window.localStorage.getItem(`spotifree_offline_meta_${p.id}`);
+        if (rawOff) {
+          const parsed = JSON.parse(rawOff);
+          if (Array.isArray(parsed?.tracks?.items) && parsed.tracks.items.length > 0) {
+            fallbackItems = parsed.tracks.items;
+          }
+        }
+      } catch {}
+    }
+
+    if (fallbackItems.length > 0) {
+      recoveredAny = true;
+      return {
+        ...p,
+        tracks: {
+          total: Math.max(p.tracks?.total || 0, fallbackItems.length),
+          items: fallbackItems,
+        },
+      };
+    }
+    return p;
+  });
+
+  return { playlists: out, recoveredAny };
+};
+
 export function initAuthListener(): () => void {
   let unsubscribeFirestore: (() => void) | null = null;
   let cleanupForegroundSync: (() => void) | null = null;
@@ -1308,7 +1384,20 @@ export function initAuthListener(): () => void {
         updatedAt: cloudData?.updatedAt || 0,
       };
 
-      const { account: reconciledAcc, hasNewerLocal } = reconcileAccountWithLocalSnapshot(baseAcc, localSaved);
+      const hydratedLocal = localSaved?.playlists
+        ? hydrateEmptyPlaylistsFromDevice(localSaved.playlists, user.uid)
+        : { playlists: [], recoveredAny: false };
+      const localSavedHydrated = localSaved
+        ? { ...localSaved, playlists: hydratedLocal.playlists }
+        : null;
+
+      const { account: reconciledAccRaw, hasNewerLocal } = reconcileAccountWithLocalSnapshot(baseAcc, localSavedHydrated);
+      const hydratedReconciled = hydrateEmptyPlaylistsFromDevice(reconciledAccRaw.playlists || [], user.uid);
+      const reconciledAcc: SpotifreeAccount = {
+        ...reconciledAccRaw,
+        playlists: hydratedReconciled.playlists,
+      };
+      const needsCloudPush = hasNewerLocal || hydratedLocal.recoveredAny || hydratedReconciled.recoveredAny;
       if (!reconciledAcc.updatedAt) {
         reconciledAcc.updatedAt = Date.now();
       }
@@ -1316,7 +1405,7 @@ export function initAuthListener(): () => void {
       applyAccountToAppStores(reconciledAcc);
 
       // Push unsynced local changes to Firestore so other devices receive them
-      if (hasNewerLocal) {
+      if (needsCloudPush) {
         void enqueueFirestoreWrite(() => saveUserDataToFirestore(user.uid, reconciledAcc)).catch(() => {});
       }
 

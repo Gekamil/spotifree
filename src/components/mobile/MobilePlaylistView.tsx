@@ -750,6 +750,54 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           cleanId.startsWith('imported-') ||
           Boolean((playlist as any).is_custom));
       if (isNonRemoteCustom) {
+        const scPlId = (playlist as any).scPlaylistId as string | undefined;
+        const sourceUrl = (playlist as any).sourceUrl as string | undefined;
+        const isSoundCloudImport =
+          Boolean(scPlId) ||
+          cleanId.startsWith('imported-soundcloud-') ||
+          /soundcloud/i.test(playlist.description || '') ||
+          (sourceUrl ? /soundcloud\.com/i.test(sourceUrl) : false);
+        if (tracks.length === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+          let recoveryEndpoint: string | null = null;
+          if (scPlId) {
+            recoveryEndpoint = `/api/spotify/playlist/${encodeURIComponent(scPlId)}`;
+          } else if (sourceUrl && /soundcloud\.com/i.test(sourceUrl)) {
+            recoveryEndpoint = `/api/spotify/playlist/${encodeURIComponent(`sc-pl-url:${sourceUrl}`)}`;
+          } else if (isSoundCloudImport && playlist.name) {
+            recoveryEndpoint = `/api/spotify/playlist/${encodeURIComponent(`sc-search-pl:${playlist.name}`)}?total=${playlist.tracks?.total || 0}`;
+          }
+          if (recoveryEndpoint) {
+            setLoading(true);
+            const scController = new AbortController();
+            const scTimeout = setTimeout(() => scController.abort(), 12000);
+            try {
+              const scRes = await fetch(recoveryEndpoint, { signal: scController.signal });
+              if (scRes.ok) {
+                const scData = await scRes.json();
+                if (!cancelled && Array.isArray(scData?.tracks?.items) && scData.tracks.items.length > 0) {
+                  const scTracks: Track[] = mergeWithCustom(scData.tracks.items);
+                  const updatedSc: Playlist = {
+                    ...playlist,
+                    id: playlist.id,
+                    is_custom: true,
+                    ...(scData.sourceUrl ? { sourceUrl: scData.sourceUrl } : sourceUrl ? { sourceUrl } : {}),
+                    ...(scData.scPlaylistId ? { scPlaylistId: scData.scPlaylistId } : scPlId ? { scPlaylistId: scPlId } : {}),
+                    tracks: { total: Math.max(scData.tracks?.total || 0, scTracks.length), items: scTracks },
+                  } as any;
+                  setTracks(scTracks);
+                  setActivePlaylist(updatedSc);
+                  useSpotifyDataStore.getState().cachePlaylistDetails(updatedSc);
+                  try {
+                    window.localStorage.setItem(`spotifree_playlist_tracks_${cleanId}`, JSON.stringify(scTracks));
+                  } catch {}
+                }
+              }
+            } catch {}
+            finally {
+              clearTimeout(scTimeout);
+            }
+          }
+        }
         if (!cancelled) setLoading(false);
         return;
       }

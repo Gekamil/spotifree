@@ -11,8 +11,11 @@ function readSrc(rel) {
 
 const MODIFIED_FILES = [
   'api/playlist.js',
+  'api/_lib/musicFallback.js',
+  'api/_lib/import-playlist.js',
   'src/utils/playlistImporter.ts',
   'src/store/useSpotifyDataStore.ts',
+  'src/services/firebase.ts',
   'src/services/spotifreeAuth.ts',
   'src/components/desktop/DesktopPlaylistView.tsx',
   'src/components/mobile/MobilePlaylistView.tsx',
@@ -60,4 +63,21 @@ test('DesktopPlaylistView resolves imported playlist tracks locally and handles 
   assert.ok(src.includes('activeAbortController.abort()'), 'DesktopPlaylistView must abort/timeout hanging fetches');
   assert.ok(src.includes('id: playlist.id,'), 'DesktopPlaylistView must preserve imported-* playlist ID on update');
   assert.ok(src.includes("playlist.tracks?.items?.length || 0"), 'DesktopPlaylistView must react to async cloud track hydration');
+});
+
+test('SoundCloud imported playlist recovery & deduplicateUserPlaylists preservation', () => {
+  const mfSrc = readSrc('api/_lib/musicFallback.js');
+  const plApiSrc = readSrc('api/playlist.js');
+  const impSrc = readSrc('src/utils/playlistImporter.ts');
+  const storeSrc = readSrc('src/store/useSpotifyDataStore.ts');
+  const authSrc = readSrc('src/services/spotifreeAuth.ts');
+  const desktopSrc = readSrc('src/components/desktop/DesktopPlaylistView.tsx');
+
+  assert.ok(mfSrc.includes('export async function resolveSoundCloudPlaylistById('));
+  assert.ok(mfSrc.includes('export async function searchSoundCloudPlaylistByName('));
+  assert.ok(plApiSrc.includes("id.startsWith('sc-pl-')") && plApiSrc.includes("id.startsWith('sc-search-pl:')"));
+  assert.ok(impSrc.includes('sourceUrl:') && impSrc.includes('scPlaylistId'));
+  assert.ok(storeSrc.includes('seenIdx') && storeSrc.includes('if (existingPl && (finalPl.tracks?.items?.length || 0) > (existingPl.tracks?.items?.length || 0))'));
+  assert.ok(authSrc.includes('hydrateEmptyPlaylistsFromDevice') && authSrc.includes('needsCloudPush'));
+  assert.ok(desktopSrc.includes('sc-search-pl:') && desktopSrc.includes('handleReimportFromUrl'));
 });

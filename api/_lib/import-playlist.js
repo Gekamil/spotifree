@@ -287,6 +287,8 @@ export async function readExternalPlaylist(rawUrl) {
       });
       return {
         source: 'soundcloud',
+        sourceUrl: pl.sourceUrl || src.url,
+        scPlaylistId: pl.id,
         name: pl.name || 'Playlist de SoundCloud',
         image: plCover,
         tracks,
@@ -297,5 +299,5 @@ export async function readExternalPlaylist(rawUrl) {
 
   const res =
     src.source === 'apple' ? await readAppleMusic(src) : src.source === 'deezer' ? await readDeezer(src) : await readYouTubeMusic(src);
-  return { source: src.source, ...res };
+  return { source: src.source, sourceUrl: src.url, ...res };
 }

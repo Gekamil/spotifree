@@ -276,6 +276,8 @@ function slimTrack(t: any): any {
     },
   };
   if (t.uri) out.uri = t.uri;
+  if (t.scAltId) out.scAltId = t.scAltId;
+  if (t.videoId) out.videoId = t.videoId;
   if (t.isSmartRecommendation) out.isSmartRecommendation = true;
   if (t.isAutoplayRecommendation) out.isAutoplayRecommendation = true;
   if (t.queueId) out.queueId = t.queueId;

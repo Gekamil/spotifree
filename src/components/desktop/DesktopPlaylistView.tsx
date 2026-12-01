@@ -23,7 +23,8 @@ import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
 import { formatDuration, stripHtml } from '../../utils/formatters';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
-import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById } from '../../utils/userStorage';
+import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById, saveSharedPlaylist } from '../../utils/userStorage';
+import { importExternalPlaylist } from '../../utils/playlistImporter';
 import { audioEngine } from '../../services/audioEngine';
 import {
   isPlaylistDownloaded,
@@ -195,6 +196,58 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
 
   const [isRefreshingTracks, setIsRefreshingTracks] = useState(false);
+  const [reimportUrl, setReimportUrl] = useState('');
+  const [isReimporting, setIsReimporting] = useState(false);
+
+  const handleReimportFromUrl = async () => {
+    const cleanUrl = reimportUrl.trim();
+    if (!cleanUrl || isReimporting) return;
+    setIsReimporting(true);
+    try {
+      const res = await importExternalPlaylist(cleanUrl, user || undefined);
+      const recovered: Track[] = res.playlist?.tracks?.items || [];
+      if (res.success && res.playlist && recovered.length > 0) {
+        const plId = dynamicPlaylist.id || playlist.id;
+        const cleanPl = plId.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+        const updatedPl: Playlist = {
+          ...dynamicPlaylist,
+          sourceUrl: cleanUrl,
+          ...((res.playlist as any).scPlaylistId ? { scPlaylistId: (res.playlist as any).scPlaylistId } : {}),
+          is_custom: true,
+          tracks: { total: recovered.length, items: recovered },
+        } as any;
+        setDynamicTracks(recovered);
+        setDynamicPlaylist(updatedPl);
+        useSpotifyDataStore.getState().cachePlaylistDetails(updatedPl);
+        useSpotifyDataStore.getState().updatePlaylist(plId, {
+          tracks: { total: recovered.length, items: recovered },
+          ...((updatedPl as any).sourceUrl ? { sourceUrl: (updatedPl as any).sourceUrl } : {}),
+        } as any);
+        try {
+          window.localStorage.setItem(`spotifree_playlist_tracks_${cleanPl}`, JSON.stringify(recovered));
+        } catch {}
+        saveSharedPlaylist({
+          id: plId,
+          name: updatedPl.name,
+          description: stripHtml(updatedPl.description),
+          coverUrl: updatedPl.images?.[0]?.url,
+          ownerId: user?.id || 'me',
+          ownerName: user?.display_name || 'Tú',
+          tracks: recovered,
+          isCollaborative: true,
+          updatedAt: Date.now(),
+        });
+        setReimportUrl('');
+        showGlobalToast(`Se cargaron ${recovered.length} canciones`);
+      } else {
+        showGlobalToast(res.error || 'No se pudieron recuperar las canciones de ese enlace.');
+      }
+    } catch {
+      showGlobalToast('Error al leer el enlace de la playlist.');
+    } finally {
+      setIsReimporting(false);
+    }
+  };
 
   const handleSyncPlaylistSongs = async () => {
     if (isRefreshingTracks) return;
@@ -1154,9 +1207,74 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       }
 
       // Custom and non-Spotify imported playlists are stored locally / synced via cloud account;
-      // do not query Spotify's endpoint with their local imported-* ID.
+      // if empty on this device, automatically try recovering via saved sourceUrl, scPlaylistId, or SoundCloud playlist search.
       if (isNonRemoteCustom) {
-        setLoading(false);
+        const scPlId = (playlist as any).scPlaylistId as string | undefined;
+        const sourceUrl = (playlist as any).sourceUrl as string | undefined;
+        const isSoundCloudImport =
+          Boolean(scPlId) ||
+          cleanInitId.startsWith('imported-soundcloud-') ||
+          /soundcloud/i.test(playlist.description || '') ||
+          (sourceUrl ? /soundcloud\.com/i.test(sourceUrl) : false);
+
+        if (mapped.length === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+          let recoveryEndpoint: string | null = null;
+          if (scPlId) {
+            recoveryEndpoint = `/api/spotify/playlist/${encodeURIComponent(scPlId)}`;
+          } else if (sourceUrl && /soundcloud\.com/i.test(sourceUrl)) {
+            recoveryEndpoint = `/api/spotify/playlist/${encodeURIComponent(`sc-pl-url:${sourceUrl}`)}`;
+          } else if (isSoundCloudImport && playlist.name) {
+            recoveryEndpoint = `/api/spotify/playlist/${encodeURIComponent(`sc-search-pl:${playlist.name}`)}?total=${playlist.tracks?.total || 0}`;
+          }
+
+          if (recoveryEndpoint) {
+            setLoading(true);
+            const scTimeout = setTimeout(() => activeAbortController.abort(), 12000);
+            try {
+              const scRes = await fetch(recoveryEndpoint, { signal: activeAbortController.signal });
+              if (scRes.ok) {
+                const scData = await scRes.json();
+                if (!cancelled && Array.isArray(scData?.tracks?.items) && scData.tracks.items.length > 0) {
+                  const scTracks: Track[] = scData.tracks.items;
+                  const updatedSc: Playlist = {
+                    ...playlist,
+                    id: playlist.id,
+                    is_custom: true,
+                    ...(scData.sourceUrl ? { sourceUrl: scData.sourceUrl } : sourceUrl ? { sourceUrl } : {}),
+                    ...(scData.scPlaylistId ? { scPlaylistId: scData.scPlaylistId } : scPlId ? { scPlaylistId: scPlId } : {}),
+                    tracks: { total: Math.max(scData.tracks?.total || 0, scTracks.length), items: scTracks },
+                  } as any;
+                  setDynamicTracks(scTracks);
+                  setDynamicPlaylist(updatedSc);
+                  useSpotifyDataStore.getState().cachePlaylistDetails(updatedSc);
+                  useSpotifyDataStore.getState().updatePlaylist(playlist.id, {
+                    tracks: updatedSc.tracks,
+                    ...((updatedSc as any).sourceUrl ? { sourceUrl: (updatedSc as any).sourceUrl } : {}),
+                    ...((updatedSc as any).scPlaylistId ? { scPlaylistId: (updatedSc as any).scPlaylistId } : {}),
+                  } as any);
+                  try {
+                    window.localStorage.setItem(`spotifree_playlist_tracks_${cleanInitId}`, JSON.stringify(scTracks));
+                  } catch {}
+                  saveSharedPlaylist({
+                    id: playlist.id,
+                    name: updatedSc.name,
+                    description: stripHtml(updatedSc.description),
+                    coverUrl: updatedSc.images?.[0]?.url,
+                    ownerId: user?.id || 'me',
+                    ownerName: user?.display_name || 'Tú',
+                    tracks: scTracks,
+                    isCollaborative: true,
+                    updatedAt: Date.now(),
+                  });
+                }
+              }
+            } catch {}
+            finally {
+              clearTimeout(scTimeout);
+            }
+          }
+        }
+        if (!cancelled) setLoading(false);
         return;
       }
 
@@ -2634,6 +2752,34 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 <p className="text-sm text-[#b3b3b3] max-w-md mx-auto">
                   Busquemos algo para tu lista para que puedas empezar a escuchar música.
                 </p>
+                {((dynamicPlaylist.id || playlist.id || '').startsWith('imported-') || /importad|soundcloud/i.test(dynamicPlaylist.description || '')) && (
+                  <div className="pt-3 max-w-md mx-auto space-y-2">
+                    <p className="text-xs text-[#a7a7a7]">
+                      Si la importaste desde otro dispositivo (por ejemplo SoundCloud en el móvil), pega aquí su enlace para cargar sus canciones ahora:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        value={reimportUrl}
+                        onChange={(e) => setReimportUrl(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleReimportFromUrl();
+                        }}
+                        placeholder="https://soundcloud.com/.../sets/..."
+                        disabled={isReimporting}
+                        className="flex-1 px-3 py-2 rounded-full bg-[#242424] border border-white/10 text-xs text-white placeholder:text-white/40 outline-none focus:border-white/30"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleReimportFromUrl()}
+                        disabled={!reimportUrl.trim() || isReimporting}
+                        className="px-4 py-2 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] text-black text-xs font-bold transition-all cursor-pointer disabled:opacity-45 shrink-0"
+                      >
+                        {isReimporting ? 'Cargando...' : 'Cargar canciones'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -55,7 +55,7 @@ export function deduplicateUserPlaylists(list: Playlist[]): Playlist[] {
   let seenLiked = false;
   let seenDJ = false;
   const result: Playlist[] = [];
-  const seenIds = new Set<string>();
+  const seenIdx = new Map<string, number>();
 
   for (const pl of list) {
     if (!pl || !pl.id || deletedIds.has(pl.id)) continue;
@@ -71,7 +71,7 @@ export function deduplicateUserPlaylists(list: Playlist[]): Playlist[] {
 
     if (isLiked) {
       if (seenLiked) {
-        seenIds.add(pl.id);
+        seenIdx.set(pl.id, 0);
         continue;
       }
       seenLiked = true;
@@ -92,8 +92,8 @@ export function deduplicateUserPlaylists(list: Playlist[]): Playlist[] {
           items: mergedTracks,
         },
       });
-      seenIds.add('liked-songs');
-      seenIds.add(pl.id);
+      seenIdx.set('liked-songs', result.length - 1);
+      seenIdx.set(pl.id, result.length - 1);
       continue;
     }
 
@@ -105,26 +105,13 @@ export function deduplicateUserPlaylists(list: Playlist[]): Playlist[] {
 
     if (isDJ) {
       if (seenDJ) {
-        seenIds.add(pl.id);
+        seenIdx.set(pl.id, result.findIndex((r) => r.id === 'spotify-dj'));
         continue;
       }
       seenDJ = true;
       result.push(SPOTIFY_DJ_PLAYLIST);
-      seenIds.add('spotify-dj');
-      seenIds.add(pl.id);
-      continue;
-    }
-
-    if (seenIds.has(pl.id)) continue;
-    seenIds.add(pl.id);
-
-    const nameNorm = (pl.name || '').trim().toLowerCase();
-    const isUntitledZombie =
-      !nameNorm ||
-      /^(lista sin t[íi]tulo|untitled playlist|untitled|sin t[íi]tulo)$/i.test(nameNorm) ||
-      (nameNorm.startsWith('lista sin t') && (!pl.tracks?.total || pl.tracks.total === 0) && (!pl.images || pl.images.length === 0));
-
-    if (isUntitledZombie && !(pl as any).is_custom) {
+      seenIdx.set('spotify-dj', result.length - 1);
+      seenIdx.set(pl.id, result.length - 1);
       continue;
     }
 
@@ -143,6 +130,31 @@ export function deduplicateUserPlaylists(list: Playlist[]): Playlist[] {
         },
       };
     }
+
+    if (seenIdx.has(pl.id)) {
+      const existingPos = seenIdx.get(pl.id)!;
+      const existingPl = result[existingPos];
+      if (existingPl && (finalPl.tracks?.items?.length || 0) > (existingPl.tracks?.items?.length || 0)) {
+        result[existingPos] = {
+          ...existingPl,
+          ...finalPl,
+          tracks: finalPl.tracks,
+        };
+      }
+      continue;
+    }
+
+    const nameNorm = (pl.name || '').trim().toLowerCase();
+    const isUntitledZombie =
+      !nameNorm ||
+      /^(lista sin t[íi]tulo|untitled playlist|untitled|sin t[íi]tulo)$/i.test(nameNorm) ||
+      (nameNorm.startsWith('lista sin t') && (!pl.tracks?.total || pl.tracks.total === 0) && (!pl.images || pl.images.length === 0));
+
+    if (isUntitledZombie && !(pl as any).is_custom) {
+      continue;
+    }
+
+    seenIdx.set(pl.id, result.length);
     result.push(finalPl);
   }
 
@@ -158,13 +170,12 @@ export function deduplicateUserPlaylists(list: Playlist[]): Playlist[] {
       owner: { display_name: 'Spotify', id: 'spotify' },
       tracks: { total: customLiked.length, items: customLiked },
     } as any);
-    seenIds.add('liked-songs');
+    seenIdx.set('liked-songs', 0);
   }
 
   // Ensure single DJ playlist is always present in library right after Liked Songs
   if (!seenDJ) {
     result.splice(1, 0, SPOTIFY_DJ_PLAYLIST);
-    seenIds.add('spotify-dj');
   }
 
   return result;
@@ -676,6 +687,7 @@ export function slimTrackForStorage(t: any): any {
   if (t.localUrl) out.localUrl = t.localUrl;
   if (t.audioUrl) out.audioUrl = t.audioUrl;
   if (t.videoId) out.videoId = t.videoId;
+  if (t.scAltId) out.scAltId = t.scAltId;
   if (t.playlistId) out.playlistId = t.playlistId;
   return out;
 }
@@ -699,6 +711,8 @@ export function slimPlaylistForStorage(p: Playlist): Playlist {
   if ((p as any).type) out.type = (p as any).type;
   if ((p as any).uri) out.uri = (p as any).uri;
   if ((p as any).color) out.color = (p as any).color;
+  if ((p as any).sourceUrl) out.sourceUrl = (p as any).sourceUrl;
+  if ((p as any).scPlaylistId) out.scPlaylistId = (p as any).scPlaylistId;
   if ((p as any).is_custom !== undefined) out.is_custom = (p as any).is_custom;
   if ((p as any).is_saved_in_library !== undefined) out.is_saved_in_library = (p as any).is_saved_in_library;
   if ((p as any).is_pinned !== undefined) out.is_pinned = (p as any).is_pinned;
