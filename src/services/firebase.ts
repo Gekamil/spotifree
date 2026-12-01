@@ -430,6 +430,10 @@ export async function getUserDataFromFirestore(uid: string): Promise<CloudUserDa
 const writtenUpdatedAts = new Set<number>();
 export let lastWrittenUpdatedAt = 0;
 
+export function isOwnWrittenUpdatedAt(ts?: number): boolean {
+  return Boolean(ts && writtenUpdatedAts.has(ts));
+}
+
 function trackWrittenUpdatedAt(ts: number): void {
   lastWrittenUpdatedAt = ts;
   writtenUpdatedAts.add(ts);
@@ -532,9 +536,14 @@ export async function saveLastPlaybackToFirestore(uid: string, lastPlayback: any
   }
 }
 
+export interface FirestoreSnapshotMeta {
+  fromCache: boolean;
+  isOwnEcho: boolean;
+}
+
 export function subscribeToUserDataFirestore(
   uid: string,
-  onUpdate: (data: CloudUserData) => void
+  onUpdate: (data: CloudUserData, meta?: FirestoreSnapshotMeta) => void
 ): () => void {
   if (!isFirebaseConfigured() || !db) return () => {};
   const userRef = doc(db, 'users', uid);
@@ -542,12 +551,13 @@ export function subscribeToUserDataFirestore(
     userRef,
     (snap) => {
       if (!snap.exists()) return;
-      // This device's own writes come back twice (local, then confirmed): they are not news, and
-      // applying an older echo could undo a change made a moment later
+      // Ignore unconfirmed local optimistic writes; wait for confirmed server snapshot
       if (snap.metadata.hasPendingWrites) return;
       const data = snap.data() as CloudUserData;
-      if (data?.updatedAt && writtenUpdatedAts.has(data.updatedAt)) return;
-      onUpdate(data);
+      // Pass own-echo metadata instead of blindly dropping: a concurrent partial write (e.g. playback/stats)
+      // on this device can share the same updatedAt while carrying newly merged playlists from another device.
+      const isOwnEcho = isOwnWrittenUpdatedAt(data?.updatedAt);
+      onUpdate(data, { fromCache: snap.metadata.fromCache, isOwnEcho });
     },
     (err) => {
       console.warn('[Firestore] Realtime subscription error:', err);

@@ -1969,14 +1969,25 @@ const store = create<SpotifyDataState>((set, get) => ({
               }
             : session.user;
 
-          set({
-            isAuthenticated: true,
-            user: activeUser,
-            playlists: uniquePlaylists,
-            dynamicShelves: session.shelves || [],
-            quickAccessCards: session.quickAccess || [],
-            playlistDetailsCache: cachedPlaylists,
-            isLoading: false,
+          set((s) => {
+            let liveImported: Playlist[] = [];
+            try {
+              liveImported = JSON.parse(window.localStorage.getItem('user_imported_playlists') || '[]');
+            } catch {}
+            const mergedInit = deduplicateUserPlaylists([
+              ...(Array.isArray(s.playlists) ? s.playlists : []),
+              ...(Array.isArray(liveImported) ? liveImported : []),
+              ...uniquePlaylists,
+            ]);
+            return {
+              isAuthenticated: true,
+              user: activeUser,
+              playlists: mergedInit,
+              dynamicShelves: session.shelves || [],
+              quickAccessCards: session.quickAccess || [],
+              playlistDetailsCache: { ...cachedPlaylists, ...s.playlistDetailsCache },
+              isLoading: false,
+            };
           });
 
           // Pre-warm initial top tracks in the background so audio playback starts instantaneously
@@ -2091,14 +2102,25 @@ const store = create<SpotifyDataState>((set, get) => ({
               }
             : session.user;
 
-          set({
-            isAuthenticated: true,
-            user: activeUser,
-            playlists: uniquePlaylists,
-            dynamicShelves: session.shelves || [],
-            quickAccessCards: session.quickAccess || [],
-            playlistDetailsCache: cachedPlaylists,
-            isLoading: false,
+          set((s) => {
+            let liveImported: Playlist[] = [];
+            try {
+              liveImported = JSON.parse(window.localStorage.getItem('user_imported_playlists') || '[]');
+            } catch {}
+            const mergedInit = deduplicateUserPlaylists([
+              ...(Array.isArray(s.playlists) ? s.playlists : []),
+              ...(Array.isArray(liveImported) ? liveImported : []),
+              ...uniquePlaylists,
+            ]);
+            return {
+              isAuthenticated: true,
+              user: activeUser,
+              playlists: mergedInit,
+              dynamicShelves: session.shelves || [],
+              quickAccessCards: session.quickAccess || [],
+              playlistDetailsCache: { ...cachedPlaylists, ...s.playlistDetailsCache },
+              isLoading: false,
+            };
           });
 
           // Pre-warm initial top tracks in the background so audio playback starts instantaneously

@@ -20,6 +20,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
     title: 'Spotifree 1.8: Perfiles de artistas con giras y scroll horizontal, badge explicito [E], catalogo completo de 38 categorias, modo invitado internacional y reproduccion continua en segundo plano',
     isLatest: true,
     highlights: [
+      'Sincronizacion instantanea de playlists entre APK y Web sin falsos avisos: las playlists creadas, importadas o modificadas en el APK aparecen automaticamente en la version web abierta (y al volver a la pestana), eliminando el bloqueo por relojes o estadisticas y mostrando el aviso de biblioteca actualizada unicamente cuando cambian las listas o canciones reales.',
       'Diseno no encogible con scroll horizontal en perfil de artista: las portadas de albumes, discografia, sencillos y artistas relacionados mantienen sus dimensiones fijas y no se reducen al abrir la barra lateral del reproductor en escritorio, permitiendo navegacion fluida con desplazamiento horizontal.',
       'Badge oficial de contenido explicito [E]: anadida la etiqueta cuadrada oscura con la letra E en blanco con el diseno exacto de Spotify en pistas, tarjetas de feed, vistas de busqueda, cola y reproductores de escritorio y movil.',
       'Seccion de conciertos y giras de artistas ("De gira"): integracion completa del calendario de conciertos en perfiles de artistas (ejemplo Milo J con fechas autenticas en Santo Domingo, Miami Beach y Brooklyn), con selector de mes y dia, ciudad, recinto, hora y enlace a entradas.',
