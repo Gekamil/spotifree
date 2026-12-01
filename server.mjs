@@ -6,6 +6,7 @@ import { resolveAudio, resolveYouTubeVideoId, streamAudioFromUrl, streamAudioDir
 import { extractSpotifySession } from './scripts/spotifySessionExtractor.mjs';
 import { searchSpotifyPublicPlaylists, rankPlaylists } from './api/_lib/extract-session.js';
 import { resolveSpotifyPlaylist } from './api/playlist.js';
+import { handleLyricsApi } from './api/lyrics.js';
 import {
   searchSoundCloudCatalog,
   resolveSoundCloudUrl,
@@ -670,43 +671,28 @@ const server = http.createServer(async (req, res) => {
 
   // 6. Lyrics API (/api/lyrics)
   if (pathname === '/api/lyrics') {
-    const title = (reqUrl.searchParams.get('title') || '').trim();
-    const artist = (reqUrl.searchParams.get('artist') || '').trim();
     res.setHeader('Content-Type', 'application/json');
-
-    if (!title) {
-      res.statusCode = 200;
-      return res.end(JSON.stringify({ syncedLyrics: null, plainLyrics: null }));
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const result = await handleLyricsApi({ method: 'POST', query: {}, body: parsed });
+          res.statusCode = result.status;
+          return res.end(JSON.stringify(result.payload));
+        } catch {
+          res.statusCode = 400;
+          return res.end(JSON.stringify({ ok: false, error: 'Invalid JSON body' }));
+        }
+      });
+      return;
     }
 
-    try {
-      const lrcUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
-      const lrcRes = await fetch(lrcUrl, {
-        headers: { 'User-Agent': 'Spotifree/1.0' },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (lrcRes.ok) {
-        const data = await lrcRes.json();
-        res.statusCode = 200;
-        return res.end(JSON.stringify(data));
-      }
-
-      const sUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(title + ' ' + artist)}`;
-      const sRes = await fetch(sUrl, {
-        headers: { 'User-Agent': 'Spotifree/1.0' },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (sRes.ok) {
-        const list = await sRes.json();
-        if (Array.isArray(list) && list.length > 0) {
-          res.statusCode = 200;
-          return res.end(JSON.stringify(list[0]));
-        }
-      }
-    } catch {}
-
-    res.statusCode = 200;
-    return res.end(JSON.stringify({ syncedLyrics: null, plainLyrics: null }));
+    const queryObj = Object.fromEntries(reqUrl.searchParams.entries());
+    const result = await handleLyricsApi({ method: 'GET', query: queryObj, body: null });
+    res.statusCode = result.status;
+    return res.end(JSON.stringify(result.payload));
   }
 
   // 6b. Spotify Recommendations API (/api/spotify/recommendations)

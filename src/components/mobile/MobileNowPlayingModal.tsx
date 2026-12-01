@@ -30,7 +30,14 @@ import { openStoryCard } from '../../utils/storyCard';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
 import { handleImageError, DEFAULT_FALLBACK_COVER } from '../../utils/imageFallback';
 import { getArtistPicture } from '../../utils/artistImage';
-import { fetchLyricsUnified, parseEnhancedLyrics, getSynchronizedLyricProgress, type SyncedLine } from '../../utils/lyricsService';
+import {
+  fetchLyricsUnified,
+  parseEnhancedLyrics,
+  getSynchronizedLyricProgress,
+  LYRIC_OFFSET_CHANGED_EVENT,
+  type SyncedLine,
+} from '../../utils/lyricsService';
+import { useKaraokeMode } from '../../utils/useKaraokeMode';
 import { findExactCover, getTrackCoverUrl, persistTrackCover, isPlaylistOrGenericCover } from '../../utils/trackCovers';
 import { fetchTrackCanvas } from '../../services/spotifyApi';
 import { useLabsStore, openSpeedControlSheet, isTrackDisliked } from '../../services/labsService';
@@ -88,6 +95,14 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
 
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [dragPercent, setDragPercent] = useState<number | null>(null);
+  const [, setLyricSyncVersion] = useState(0);
+  const karaokeModal = useKaraokeMode(currentTrack, false);
+
+  useEffect(() => {
+    const onOffsetChange = () => setLyricSyncVersion((v) => v + 1);
+    window.addEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
+    return () => window.removeEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
+  }, []);
   const isScrubbingRef = useRef(false);
   const dragPercentRef = useRef<number | null>(null);
   const queueScrollRef = useRef<HTMLDivElement>(null);
@@ -440,8 +455,12 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
       try {
         const artist = currentTrack.artists?.[0]?.name || '';
         const title = currentTrack.name;
-        const durSec = currentTrack.duration_ms ? currentTrack.duration_ms / 1000 : undefined;
-        const res = await fetchLyricsUnified(title, artist, durSec);
+        const resolvedDurMs = currentTrack.duration_ms || durationMs;
+        const durSec = resolvedDurMs ? resolvedDurMs / 1000 : undefined;
+        const res = await fetchLyricsUnified(title, artist, durSec, {
+          trackId: currentTrack.id,
+          isKaraoke: karaokeModal.active,
+        });
         if (cancelled) return;
         if (res.syncedLyrics) {
           const parsed = parseEnhancedLyrics(res.syncedLyrics);
@@ -461,7 +480,10 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
     };
   }, [currentTrack?.id, currentTrack?.name]);
 
-  const vocalProgressMs = getSynchronizedLyricProgress(progressMs, durationMs);
+  const vocalProgressMs = getSynchronizedLyricProgress(progressMs, durationMs, {
+    track: currentTrack,
+    isKaraoke: karaokeModal.active,
+  });
 
   const activeLineIndex = syncedLines.length > 0
     ? syncedLines.findIndex((line, i) => {

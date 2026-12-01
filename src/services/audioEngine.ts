@@ -3994,6 +3994,14 @@ class AudioEngine {
         return false;
       }
 
+      if (startSeconds > 0) {
+        this.isSeeking = true;
+        this.lastSeekTime = Date.now();
+        if (this.seekResetTimer) clearTimeout(this.seekResetTimer);
+        this.seekResetTimer = setTimeout(() => {
+          this.isSeeking = false;
+        }, 1800);
+      }
       this.activeEngine = 'html5';
       this.currentVideoId = sourceId === 'offline' ? null : sourceId;
       this.lastTrackStartTime = Date.now();
@@ -4046,7 +4054,8 @@ class AudioEngine {
   }
 
   /**
-   * Toggles Karaoke mode ("Sin voces") for the active track at the exact playback second.
+   * Toggles Karaoke mode ("Sin voces") for the active track at the exact playback second
+   * using dual-deck blending so primary playback NEVER restarts from 0:00.
    */
   public async toggleKaraokeMode(trackArg?: Track | null): Promise<boolean> {
     const track = trackArg || usePlayerStore.getState().currentTrack;
@@ -4062,6 +4071,10 @@ class AudioEngine {
     const posSec = Math.max(0, this.getCurrentTime() || (usePlayerStore.getState().progressMs || 0) / 1000);
     const wasPlaying = usePlayerStore.getState().isPlaying;
 
+    if (!currentlyActive && !inst?.sourceId) {
+      return false;
+    }
+
     this.karaokeState = {
       ...this.karaokeState,
       trackId: clean,
@@ -4074,30 +4087,32 @@ class AudioEngine {
 
     try {
       if (!currentlyActive) {
-        // Turning on Karaoke ("Sin voz"): swap cleanly to verified instrumental track
-        const origId = this.karaokeState.originalSourceId || this.currentVideoId;
-        this.karaokeState.originalSourceId = origId;
-        if (inst?.sourceId && this.currentVideoId !== inst.sourceId) {
-          const ok = await this.seamlessAudioSourceSwap(inst.sourceId, posSec, wasPlaying, track);
-          if (!ok) {
-            await this.loadAudioSourceAtPosition(inst.sourceId, posSec, wasPlaying, track);
-          }
+        // Turning ON Karaoke: keep the primary vocal deck rolling continuously (zero restart),
+        // prepare the instrumental on the secondary deck at posSec, and blend directly via setKaraokeLevel.
+        if (!this.karaokeState.originalSourceId && this.currentVideoId && this.currentVideoId !== inst?.sourceId) {
+          this.karaokeState.originalSourceId = this.currentVideoId;
         }
+        await this.prepareKaraokeDeck(track);
       } else {
-        // Turning off Karaoke ("Con voz"): restore original vocal track
-        const artist = track.artists?.[0]?.name || '';
-        const query = `${track.name} ${artist}`.trim();
-        const restoreId =
-          this.karaokeState.originalSourceId ||
-          getSourceOverride(track.id) ||
-          getAutoSource(track.id) ||
-          (await this.resolveVideoId(query, track.id, track.name, artist)) ||
-          '';
-        this.karaokeState.originalSourceId = null;
-        if (restoreId && this.currentVideoId !== restoreId) {
-          const ok = await this.seamlessAudioSourceSwap(restoreId, posSec, wasPlaying, track);
-          if (!ok) {
-            await this.loadAudioSourceAtPosition(restoreId, posSec, wasPlaying, track);
+        // Turning OFF Karaoke: if primary deck was already the original track (dual-deck mode),
+        // setKaraokeLevel(100) unmutes it at its exact current position without reloading anything.
+        // Only reload if the primary deck itself was replaced by the instrumental source.
+        const isPrimaryInstrumental = Boolean(inst?.sourceId && this.currentVideoId === inst.sourceId);
+        if (isPrimaryInstrumental) {
+          const artist = track.artists?.[0]?.name || '';
+          const query = `${track.name} ${artist}`.trim();
+          const restoreId =
+            this.karaokeState.originalSourceId ||
+            getSourceOverride(track.id) ||
+            getAutoSource(track.id) ||
+            (await this.resolveVideoId(query, track.id, track.name, artist)) ||
+            '';
+          this.karaokeState.originalSourceId = null;
+          if (restoreId && this.currentVideoId !== restoreId) {
+            const ok = await this.seamlessAudioSourceSwap(restoreId, posSec, wasPlaying, track);
+            if (!ok) {
+              await this.loadAudioSourceAtPosition(restoreId, posSec, wasPlaying, track);
+            }
           }
         }
       }
@@ -4273,16 +4288,6 @@ class AudioEngine {
             this.ytPlayer.setVolume(Math.round(masterVol * 100));
           }
 
-          if (secYt && typeof secYt.getCurrentTime === 'function' && typeof activeYt.seekTo === 'function') {
-            try {
-              const secTime = secYt.getCurrentTime();
-              const actTime = typeof activeYt.getCurrentTime === 'function' ? activeYt.getCurrentTime() : 0;
-              if (secTime > 0.5 && Math.abs(secTime - actTime) > 0.3) {
-                activeYt.seekTo(secTime, true);
-              }
-            } catch {}
-          }
-
           if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused && typeof activeYt.playVideo === 'function') {
             try {
               const pState = typeof activeYt.getPlayerState === 'function' ? activeYt.getPlayerState() : -1;
@@ -4366,9 +4371,6 @@ class AudioEngine {
         this.secondaryAudio.volume = clamped === 100 ? 0 : masterVol * (clamped === 0 ? 1 : instRatio);
         if (clamped === 100) {
           if (this.secondaryAudio) {
-            if (this.secondaryAudio.currentTime > 0.5 && Math.abs(this.audio.currentTime - this.secondaryAudio.currentTime) > 0.3) {
-              try { this.audio.currentTime = this.secondaryAudio.currentTime; } catch {}
-            }
             this.silenceHtml5Deck(this.secondaryAudio, true);
           }
           this.secondaryKaraokeLoadedSource = null;

@@ -1,8 +1,9 @@
-const LYRICS_CACHE = new Map<string, { syncedLyrics: string | null; plainLyrics: string | null }>();
+const LYRICS_CACHE = new Map<string, { syncedLyrics: string | null; plainLyrics: string | null; communityOffsetMs?: number | null }>();
+const LYRICS_STORAGE_KEY = 'spotifree_lyrics_cache_v2';
 
 if (typeof window !== 'undefined') {
   try {
-    const saved = window.localStorage.getItem('spotifree_lyrics_cache');
+    const saved = window.localStorage.getItem(LYRICS_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
       Object.entries(parsed).forEach(([k, v]) => {
@@ -12,7 +13,10 @@ if (typeof window !== 'undefined') {
   } catch {}
 }
 
-function persistLyrics(key: string, data: { syncedLyrics: string | null; plainLyrics: string | null }) {
+function persistLyrics(
+  key: string,
+  data: { syncedLyrics: string | null; plainLyrics: string | null; communityOffsetMs?: number | null }
+) {
   LYRICS_CACHE.set(key, data);
   if (typeof window !== 'undefined') {
     try {
@@ -22,15 +26,35 @@ function persistLyrics(key: string, data: { syncedLyrics: string | null; plainLy
         obj[k] = v;
         if (++count > 250) break;
       }
-      window.localStorage.setItem('spotifree_lyrics_cache', JSON.stringify(obj));
+      window.localStorage.setItem(LYRICS_STORAGE_KEY, JSON.stringify(obj));
     } catch {}
   }
 }
 
 export const LYRIC_SYNC_OFFSET_KEY = 'spotifree_lyric_sync_offset';
+export const TRACK_LYRIC_OFFSETS_KEY = 'spotifree_track_lyric_offsets';
+export const COMMUNITY_LYRIC_OFFSETS_KEY = 'spotifree_community_lyric_offsets';
+export const LYRIC_OFFSET_CHANGED_EVENT = 'spotifree:lyric-offset-changed';
 export const DEFAULT_LYRIC_SYNC_OFFSET_MS = 850;
+const MIN_LYRIC_OFFSET_MS = -60000;
+const MAX_LYRIC_OFFSET_MS = 60000;
+
+export interface LyricSyncTrackRef {
+  id?: string | null;
+  name?: string | null;
+  title?: string | null;
+  artist?: string | null;
+  artists?: Array<{ name?: string | null }> | null;
+}
+
+export interface LyricSyncTrackContext {
+  track?: LyricSyncTrackRef | null;
+  isKaraoke?: boolean;
+}
 
 let memoryLyricSyncOffset: number | null = null;
+const memoryTrackOffsets = new Map<string, number>();
+const memoryCommunityOffsets = new Map<string, number>();
 
 /**
  * Returns the active lyric sync offset in milliseconds (default 850ms).
@@ -73,11 +97,263 @@ export function setLyricSyncOffsetMs(offsetMs: number): void {
 
 /**
  * Calculates the synchronized lyric progress in milliseconds compensating for
- * audio stream lead delay (~850ms). Clamps between 0 and optional maxDurationMs.
+ * audio stream lead delay (~850ms) or per-track user/community offset.
+ * Clamps between 0 and optional maxDurationMs.
  */
-export function getSynchronizedLyricProgress(progressMs: number, maxDurationMs?: number): number {
+function clampLyricOffsetMs(offsetMs: number): number {
+  const num = Number(offsetMs);
+  if (!Number.isFinite(num)) return DEFAULT_LYRIC_SYNC_OFFSET_MS;
+  return Math.max(MIN_LYRIC_OFFSET_MS, Math.min(MAX_LYRIC_OFFSET_MS, Math.round(num)));
+}
+
+function getStorageSafe(): Storage | null {
+  if (typeof localStorage !== 'undefined') return localStorage;
+  if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+  return null;
+}
+
+function readOffsetMapFromStorage(storageKey: string): Record<string, number> {
+  try {
+    const storage = getStorageSafe();
+    if (!storage) return {};
+    const raw = storage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeOffsetMapToStorage(storageKey: string, map: Map<string, number>): void {
+  try {
+    const storage = getStorageSafe();
+    if (!storage) return;
+    const obj: Record<string, number> = {};
+    let count = 0;
+    for (const [k, v] of map.entries()) {
+      obj[k] = v;
+      if (++count >= 300) break;
+    }
+    storage.setItem(storageKey, JSON.stringify(obj));
+  } catch {}
+}
+
+function hydrateOffsetMap(storageKey: string, target: Map<string, number>): void {
+  const existing = readOffsetMapFromStorage(storageKey);
+  for (const [k, v] of Object.entries(existing)) {
+    if (typeof v === 'number' && Number.isFinite(v) && !target.has(k)) {
+      target.set(k, clampLyricOffsetMs(v));
+    }
+  }
+}
+
+function normalizeTrackKeyPart(val: string): string {
+  return (val || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getTrackOffsetLookupKeys(
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): string[] {
+  if (!track) return [];
+  const rawTitle = (track.name || track.title || '').trim();
+  const rawArtist = (track.artists?.[0]?.name || track.artist || '').trim();
+  const cleanId = String(track.id || '')
+    .replace(/^spotify:track:/i, '')
+    .split('?')[0]
+    .toLowerCase()
+    .trim();
+
+  const baseKeys: string[] = [];
+  if (cleanId) baseKeys.push(`id:${cleanId}`);
+  const nt = normalizeTrackKeyPart(cleanTrackTitle(rawTitle));
+  const na = normalizeTrackKeyPart(cleanArtistName(rawArtist));
+  if (nt) baseKeys.push(`ta:${nt}|${na}`);
+
+  if (isKaraoke) {
+    return [
+      ...baseKeys.map((k) => `k:${k}`),
+      ...baseKeys.map((k) => `s:${k}`),
+    ];
+  }
+  return baseKeys.map((k) => `s:${k}`);
+}
+
+function getTrackPrimaryKeys(track?: LyricSyncTrackRef | null, isKaraoke = false): string[] {
+  if (!track) return [];
+  const prefix = isKaraoke ? 'k' : 's';
+  const rawTitle = (track.name || track.title || '').trim();
+  const rawArtist = (track.artists?.[0]?.name || track.artist || '').trim();
+  const cleanId = String(track.id || '')
+    .replace(/^spotify:track:/i, '')
+    .split('?')[0]
+    .toLowerCase()
+    .trim();
+  const keys: string[] = [];
+  if (cleanId) keys.push(`${prefix}:id:${cleanId}`);
+  const nt = normalizeTrackKeyPart(cleanTrackTitle(rawTitle));
+  const na = normalizeTrackKeyPart(cleanArtistName(rawArtist));
+  if (nt) keys.push(`${prefix}:ta:${nt}|${na}`);
+  return keys;
+}
+
+function emitLyricOffsetChanged(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent(LYRIC_OFFSET_CHANGED_EVENT));
+    } catch {}
+  }
+}
+
+export function cacheCommunityLyricOffset(
+  offsetMs: number,
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): void {
+  if (typeof offsetMs !== 'number' || !Number.isFinite(offsetMs) || !track) return;
+  hydrateOffsetMap(COMMUNITY_LYRIC_OFFSETS_KEY, memoryCommunityOffsets);
+  const clamped = clampLyricOffsetMs(offsetMs);
+  const keys = getTrackPrimaryKeys(track, isKaraoke);
+  for (const k of keys) {
+    memoryCommunityOffsets.set(k, clamped);
+  }
+  writeOffsetMapToStorage(COMMUNITY_LYRIC_OFFSETS_KEY, memoryCommunityOffsets);
+}
+
+export function getTrackLyricOffsetSource(
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): 'user' | 'community' | 'default' {
+  if (!track) return 'default';
+  hydrateOffsetMap(TRACK_LYRIC_OFFSETS_KEY, memoryTrackOffsets);
+  const keys = getTrackOffsetLookupKeys(track, isKaraoke);
+  for (const k of keys) {
+    if (memoryTrackOffsets.has(k)) return 'user';
+  }
+  hydrateOffsetMap(COMMUNITY_LYRIC_OFFSETS_KEY, memoryCommunityOffsets);
+  for (const k of keys) {
+    if (memoryCommunityOffsets.has(k)) return 'community';
+  }
+  return 'default';
+}
+
+export function hasCustomTrackLyricOffset(
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): boolean {
+  return getTrackLyricOffsetSource(track, isKaraoke) === 'user';
+}
+
+export function getTrackLyricOffsetMs(
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): number {
+  if (!track) return getLyricSyncOffsetMs();
+  hydrateOffsetMap(TRACK_LYRIC_OFFSETS_KEY, memoryTrackOffsets);
+  const keys = getTrackOffsetLookupKeys(track, isKaraoke);
+  for (const k of keys) {
+    if (memoryTrackOffsets.has(k)) {
+      return memoryTrackOffsets.get(k)!;
+    }
+  }
+  hydrateOffsetMap(COMMUNITY_LYRIC_OFFSETS_KEY, memoryCommunityOffsets);
+  for (const k of keys) {
+    if (memoryCommunityOffsets.has(k)) {
+      return memoryCommunityOffsets.get(k)!;
+    }
+  }
+  return getLyricSyncOffsetMs();
+}
+
+export function setTrackLyricOffsetMs(
+  offsetMs: number,
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false,
+  options?: { syncCommunity?: boolean }
+): number {
+  const clamped = clampLyricOffsetMs(offsetMs);
+  if (!track) {
+    setLyricSyncOffsetMs(clamped);
+    emitLyricOffsetChanged();
+    return clamped;
+  }
+
+  hydrateOffsetMap(TRACK_LYRIC_OFFSETS_KEY, memoryTrackOffsets);
+  const keys = getTrackPrimaryKeys(track, isKaraoke);
+  for (const k of keys) {
+    memoryTrackOffsets.set(k, clamped);
+  }
+  writeOffsetMapToStorage(TRACK_LYRIC_OFFSETS_KEY, memoryTrackOffsets);
+  emitLyricOffsetChanged();
+
+  const shouldSync = options?.syncCommunity !== false;
+  if (shouldSync && typeof fetch !== 'undefined' && typeof window !== 'undefined') {
+    const rawTitle = (track.name || track.title || '').trim();
+    const rawArtist = (track.artists?.[0]?.name || track.artist || '').trim();
+    try {
+      void fetch('/api/lyrics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set-offset',
+          trackId: track.id || '',
+          title: cleanTrackTitle(rawTitle),
+          artist: cleanArtistName(rawArtist),
+          isKaraoke: Boolean(isKaraoke),
+          offsetMs: clamped,
+        }),
+      }).catch(() => {});
+    } catch {}
+  }
+
+  return clamped;
+}
+
+export function clearTrackLyricOffsetMs(
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): void {
+  if (!track) return;
+  hydrateOffsetMap(TRACK_LYRIC_OFFSETS_KEY, memoryTrackOffsets);
+  const keys = isKaraoke
+    ? getTrackPrimaryKeys(track, true)
+    : getTrackPrimaryKeys(track, false);
+  for (const k of keys) {
+    memoryTrackOffsets.delete(k);
+  }
+  writeOffsetMapToStorage(TRACK_LYRIC_OFFSETS_KEY, memoryTrackOffsets);
+  emitLyricOffsetChanged();
+}
+
+export function syncLineToPlaybackMs(
+  lineTimeMs: number,
+  progressMs: number,
+  track?: LyricSyncTrackRef | null,
+  isKaraoke = false
+): number {
+  const rawProgress = typeof progressMs === 'number' && !isNaN(progressMs) ? progressMs : 0;
+  const rawLine = typeof lineTimeMs === 'number' && !isNaN(lineTimeMs) ? lineTimeMs : 0;
+  // +150ms slight lead ensures the tapped line stays active cleanly at the current instant
+  const desiredOffset = Math.round(rawLine - rawProgress + 150);
+  return setTrackLyricOffsetMs(desiredOffset, track, isKaraoke);
+}
+
+export function getSynchronizedLyricProgress(
+  progressMs: number,
+  maxDurationMs?: number,
+  ctx?: LyricSyncTrackContext | null
+): number {
   const raw = typeof progressMs === 'number' && !isNaN(progressMs) ? progressMs : 0;
-  const offset = getLyricSyncOffsetMs();
+  const offset = ctx?.track
+    ? getTrackLyricOffsetMs(ctx.track, Boolean(ctx.isKaraoke))
+    : getLyricSyncOffsetMs();
   const synced = Math.max(0, Math.round(raw + offset));
   if (typeof maxDurationMs === 'number' && maxDurationMs > 0 && !isNaN(maxDurationMs)) {
     return Math.min(maxDurationMs, synced);
@@ -111,11 +387,34 @@ export function cleanArtistName(artist: string): string {
     .trim();
 }
 
+function scoreDirectLrcCandidate(candidate: any, cleanTitle: string, cleanArtist: string, durSec: number): number {
+  if (!candidate) return -Infinity;
+  let score = candidate.syncedLyrics ? 1000 : candidate.plainLyrics ? 100 : -Infinity;
+  if (score === -Infinity) return -Infinity;
+  const nt = normalizeTrackKeyPart(cleanTitle);
+  const na = normalizeTrackKeyPart(cleanArtist);
+  const ct = normalizeTrackKeyPart(candidate.trackName || candidate.name || '');
+  const ca = normalizeTrackKeyPart(candidate.artistName || '');
+  if (nt && ct === nt) score += 250;
+  else if (nt && (ct.includes(nt) || nt.includes(ct))) score += 120;
+  if (na && ca === na) score += 200;
+  else if (na && (ca.includes(na) || na.includes(ca))) score += 100;
+  if (durSec > 0 && typeof candidate.duration === 'number' && candidate.duration > 0) {
+    const diff = Math.abs(candidate.duration - durSec);
+    if (diff <= 2) score += 500;
+    else if (diff <= 5) score += 350 - diff * 20;
+    else if (diff <= 10) score += 150 - diff * 10;
+    else score -= Math.min(400, diff * 12);
+  }
+  return score;
+}
+
 export async function fetchLyricsUnified(
   title: string,
   artist: string,
-  durationSec?: number
-): Promise<{ syncedLyrics: string | null; plainLyrics: string | null }> {
+  durationSec?: number,
+  options?: { trackId?: string | null; isKaraoke?: boolean; forceRefresh?: boolean }
+): Promise<{ syncedLyrics: string | null; plainLyrics: string | null; communityOffsetMs?: number | null }> {
   const rawTitle = (title || '').trim();
   const rawArtist = (artist || '').trim();
   if (!rawTitle) return { syncedLyrics: null, plainLyrics: null };
@@ -123,22 +422,43 @@ export async function fetchLyricsUnified(
   const cleanTitle = cleanTrackTitle(rawTitle);
   const cleanArtist = cleanArtistName(rawArtist);
   const durSec = durationSec && durationSec > 0 ? Math.round(durationSec) : 0;
+  const trackId = options?.trackId ? String(options.trackId) : '';
+  const isKaraoke = Boolean(options?.isKaraoke);
   const cacheKey = `${cleanTitle.toLowerCase()}___${cleanArtist.toLowerCase()}${durSec ? `_${durSec}` : ''}`;
 
-  if (LYRICS_CACHE.has(cacheKey)) {
-    return LYRICS_CACHE.get(cacheKey)!;
+  const applyCommunityOffset = (data: any) => {
+    if (data && typeof data.communityOffsetMs === 'number' && Number.isFinite(data.communityOffsetMs)) {
+      cacheCommunityLyricOffset(
+        data.communityOffsetMs,
+        { id: trackId, name: rawTitle, artist: rawArtist },
+        isKaraoke
+      );
+      emitLyricOffsetChanged();
+    }
+  };
+
+  if (!options?.forceRefresh && LYRICS_CACHE.has(cacheKey)) {
+    const cached = LYRICS_CACHE.get(cacheKey)!;
+    applyCommunityOffset(cached);
+    return cached;
   }
 
   // 1. Query internal API endpoint
   try {
-    const res = await fetch(
-      `/api/lyrics?title=${encodeURIComponent(cleanTitle)}&artist=${encodeURIComponent(cleanArtist)}${durSec ? `&duration=${durSec}` : ''}`,
-      {
-        signal: AbortSignal.timeout(3500),
-      }
-    );
+    const params = new URLSearchParams({
+      title: cleanTitle,
+      artist: cleanArtist,
+    });
+    if (durSec > 0) params.set('duration', String(durSec));
+    if (trackId) params.set('trackId', trackId);
+    if (isKaraoke) params.set('karaoke', '1');
+
+    const res = await fetch(`/api/lyrics?${params.toString()}`, {
+      signal: AbortSignal.timeout(4500),
+    });
     if (res.ok) {
       const data = await res.json();
+      applyCommunityOffset(data);
       if (data && (data.syncedLyrics || data.plainLyrics)) {
         persistLyrics(cacheKey, data);
         return data;
@@ -163,24 +483,26 @@ export async function fetchLyricsUnified(
     }
   } catch {}
 
-  // 3. Client-side broad LRCLIB search query
+  // 3. Client-side LRCLIB search query sorted by duration + synced match
   try {
-    const searchRes = await fetch(
-      `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanTitle} ${cleanArtist}`)}`,
-      {
-        headers: { 'User-Agent': 'Spotifree/1.0' },
-        signal: AbortSignal.timeout(3500),
-      }
-    );
+    const searchUrl = cleanArtist
+      ? `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`
+      : `https://lrclib.net/api/search?q=${encodeURIComponent(cleanTitle)}`;
+    const searchRes = await fetch(searchUrl, {
+      headers: { 'User-Agent': 'Spotifree/1.0' },
+      signal: AbortSignal.timeout(3500),
+    });
     if (searchRes.ok) {
       const searchData = await searchRes.json();
       if (Array.isArray(searchData) && searchData.length > 0) {
         let best = null;
-        if (durSec > 0) {
-          best = searchData.find((s) => s.syncedLyrics && Math.abs((s.duration || 0) - durSec) <= 4);
-        }
-        if (!best) {
-          best = searchData.find((s) => s.syncedLyrics) || searchData[0];
+        let bestScore = -Infinity;
+        for (const s of searchData) {
+          const sc = scoreDirectLrcCandidate(s, cleanTitle, cleanArtist, durSec);
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = s;
+          }
         }
         if (best && (best.syncedLyrics || best.plainLyrics)) {
           persistLyrics(cacheKey, best);

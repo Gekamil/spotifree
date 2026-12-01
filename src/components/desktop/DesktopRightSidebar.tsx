@@ -20,7 +20,19 @@ import { fetchTrackCanvas } from '../../services/spotifyApi';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
 import { parseTrackArtists } from '../../utils/trackArtists';
 import { artistLibraryId, toggleFollowArtist } from '../../utils/artistFollow';
-import { parseEnhancedLyrics, getSynchronizedLyricProgress, type SyncedLine } from '../../utils/lyricsService';
+import {
+  fetchLyricsUnified,
+  parseEnhancedLyrics,
+  getSynchronizedLyricProgress,
+  getTrackLyricOffsetMs,
+  setTrackLyricOffsetMs,
+  clearTrackLyricOffsetMs,
+  hasCustomTrackLyricOffset,
+  syncLineToPlaybackMs,
+  LYRIC_OFFSET_CHANGED_EVENT,
+  type SyncedLine,
+} from '../../utils/lyricsService';
+import { showGlobalToast } from '../../utils/globalToast';
 import { useKaraokeMode } from '../../utils/useKaraokeMode';
 import { KaraokeMicButton } from '../common/KaraokeMicButton';
 import { getTrackCoverUrl, resolveTrackCoversBatch, isPlaylistOrGenericCover } from '../../utils/trackCovers';
@@ -332,8 +344,20 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
   const [syncedLyrics, setSyncedLyrics] = useState<SyncedLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState<string[]>([]);
   const [dominantColor, setDominantColor] = useState<string>('#5d1f00');
+  const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+  const [, setLyricSyncVersion] = useState(0);
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
   const karaoke = useKaraokeMode(currentTrack, activeRightSidebar === 'lyrics');
+
+  useEffect(() => {
+    const onOffsetChange = () => setLyricSyncVersion((v) => v + 1);
+    window.addEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
+    return () => window.removeEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
+  }, []);
+
+  useEffect(() => {
+    setSyncPanelOpen(false);
+  }, [currentTrack?.id, activeRightSidebar]);
 
   // Resizable Right Sidebar State (Spotify Desktop Fidelity)
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -556,41 +580,22 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       return false;
     };
 
-    const durSec = currentTrack.duration_ms ? Math.round(currentTrack.duration_ms / 1000) : 0;
-    fetch(`/api/lyrics?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}${durSec ? `&duration=${durSec}` : ''}`)
-      .then((r) => r.json())
+    const durSec = currentTrack.duration_ms ? Math.round(currentTrack.duration_ms / 1000) : undefined;
+    fetchLyricsUnified(title, artist, durSec, {
+      trackId: currentTrack.id,
+      isKaraoke: karaoke.active,
+    })
       .then((data) => {
         if (cancelled) return;
         if (parseLyricsData(data)) return;
-
-        // Direct client fallback to LRCLib with duration
-        let lrcUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
-        if (durSec > 0) lrcUrl += `&duration=${durSec}`;
-        return fetch(lrcUrl)
-          .then((r) => r.json())
-          .then((lrclibData) => {
-            if (cancelled) return;
-            if (parseLyricsData(lrclibData)) return;
-            setSyncedLyrics([]);
-            setPlainLyrics(getFallbackLyrics(title, artist));
-          });
+        setSyncedLyrics([]);
+        setPlainLyrics(getFallbackLyrics(title, artist));
       })
       .catch(() => {
-        if (cancelled) return;
-        fetch(`https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`)
-          .then((r) => r.json())
-          .then((lrclibData) => {
-            if (cancelled) return;
-            if (parseLyricsData(lrclibData)) return;
-            setSyncedLyrics([]);
-            setPlainLyrics(getFallbackLyrics(title, artist));
-          })
-          .catch(() => {
-            if (!cancelled) {
-              setSyncedLyrics([]);
-              setPlainLyrics(getFallbackLyrics(title, artist));
-            }
-          });
+        if (!cancelled) {
+          setSyncedLyrics([]);
+          setPlainLyrics(getFallbackLyrics(title, artist));
+        }
       });
 
     return () => {
@@ -599,7 +604,13 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
   }, [currentTrack?.id, currentTrack?.name, primaryArtist]);
 
   // Compute active synced lyric line with calibrated vocal lead for human timing sync
-  const syncProgress = getSynchronizedLyricProgress(progressMs, currentTrack?.duration_ms);
+  const syncProgress = getSynchronizedLyricProgress(progressMs, currentTrack?.duration_ms, {
+    track: currentTrack,
+    isKaraoke: karaoke.active,
+  });
+  const currentOffsetMs = getTrackLyricOffsetMs(currentTrack, karaoke.active);
+  const hasCustomOffset = hasCustomTrackLyricOffset(currentTrack, karaoke.active);
+  const formattedOffsetSec = `${currentOffsetMs >= 0 ? '+' : ''}${(currentOffsetMs / 1000).toFixed(1)} s`;
   const activeLineIndex = syncedLyrics.length > 0
     ? syncedLyrics.reduce((acc, line, idx) => (line.timeMs <= syncProgress ? idx : acc), -1)
     : -1;
@@ -1075,6 +1086,26 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
           <div className="p-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/5 bg-[#121212] shrink-0">
             <h3 className="font-bold text-base text-white">Letras</h3>
             <div className="flex items-center gap-2">
+              {syncedLyrics.length > 0 && currentTrack && (
+                <button
+                  type="button"
+                  onClick={() => setSyncPanelOpen((v) => !v)}
+                  className={`h-7 px-2.5 rounded-full text-[11px] font-bold flex items-center gap-1 border transition-colors cursor-pointer ${
+                    syncPanelOpen || hasCustomOffset
+                      ? 'bg-[#1ed760] text-black border-[#1ed760]'
+                      : 'bg-white/10 text-white border-white/15 hover:bg-white/20'
+                  }`}
+                  aria-expanded={syncPanelOpen}
+                  aria-label="Sincronizar letra"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <polyline points="12 7 12 12 15.5 14" />
+                  </svg>
+                  <span>Sincronizar</span>
+                  {hasCustomOffset && <span className="opacity-85">({formattedOffsetSec})</span>}
+                </button>
+              )}
               {karaoke.available && (
                 <KaraokeMicButton
                   compact
@@ -1095,6 +1126,78 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </button>
             </div>
           </div>
+          {syncPanelOpen && syncedLyrics.length > 0 && currentTrack && (
+            <div className="px-3 py-2.5 bg-[#181818] border-b border-white/10 shrink-0 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setTrackLyricOffsetMs(currentOffsetMs - 5000, currentTrack, karaoke.active)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    title="Retrasar letra 5 segundos"
+                  >
+                    -5 s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrackLyricOffsetMs(currentOffsetMs - 2000, currentTrack, karaoke.active)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    title="Retrasar letra 2 segundos"
+                  >
+                    -2 s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrackLyricOffsetMs(currentOffsetMs - 500, currentTrack, karaoke.active)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    title="Retrasar letra 0.5 segundos"
+                  >
+                    -0.5 s
+                  </button>
+                </div>
+                <span className="text-[11px] font-bold tabular-nums text-[#1ed760]">{formattedOffsetSec}</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setTrackLyricOffsetMs(currentOffsetMs + 500, currentTrack, karaoke.active)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    title="Adelantar letra 0.5 segundos"
+                  >
+                    +0.5 s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrackLyricOffsetMs(currentOffsetMs + 2000, currentTrack, karaoke.active)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    title="Adelantar letra 2 segundos"
+                  >
+                    +2 s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrackLyricOffsetMs(currentOffsetMs + 5000, currentTrack, karaoke.active)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    title="Adelantar letra 5 segundos"
+                  >
+                    +5 s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearTrackLyricOffsetMs(currentTrack, karaoke.active);
+                      showGlobalToast('Sincronización automática restaurada');
+                    }}
+                    className="px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    Auto
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#b3b3b3] text-center">
+                Toca el verso que está sonando ahora para sincronizarlo al instante
+              </p>
+            </div>
+          )}
           {currentTrack ? (
             <div
               ref={lyricsScrollRef}
@@ -1133,12 +1236,20 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                         <span
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (syncPanelOpen && currentTrack) {
+                              const nextOffset = syncLineToPlaybackMs(line.timeMs, progressMs, currentTrack, karaoke.active);
+                              showGlobalToast(`Letra sincronizada (${nextOffset >= 0 ? '+' : ''}${(nextOffset / 1000).toFixed(1)} s)`);
+                              setSyncPanelOpen(false);
+                              return;
+                            }
                             if (typeof window !== 'undefined' && (window as any).__audioEngine) {
                               (window as any).__audioEngine.seek(line.timeMs / 1000);
                             }
                           }}
-                          className="cursor-pointer inline-flex flex-wrap items-baseline gap-x-1.5"
-                          title="Ir a este momento"
+                          className={`cursor-pointer inline-flex flex-wrap items-baseline gap-x-1.5 ${
+                            syncPanelOpen ? 'px-2 py-0.5 rounded-lg border border-white/15 hover:bg-white/15' : ''
+                          }`}
+                          title={syncPanelOpen ? 'Tocar para sincronizar aqui' : 'Ir a este momento'}
                         >
                         {isCurrent && line.words.length > 0
                           ? line.words.map((w, wIdx) => {

@@ -7,7 +7,16 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Track } from '../../types/spotify';
 import { useKaraokeMode } from '../../utils/useKaraokeMode';
-import { getSynchronizedLyricProgress } from '../../utils/lyricsService';
+import {
+  getSynchronizedLyricProgress,
+  getTrackLyricOffsetMs,
+  setTrackLyricOffsetMs,
+  clearTrackLyricOffsetMs,
+  hasCustomTrackLyricOffset,
+  syncLineToPlaybackMs,
+  LYRIC_OFFSET_CHANGED_EVENT,
+} from '../../utils/lyricsService';
+import { showGlobalToast } from '../../utils/globalToast';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { audioEngine } from '../../services/audioEngine';
 
@@ -50,6 +59,8 @@ export function LyricsFullscreen(p: Props) {
   const karaoke = useKaraokeMode(p.track, p.open);
 
   const [showKaraokeSlider, setShowKaraokeSlider] = useState(false);
+  const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+  const [, setSyncVersion] = useState(0);
   const [isDraggingSlider, setIsDraggingSlider] = useState(false);
   const [dragLevel, setDragLevel] = useState<number | null>(null);
   const [dragSeekPercent, setDragSeekPercent] = useState<number | null>(null);
@@ -98,6 +109,16 @@ export function LyricsFullscreen(p: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [p.open, p.onClose]);
 
+  useEffect(() => {
+    const onOffsetChange = () => setSyncVersion((v) => v + 1);
+    window.addEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
+    return () => window.removeEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
+  }, []);
+
+  useEffect(() => {
+    setSyncPanelOpen(false);
+  }, [p.track?.id, p.open]);
+
   if (!p.open || typeof document === 'undefined') return null;
 
   const userScrolled = () => {
@@ -109,7 +130,25 @@ export function LyricsFullscreen(p: Props) {
   const percent = p.durationMs > 0 ? Math.min(100, (p.progressMs / p.durationMs) * 100) : 0;
   const displaySeekPercent = dragSeekPercent !== null ? dragSeekPercent : percent;
   const displaySeekMs = dragSeekPercent !== null ? (dragSeekPercent / 100) * p.durationMs : p.progressMs;
-  const vocalMs = getSynchronizedLyricProgress(p.progressMs, p.durationMs);
+  const vocalMs = getSynchronizedLyricProgress(p.progressMs, p.durationMs, {
+    track: p.track,
+    isKaraoke: karaoke.active,
+  });
+  const currentOffsetMs = getTrackLyricOffsetMs(p.track, karaoke.active);
+  const hasCustomOffset = hasCustomTrackLyricOffset(p.track, karaoke.active);
+  const formattedOffsetSec = `${currentOffsetMs >= 0 ? '+' : ''}${(currentOffsetMs / 1000).toFixed(1)} s`;
+
+  const nudgeSyncOffset = (deltaMs: number) => {
+    const next = setTrackLyricOffsetMs(currentOffsetMs + deltaMs, p.track, karaoke.active);
+    setFollowing(true);
+    showGlobalToast(`Letra ${next >= 0 ? '+' : ''}${(next / 1000).toFixed(1)} s`);
+  };
+
+  const resetSyncOffset = () => {
+    clearTrackLyricOffsetMs(p.track, karaoke.active);
+    setFollowing(true);
+    showGlobalToast('Sincronización automática restaurada');
+  };
 
   const updateSliderFromClientY = (clientY: number) => {
     const el = sliderRef.current;
@@ -177,7 +216,7 @@ export function LyricsFullscreen(p: Props) {
       role="dialog"
       aria-label="Letra"
     >
-      {/* Header: close + song + verified Karaoke toggle */}
+      {/* Header: close + song + verified Karaoke & sync controls */}
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3 pb-2 shrink-0">
         <button
           onClick={p.onClose}
@@ -196,7 +235,101 @@ export function LyricsFullscreen(p: Props) {
             {karaoke.active && ` · Modo karaoke (${karaoke.vocalLevel}%)`}
           </p>
         </div>
+        {p.lines.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSyncPanelOpen((v) => !v)}
+            className={`shrink-0 h-8 px-3 rounded-full text-[12px] font-bold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+              syncPanelOpen || hasCustomOffset
+                ? 'bg-[#1ed760] text-black border-[#1ed760]'
+                : 'bg-black/25 text-white border-white/20 hover:bg-black/40'
+            }`}
+            aria-expanded={syncPanelOpen}
+            aria-label="Sincronizar letra"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <polyline points="12 7 12 12 15.5 14" />
+            </svg>
+            <span>Sincronizar</span>
+            {hasCustomOffset && (
+              <span className="text-[11px] font-extrabold opacity-85">({formattedOffsetSec})</span>
+            )}
+          </button>
+        )}
       </div>
+
+      {syncPanelOpen && p.lines.length > 0 && (
+        <div className="mx-4 mb-2 px-3 py-2.5 rounded-2xl bg-black/45 backdrop-blur-md border border-white/15 shrink-0 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => nudgeSyncOffset(-5000)}
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white cursor-pointer"
+                title="Retrasar letra 5 segundos"
+              >
+                -5 s
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeSyncOffset(-2000)}
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white cursor-pointer"
+                title="Retrasar letra 2 segundos"
+              >
+                -2 s
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeSyncOffset(-500)}
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white cursor-pointer"
+                title="Retrasar letra 0.5 segundos"
+              >
+                -0.5 s
+              </button>
+            </div>
+            <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-white/10 text-white">
+              {formattedOffsetSec}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => nudgeSyncOffset(500)}
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white cursor-pointer"
+                title="Adelantar letra 0.5 segundos"
+              >
+                +0.5 s
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeSyncOffset(2000)}
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white cursor-pointer"
+                title="Adelantar letra 2 segundos"
+              >
+                +2 s
+              </button>
+              <button
+                type="button"
+                onClick={() => nudgeSyncOffset(5000)}
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white cursor-pointer"
+                title="Adelantar letra 5 segundos"
+              >
+                +5 s
+              </button>
+              <button
+                type="button"
+                onClick={resetSyncOffset}
+                className="px-2.5 py-1 rounded-full bg-white/20 hover:bg-white/30 text-[11px] font-bold text-white cursor-pointer"
+              >
+                Auto
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-white/80 font-medium text-center">
+            Toca el verso que está sonando ahora para sincronizarlo al instante
+          </p>
+        </div>
+      )}
 
       {/* Lyrics */}
       <div
@@ -214,10 +347,19 @@ export function LyricsFullscreen(p: Props) {
                 key={`fl-${idx}-${line.timeMs}`}
                 data-fl-line={idx}
                 onClick={() => {
+                  if (syncPanelOpen && p.track) {
+                    const nextOffset = syncLineToPlaybackMs(line.timeMs, p.progressMs, p.track, karaoke.active);
+                    showGlobalToast(`Letra sincronizada (${nextOffset >= 0 ? '+' : ''}${(nextOffset / 1000).toFixed(1)} s)`);
+                    setSyncPanelOpen(false);
+                    setFollowing(true);
+                    return;
+                  }
                   p.onSeek(line.timeMs);
                   setFollowing(true);
                 }}
                 className={`text-[26px] leading-[1.25] font-bold mb-5 cursor-pointer transition-colors duration-200 ${
+                  syncPanelOpen ? 'px-3 py-1.5 -mx-3 rounded-xl border border-white/15 hover:bg-white/15' : ''
+                } ${
                   isCurrent
                     ? karaoke.active
                       ? 'text-white drop-shadow-[0_2px_18px_rgba(255,255,255,0.75)]'

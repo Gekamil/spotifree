@@ -20,6 +20,8 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
     title: 'Spotifree 1.8: Perfiles de artistas con giras y scroll horizontal, badge explicito [E], catalogo completo de 38 categorias, modo invitado internacional y reproduccion continua en segundo plano',
     isLatest: true,
     highlights: [
+      'Continuidad exacta en modo Karaoke: activar o desactivar el modo karaoke mantiene la reproduccion en el segundo exacto mediante mezcla dual sin reiniciar la cancion desde 0:00.',
+      'Sincronizacion manual y comunitaria de letras: anadido el boton "Sincronizar" en la vista de letras (movil y escritorio) con ajuste rapido por segundos (-5 s a +5 s), toque directo sobre el verso actual ("Toca el verso que esta sonando ahora"), mejor emparejamiento por duracion exacta en LRCLib y guardado compartido por cancion.',
       'Sincronizacion instantanea de playlists entre APK y Web sin falsos avisos: las playlists creadas, importadas o modificadas en el APK aparecen automaticamente en la version web abierta (y al volver a la pestana), eliminando el bloqueo por relojes o estadisticas y mostrando el aviso de biblioteca actualizada unicamente cuando cambian las listas o canciones reales.',
       'Diseno no encogible con scroll horizontal en perfil de artista: las portadas de albumes, discografia, sencillos y artistas relacionados mantienen sus dimensiones fijas y no se reducen al abrir la barra lateral del reproductor en escritorio, permitiendo navegacion fluida con desplazamiento horizontal.',
       'Badge oficial de contenido explicito [E]: anadida la etiqueta cuadrada oscura con la letra E en blanco con el diseno exacto de Spotify en pistas, tarjetas de feed, vistas de busqueda, cola y reproductores de escritorio y movil.',
