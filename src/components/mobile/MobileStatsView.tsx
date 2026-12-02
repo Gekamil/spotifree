@@ -107,7 +107,10 @@ export const MobileStatsView: React.FC<MobileStatsViewProps> = ({ onBack, onSele
   return (
     <div className="select-none min-h-full pb-28 bg-[#121212] font-['SpotifyMixUI'] text-white">
       {/* Header */}
-      <div className="sticky top-0 z-30 px-2 py-2 bg-[#121212]/90 backdrop-blur-md flex items-center gap-1">
+      <div
+        className="sticky top-0 z-30 px-2 pb-2 bg-[#121212] flex items-center gap-1"
+        style={{ paddingTop: 'calc(8px + var(--sat))' }}
+      >
         <button
           type="button"
           onClick={onBack}

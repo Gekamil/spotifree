@@ -1623,7 +1623,10 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-[#121212] via-black/35 to-black/30" />
             
             {/* Top Bar Floating Buttons */}
-            <div className="absolute top-0 left-0 right-0 z-20 px-4 py-3 flex items-center justify-between">
+            <div
+              className="absolute top-0 left-0 right-0 z-20 px-4 pb-3 flex items-center justify-between"
+              style={{ paddingTop: 'calc(12px + var(--sat))' }}
+            >
               <button
                 onClick={onBack}
                 className="p-1.5 text-white hover:text-white/80 active:scale-90 transition-transform -ml-1 cursor-pointer"
@@ -1652,13 +1655,14 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         </div>
       ) : (
         <>
-          {/* Dynamic Top Floating Navigation Bar (becomes opaque sticky header on scroll) */}
+          {/* Dynamic Top Floating Navigation Bar (becomes solid opaque sticky header on scroll) */}
           <div
-            className={`sticky top-0 z-30 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between transition-colors duration-200 ${
+            className={`sticky top-0 z-30 px-3 sm:px-4 pb-2.5 sm:pb-3 flex items-center justify-between transition-colors duration-200 ${
               scrollY > 160
-                ? 'bg-[#121212]/95 backdrop-blur-md shadow-md'
+                ? 'bg-[#121212] shadow-md'
                 : 'bg-transparent'
             }`}
+            style={{ paddingTop: 'calc(10px + var(--sat))' }}
           >
             <button
               onClick={onBack}

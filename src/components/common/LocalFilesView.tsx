@@ -405,8 +405,11 @@ export const LocalFilesView: React.FC<LocalFilesViewProps> = ({ onBack, isMobile
 
       {/* Header */}
       <div
-        className={`${isMobile ? 'px-4 pt-3 pb-5' : 'px-6 pt-16 pb-6'}`}
-        style={{ background: 'linear-gradient(180deg, #1e3264 0%, #152244 55%, #121212 100%)' }}
+        className={`${isMobile ? 'px-4 pb-5' : 'px-6 pt-16 pb-6'}`}
+        style={{
+          ...(isMobile ? { paddingTop: 'calc(12px + var(--sat))' } : {}),
+          background: 'linear-gradient(180deg, #1e3264 0%, #152244 55%, #121212 100%)',
+        }}
       >
         {isMobile && onBack && (
           <button

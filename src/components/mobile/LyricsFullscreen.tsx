@@ -210,8 +210,8 @@ export function LyricsFullscreen(p: Props) {
       className="fixed inset-0 h-[100dvh] max-h-[100dvh] w-full flex flex-col text-white z-[10050] overflow-hidden select-none animate-in fade-in duration-200"
       style={{
         backgroundColor: p.color,
-        paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)',
-        paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 16px)',
+        paddingTop: 'calc(12px + var(--sat))',
+        paddingBottom: 'calc(16px + var(--sab, 0px))',
       }}
       role="dialog"
       aria-label="Letra"

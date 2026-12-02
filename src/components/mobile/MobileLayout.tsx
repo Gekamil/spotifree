@@ -727,9 +727,7 @@ export const MobileLayout: React.FC = () => {
 
   return (
     <div
-      className="h-screen w-screen flex flex-col bg-[#121212] text-white overflow-hidden font-['SpotifyMixUI'] select-none relative"
-      // Nothing under the clock / battery: the whole app starts below the status bar
-      style={{ paddingTop: 'var(--sat)' }}
+      className="h-[100dvh] w-screen flex flex-col bg-[#121212] text-white overflow-hidden font-['SpotifyMixUI'] select-none relative"
     >
       {/* Scrollable Center Content */}
       <div
@@ -745,7 +743,10 @@ export const MobileLayout: React.FC = () => {
         {/* HOME → "Mostrar todo" of a section: the whole section in a grid */}
         {mobileTab === 'home' && seeAllShelf && (
           <div className="min-h-full spf-page-push pb-6">
-            <div className="sticky top-0 z-20 px-2 pt-2 pb-2 bg-[#121212]/95 backdrop-blur-md flex items-center gap-2">
+            <div
+              className="sticky top-0 z-20 px-2 pb-2 bg-[#121212] flex items-center gap-2"
+              style={{ paddingTop: 'calc(8px + var(--sat))' }}
+            >
               <button
                 onClick={() => setSeeAllShelf(null)}
                 className="w-10 h-10 flex items-center justify-center rounded-full active:bg-white/10 cursor-pointer"
@@ -800,11 +801,12 @@ export const MobileLayout: React.FC = () => {
 
             <div className="relative z-10 pb-8">
               <div
-                className={`sticky top-0 z-30 transition-all duration-300 ${
+                className={`sticky top-0 z-30 transition-colors duration-200 ${
                   scrollOffset > 15
-                    ? 'bg-[#121212]/95 backdrop-blur-xl shadow-[0_4px_24px_rgba(0,0,0,0.55)]'
-                    : 'bg-[#121212]/30 backdrop-blur-sm'
+                    ? 'bg-[#121212] shadow-[0_4px_20px_rgba(0,0,0,0.45)]'
+                    : 'bg-transparent'
                 }`}
+                style={{ paddingTop: 'calc(4px + var(--sat))' }}
               >
                 <MobileHeader
                   activeTab={homeFilter}
@@ -1056,12 +1058,18 @@ export const MobileLayout: React.FC = () => {
           </div>
 
         {/* TAB 2: SEARCH */}
-        <div className={mobileTab === 'search' ? 'px-4 pt-2 pb-28 spf-tab-fade' : 'hidden'}>
+        <div
+          className={mobileTab === 'search' ? 'px-4 pb-28 spf-tab-fade' : 'hidden'}
+          style={{ paddingTop: 'calc(10px + var(--sat))' }}
+        >
           <MobileSearchView onSelectPlaylistById={handleSelectPlaylistById} />
         </div>
 
         {/* TAB 3: LIBRARY */}
-        <div className={mobileTab === 'library' ? 'px-4 pt-2.5 pb-28 space-y-2.5 spf-tab-fade' : 'hidden'}>
+        <div
+          className={mobileTab === 'library' ? 'px-4 pb-28 space-y-2.5 spf-tab-fade' : 'hidden'}
+          style={{ paddingTop: 'calc(10px + var(--sat))' }}
+        >
             {/* Header */}
             <div className="flex items-center justify-between pt-1 gap-2 flex-nowrap">
               <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">

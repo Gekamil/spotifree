@@ -595,8 +595,8 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
 
       {/* Top Header */}
       <div
-        className="sticky top-0 z-20 flex items-center justify-between text-white px-4 py-2 bg-black/20 backdrop-blur-sm"
-        style={{ paddingTop: 'calc(8px + var(--sat))' }}
+        className="sticky top-0 z-20 flex items-center justify-between text-white px-4 py-2 bg-transparent"
+        style={{ paddingTop: 'calc(12px + var(--sat))' }}
       >
         <button
           onClick={onClose}

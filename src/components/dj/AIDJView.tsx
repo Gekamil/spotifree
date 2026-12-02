@@ -438,7 +438,10 @@ export const AIDJView: React.FC<AIDJViewProps> = ({ onBack, isMobile = false, on
       />
 
       {/* Top Header matching Photo 2 (Clean header without lines) */}
-      <header className="flex items-center justify-between px-2 py-1.5 z-20 shrink-0">
+      <header
+        className="flex items-center justify-between px-2 py-1.5 z-20 shrink-0"
+        style={isMobile ? { paddingTop: 'calc(6px + var(--sat))' } : undefined}
+      >
         <button
           onClick={() => {
             useAIDJStore.getState().cancelDJIntroIfNotStarted();
