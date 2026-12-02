@@ -547,15 +547,34 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     };
   }, [currentTrack?.id, currentTrack?.name]);
 
-  // Fetch real synced lyrics from /api/lyrics whenever current track changes
+  const lyricsFetchMetaRef = useRef<{ trackKey: string; durSec: number }>({ trackKey: '', durSec: 0 });
+  const settledDurSec =
+    progressMs >= 0 && currentTrack?.duration_ms && currentTrack.duration_ms > 35000
+      ? Math.round(currentTrack.duration_ms / 1000)
+      : 0;
+  const storeDurMs = usePlayerStore((s) => s.durationMs);
+  const effectiveLyricsDurSec =
+    storeDurMs > 35000 ? Math.round(storeDurMs / 1000) : settledDurSec;
+
+  // Fetch real synced lyrics from /api/lyrics whenever current track or settled duration changes
   useEffect(() => {
     if (activeRightSidebar !== 'lyrics' && activeRightSidebar !== 'now-playing') return;
     if (!currentTrack) {
+      lyricsFetchMetaRef.current = { trackKey: '', durSec: 0 };
       setSyncedLyrics([]);
       setPlainLyrics([]);
       return;
     }
 
+    const trackKey = `${currentTrack.id || ''}::${currentTrack.name || ''}`;
+    const prev = lyricsFetchMetaRef.current;
+    const isNewTrack = prev.trackKey !== trackKey;
+    const durChangedMaterially =
+      effectiveLyricsDurSec > 35 &&
+      (prev.durSec <= 0 || Math.abs(effectiveLyricsDurSec - prev.durSec) >= 12);
+    if (!isNewTrack && !durChangedMaterially) return;
+
+    lyricsFetchMetaRef.current = { trackKey, durSec: effectiveLyricsDurSec };
     let cancelled = false;
     const title = currentTrack.name || '';
     const artist = currentTrack.artists?.[0]?.name || '';
@@ -580,7 +599,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       return false;
     };
 
-    const durSec = currentTrack.duration_ms ? Math.round(currentTrack.duration_ms / 1000) : undefined;
+    const durSec = effectiveLyricsDurSec > 0 ? effectiveLyricsDurSec : undefined;
     fetchLyricsUnified(title, artist, durSec, {
       trackId: currentTrack.id,
       isKaraoke: karaoke.active,
@@ -588,11 +607,13 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       .then((data) => {
         if (cancelled) return;
         if (parseLyricsData(data)) return;
-        setSyncedLyrics([]);
-        setPlainLyrics(getFallbackLyrics(title, artist));
+        if (isNewTrack) {
+          setSyncedLyrics([]);
+          setPlainLyrics(getFallbackLyrics(title, artist));
+        }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && isNewTrack) {
           setSyncedLyrics([]);
           setPlainLyrics(getFallbackLyrics(title, artist));
         }
@@ -601,7 +622,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, currentTrack?.name, primaryArtist]);
+  }, [currentTrack?.id, currentTrack?.name, primaryArtist, effectiveLyricsDurSec, activeRightSidebar]);
 
   // Compute active synced lyric line with calibrated vocal lead for human timing sync
   const syncProgress = getSynchronizedLyricProgress(progressMs, currentTrack?.duration_ms, {

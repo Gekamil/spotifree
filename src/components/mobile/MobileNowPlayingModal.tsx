@@ -446,17 +446,41 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
     };
   }, [currentTrack?.artists?.[0]?.name]);
 
+  const lyricsFetchMetaRef = useRef<{ trackKey: string; durSec: number }>({ trackKey: '', durSec: 0 });
+  const settledDurSec =
+    durationMs > 35000
+      ? Math.round(durationMs / 1000)
+      : currentTrack?.duration_ms && currentTrack.duration_ms > 35000
+        ? Math.round(currentTrack.duration_ms / 1000)
+        : 0;
+
   useEffect(() => {
+    if (!currentTrack) {
+      lyricsFetchMetaRef.current = { trackKey: '', durSec: 0 };
+      setLyrics(null);
+      setSyncedLines([]);
+      return;
+    }
+    const trackKey = `${currentTrack.id || ''}::${currentTrack.name || ''}`;
+    const prev = lyricsFetchMetaRef.current;
+    const isNewTrack = prev.trackKey !== trackKey;
+    const durChangedMaterially =
+      settledDurSec > 35 &&
+      (prev.durSec <= 0 || Math.abs(settledDurSec - prev.durSec) >= 12);
+    if (!isNewTrack && !durChangedMaterially) return;
+
+    lyricsFetchMetaRef.current = { trackKey, durSec: settledDurSec };
     let cancelled = false;
     async function fetchLyrics() {
       if (!currentTrack) return;
-      setLyrics(null);
-      setSyncedLines([]);
+      if (isNewTrack) {
+        setLyrics(null);
+        setSyncedLines([]);
+      }
       try {
         const artist = currentTrack.artists?.[0]?.name || '';
         const title = currentTrack.name;
-        const resolvedDurMs = currentTrack.duration_ms || durationMs;
-        const durSec = resolvedDurMs ? resolvedDurMs / 1000 : undefined;
+        const durSec = settledDurSec > 0 ? settledDurSec : undefined;
         const res = await fetchLyricsUnified(title, artist, durSec, {
           trackId: currentTrack.id,
           isKaraoke: karaokeModal.active,
@@ -478,7 +502,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, currentTrack?.name]);
+  }, [currentTrack?.id, currentTrack?.name, settledDurSec]);
 
   const vocalProgressMs = getSynchronizedLyricProgress(progressMs, durationMs, {
     track: currentTrack,
