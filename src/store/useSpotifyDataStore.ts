@@ -27,6 +27,7 @@ import { getCustomLikedSongs, getActiveUserId, removeCustomTrackFromStorage, get
 import { deduplicateTracks } from '../utils/trackDeduplication';
 import { getPlaylistCover } from '../utils/playlistCover';
 import { buildDailyRotatingShelf } from '../services/recommendations';
+import { fetchDailyRotatingShelves } from '../services/recommendations';
 
 export const SPOTIFY_DJ_COVER_IMAGE =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300"><defs><linearGradient id="djgrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="%231ed760"/><stop offset="50%" stop-color="%2300f2fe"/><stop offset="100%" stop-color="%231ed760"/></linearGradient></defs><rect width="300" height="300" fill="%230c52cc"/><circle cx="150" cy="150" r="80" fill="none" stroke="url(%23djgrad)" stroke-width="22" stroke-linecap="round"/><text x="150" y="270" text-anchor="middle" fill="white" font-family="sans-serif" font-weight="900" font-size="26" letter-spacing="4">DJ</text></svg>';
@@ -478,6 +479,10 @@ export function buildDynamicShelves(
 ): DynamicShelf[] {
   const displayName = user?.display_name || 'Para ti';
   const extracted = buildExtractedShelves(displayName);
+  const personalizedExtracted =
+    user?.id && user.id !== 'guest'
+      ? [buildDailyRotatingShelf(new Date(), user.id), ...extracted.slice(1)]
+      : extracted;
 
   const deletedIds = getDeletedPlaylistIds();
   // If user has custom playlists, include them at the top
@@ -499,10 +504,10 @@ export function buildDynamicShelves(
         image: getPlaylistCover(p),
       })),
     };
-    return [userShelf, ...extracted];
+    return [userShelf, ...personalizedExtracted];
   }
 
-  return extracted;
+  return personalizedExtracted;
 }
 
 interface SpotifyDataState {
@@ -531,6 +536,7 @@ interface SpotifyDataState {
   logout: () => void;
   refreshData: () => Promise<void>;
   setDynamicShelves: (shelves: DynamicShelf[]) => void;
+  enrichDailyRecommendations: () => Promise<void>;
   updatePlaylist: (id: string, updates: Partial<Playlist>) => void;
   deletePlaylist: (id: string) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string, trackObj?: Track) => void;
@@ -1547,6 +1553,7 @@ const store = create<SpotifyDataState>((set, get) => ({
       isLoading: false,
     });
     startDailySpotifyRefreshTimer();
+    void get().enrichDailyRecommendations();
   },
 
   refreshSpotifySession: async (force = false) => {
@@ -1645,6 +1652,7 @@ const store = create<SpotifyDataState>((set, get) => ({
           ...(Array.isArray(fresh.recentlyPlayed) && fresh.recentlyPlayed.length ? { recentlyPlayed: fresh.recentlyPlayed } : {}),
         });
         console.info(`[Spotify] Cuenta actualizada (${today}): ${freshPlaylists.length} listas, ${merged.length} en tu biblioteca`);
+        void get().enrichDailyRecommendations();
         return true;
       } catch (e) {
         console.warn('[Spotify] Daily refresh failed:', e);
@@ -1780,6 +1788,40 @@ const store = create<SpotifyDataState>((set, get) => ({
 
   setDynamicShelves: (shelves: DynamicShelf[]) => {
     set({ dynamicShelves: shelves });
+  },
+
+  enrichDailyRecommendations: async () => {
+    try {
+      const state = get();
+      if (!state.isAuthenticated) return;
+      const userId = state.user?.id && state.user.id !== 'guest' ? state.user.id : 'guest';
+      const topArtists = [
+        ...(state.topArtists || []).map((a: any) => a?.name).filter(Boolean),
+        ...(state.topTracks || []).map((t: any) => t?.artists?.[0]?.name).filter(Boolean),
+      ];
+      const seedTracks = (state.topTracks || [])
+        .map((t: any) => ({ title: t?.name || '', artist: t?.artists?.[0]?.name || '' }))
+        .filter((x: { title: string; artist: string }) => x.title && x.artist)
+        .slice(0, 6);
+
+      const enriched = await fetchDailyRotatingShelves(new Date(), {
+        userId,
+        topArtists: [...new Set(topArtists)].slice(0, 5),
+        seedTracks,
+        onCachePlaylist: (pl) => get().cachePlaylistDetails(pl),
+      });
+      if (!Array.isArray(enriched) || enriched.length === 0) return;
+
+      const updatedDaily = enriched[0];
+      set((s) => {
+        const cur = Array.isArray(s.dynamicShelves) ? s.dynamicShelves : [];
+        const hasDaily = cur.some((sh) => sh.id === updatedDaily.id);
+        const nextShelves = hasDaily
+          ? cur.map((sh) => (sh.id === updatedDaily.id ? updatedDaily : sh))
+          : [updatedDaily, ...cur];
+        return { dynamicShelves: nextShelves };
+      });
+    } catch {}
   },
 
   initialize: async () => {
@@ -2035,6 +2077,7 @@ const store = create<SpotifyDataState>((set, get) => ({
             get().refreshSpotifySession(isStale).catch(() => {});
           }
           startDailySpotifyRefreshTimer();
+          void get().enrichDailyRecommendations();
           return;
         }
 
@@ -2203,6 +2246,7 @@ const store = create<SpotifyDataState>((set, get) => ({
           playlistDetailsCache: cloudDetailsCache,
           isLoading: false,
         });
+        void get().enrichDailyRecommendations();
         return;
       }
 

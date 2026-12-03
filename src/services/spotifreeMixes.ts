@@ -262,11 +262,54 @@ export const DADDY_YANKEE_PALETTES: BannerPalette[] = [
   { banner: '#e0e7ff', pill: '#1e1b4b', text: '#1e1b4b' }, // Periwinkle
 ];
 
-export function getBannerPalette(title: string, accent?: string): BannerPalette {
+export const CATEGORY_HERO_GALLERY: Record<string, string[]> = {
+  pop: [
+    'https://cdn-images.dzcdn.net/images/artist/877872aaf75694f11d53c318700ab2b5/500x500-000000-80-0-0.jpg', // Dua Lipa
+    'https://cdn-images.dzcdn.net/images/artist/4a9cdc7737e2a0e59b4917b47884b859/500x500-000000-80-0-0.jpg', // Sabrina Carpenter
+    'https://cdn-images.dzcdn.net/images/artist/cc2495870fe1a792ad0cdb05501ad5ec/500x500-000000-80-0-0.jpg', // Taylor Swift
+    'https://cdn-images.dzcdn.net/images/artist/41a75229e7fb63066c6b8be08ff0dbce/500x500-000000-80-0-0.jpg', // Aitana
+    'https://cdn-images.dzcdn.net/images/artist/8eab1a9a644889aabaca1e193e05f984/500x500-000000-80-0-0.jpg', // Billie Eilish
+    'https://cdn-images.dzcdn.net/images/artist/90f0b5b11df4f87ee878f38569b5995b/500x500-000000-80-0-0.jpg', // Bruno Mars
+  ],
+  trend_pop: [
+    'https://cdn-images.dzcdn.net/images/artist/4a9cdc7737e2a0e59b4917b47884b859/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/8eab1a9a644889aabaca1e193e05f984/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/7565262f7661b0d762621a8d69ba6f49/500x500-000000-80-0-0.jpg', // Lady Gaga
+    'https://cdn-images.dzcdn.net/images/artist/2c9e480317183c037eaebcd7ba96daf4/500x500-000000-80-0-0.jpg', // Olivia Rodrigo
+    'https://cdn-images.dzcdn.net/images/artist/1151dba9b3edc0633adf35b64c21713f/500x500-000000-80-0-0.jpg', // Harry Styles
+  ],
+  urbano: [
+    'https://cdn-images.dzcdn.net/images/artist/044a3f315b041864887a8dd8709e6926/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/e629c93e03b3c225d8d52a42bae71537/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/79880cc1b999b15567e332203464c34e/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/6f0f2b885570d8d43b598c29bbe7433f/500x500-000000-80-0-0.jpg',
+  ],
+  rock: [
+    'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=600&auto=format&fit=crop&q=80',
+    'https://cdn-images.dzcdn.net/images/artist/a131ced363dd67249e6a9167164188cb/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/ad67af8b0dca71d5e69f1afd8e045c4e/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/6c03e4c7c36800897fd468633286db24/500x500-000000-80-0-0.jpg',
+  ],
+  electronica: [
+    'https://cdn-images.dzcdn.net/images/artist/2d527fa03e106ed82a28f161694278d3/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/a53031d02dc2f8a8eb15d117c015d5eb/500x500-000000-80-0-0.jpg',
+    'https://cdn-images.dzcdn.net/images/artist/82e214b0cb39316f4a12a082fded54f6/500x500-000000-80-0-0.jpg',
+    'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600&auto=format&fit=crop&q=80',
+  ],
+};
+
+export function getBannerPalette(title: string, accent?: string, variationSeed?: string): BannerPalette {
+  const key = variationSeed ? `${title}:${variationSeed}` : title;
+  if (variationSeed) {
+    const idx = Math.abs(hash(key)) % (DADDY_YANKEE_PALETTES.length + 2);
+    if (idx < DADDY_YANKEE_PALETTES.length) {
+      return DADDY_YANKEE_PALETTES[idx];
+    }
+  }
   if (accent && accent.startsWith('#')) {
     return { banner: accent, pill: '#121212', text: '#ffffff' };
   }
-  const idx = Math.abs(hash(title)) % DADDY_YANKEE_PALETTES.length;
+  const idx = Math.abs(hash(key)) % DADDY_YANKEE_PALETTES.length;
   return DADDY_YANKEE_PALETTES[idx];
 }
 
@@ -745,13 +788,28 @@ function loadImg(url: string): Promise<HTMLImageElement | null> {
     if (!url || isPlaceholderOrAvatar(url)) return resolve(null);
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (isDeezerSilhouette(img)) return resolve(null);
-      resolve(img);
+    let done = false;
+    let triedProxy = false;
+    const finish = (res: HTMLImageElement | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(tid);
+      resolve(res);
     };
-    img.onerror = () => resolve(null);
+    const tid = setTimeout(() => finish(null), 5000);
+    img.onload = () => {
+      if (isDeezerSilhouette(img)) return finish(null);
+      finish(img);
+    };
+    img.onerror = () => {
+      if (!done && !triedProxy && !url.includes('/api/image-proxy') && url.startsWith('http')) {
+        triedProxy = true;
+        img.src = toProxiedImageUrl(url);
+        return;
+      }
+      finish(null);
+    };
     img.src = url;
-    setTimeout(() => resolve(null), 6000);
   });
 }
 function avgColor(img: HTMLImageElement): string {
@@ -806,9 +864,9 @@ function drawImageAspectCover(ctx: CanvasRenderingContext2D, img: HTMLImageEleme
   ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
-export function makeBannerCoverSvg(title: string, color: string, images: string[] = []): string {
+export function makeBannerCoverSvg(title: string, color: string, images: string[] = [], variationSeed?: string): string {
   const S = 600;
-  const pal = getBannerPalette(title, color);
+  const pal = getBannerPalette(title, color, variationSeed);
   const validImages = (images || []).filter((u) => u && !isPlaceholderOrAvatar(u));
   const imgUrl = validImages[0] || resolveArtistPhoto(title);
   const cleanTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -998,20 +1056,88 @@ export function makeVinylCoverSvg(title: string, color: string = '#1ed760', imag
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+export function makeEditorialCoverSvg(title: string, color: string, images: string[] = [], variationSeed?: string): string {
+  const S = 600;
+  const pal = getBannerPalette(title, color, variationSeed);
+  const cleanTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const validImages = (images || []).filter((u) => u && !isPlaceholderOrAvatar(u));
+  const imgUrl = validImages[0] || resolveArtistPhoto(title);
+  const fontSize = cleanTitle.length > 22 ? 32 : cleanTitle.length > 16 ? 38 : 44;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">
+    <defs>
+      <linearGradient id="edBg" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${pal.banner}"/>
+        <stop offset="55%" stop-color="#191919"/>
+        <stop offset="100%" stop-color="#0b0b0b"/>
+      </linearGradient>
+    </defs>
+    <rect width="${S}" height="${S}" fill="url(#edBg)"/>
+    <polygon points="0,0 ${S},0 ${S},210 0,320" fill="${pal.banner}" opacity="0.24"/>
+    <rect x="34" y="34" width="128" height="30" rx="15" fill="${pal.pill}"/>
+    <text x="98" y="54" text-anchor="middle" fill="#ffffff" font-family="'SpotifyMixUI', system-ui, sans-serif" font-weight="800" font-size="13" letter-spacing="1.4">SPOTIFREE</text>
+    <rect x="215" y="68" width="320" height="320" rx="18" fill="#181818" transform="rotate(4 375 228)"/>
+    ${imgUrl ? `<image href="${imgUrl}" x="215" y="68" width="320" height="320" preserveAspectRatio="xMidYMid slice" transform="rotate(4 375 228)"/>` : ''}
+    <rect x="215" y="68" width="320" height="320" rx="18" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="4" transform="rotate(4 375 228)"/>
+    <text x="42" y="135" fill="rgba(255,255,255,0.88)" font-family="'SpotifyMixUI', system-ui, sans-serif" font-weight="800" font-size="16" letter-spacing="2">DAILY</text>
+    <text x="42" y="158" fill="rgba(255,255,255,0.72)" font-family="'SpotifyMixUI', system-ui, sans-serif" font-weight="700" font-size="14" letter-spacing="1.5">MIX</text>
+    <rect x="0" y="420" width="${S}" height="180" fill="rgba(0,0,0,0.68)"/>
+    <rect x="36" y="${S - 110}" width="54" height="6" rx="3" fill="${pal.banner}"/>
+    <text x="36" y="${S - 48}" fill="#ffffff" font-family="'SpotifyMixUITitle', 'Circular', sans-serif" font-weight="900" font-size="${fontSize}" letter-spacing="-0.8">${cleanTitle}</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export function makeDuotoneCoverSvg(title: string, color: string, images: string[] = [], variationSeed?: string): string {
+  const S = 600;
+  const pal = getBannerPalette(title, color, variationSeed);
+  const cleanTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const validImages = (images || []).filter((u) => u && !isPlaceholderOrAvatar(u));
+  const imgUrl = validImages[0] || resolveArtistPhoto(title);
+  const fontSize = cleanTitle.length > 20 ? 34 : cleanTitle.length > 15 ? 40 : 46;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">
+    <defs>
+      <linearGradient id="duoWash" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${pal.banner}" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#090909" stop-opacity="0.88"/>
+      </linearGradient>
+    </defs>
+    <rect width="${S}" height="${S}" fill="#121212"/>
+    ${imgUrl ? `<image href="${imgUrl}" x="0" y="0" width="${S}" height="${S}" preserveAspectRatio="xMidYMid slice"/>` : ''}
+    <rect width="${S}" height="${S}" fill="url(#duoWash)"/>
+    <circle cx="${S * 0.84}" cy="${S * 0.2}" r="140" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"/>
+    <circle cx="${S * 0.84}" cy="${S * 0.2}" r="96" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+    <rect x="36" y="38" width="160" height="32" rx="8" fill="rgba(0,0,0,0.45)"/>
+    <text x="52" y="59" fill="#ffffff" font-family="'SpotifyMixUI', system-ui, sans-serif" font-weight="800" font-size="13" letter-spacing="1.6">HECHO PARA TI</text>
+    <rect x="36" y="${S - 118}" width="10" height="72" rx="4" fill="${pal.banner}"/>
+    <text x="60" y="${S - 54}" fill="#ffffff" font-family="'SpotifyMixUITitle', 'Circular', sans-serif" font-weight="900" font-size="${fontSize}" letter-spacing="-0.8">${cleanTitle}</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 export type CoverStyle = 'banner' | 'badge' | 'collage' | 'geometric' | 'artist' | 'single' | 'radio' | 'vinyl' | 'editorial' | 'duotone';
 
-async function makeCover(title: string, style: CoverStyle, images: string[], accent?: string): Promise<string | null> {
-  const normStyle: 'banner' | 'badge' | 'collage' | 'geometric' | 'radio' | 'vinyl' =
-    style === 'artist' ? 'badge' : style === 'single' ? 'banner' : style === 'editorial' ? 'banner' : style === 'duotone' ? 'geometric' : style;
+async function makeCover(
+  title: string,
+  style: CoverStyle,
+  images: string[],
+  accent?: string,
+  variationSeed?: string
+): Promise<string | null> {
+  const normStyle: 'banner' | 'badge' | 'collage' | 'geometric' | 'radio' | 'vinyl' | 'editorial' | 'duotone' =
+    style === 'artist' ? 'badge' : style === 'single' ? 'banner' : style;
 
-  const hue = hash(title) % 360;
+  const hue = hash(variationSeed ? `${title}:${variationSeed}` : title) % 360;
   const defaultColor = `hsl(${hue}, 68%, 38%)`;
   let baseColor = accent || defaultColor;
 
   if (typeof document === 'undefined') {
     if (normStyle === 'radio') return makeRadioCoverSvg(title, '#70a6f4', images);
     if (normStyle === 'vinyl') return makeVinylCoverSvg(title, baseColor, images);
-    if (normStyle === 'banner') return makeBannerCoverSvg(title, baseColor, images);
+    if (normStyle === 'editorial') return makeEditorialCoverSvg(title, baseColor, images, variationSeed);
+    if (normStyle === 'duotone') return makeDuotoneCoverSvg(title, baseColor, images, variationSeed);
+    if (normStyle === 'banner') return makeBannerCoverSvg(title, baseColor, images, variationSeed);
     if (normStyle === 'badge') return makeEraCoverSvg(title, baseColor, title, images, 'Spotifree Mix');
     if (normStyle === 'collage') return makeCollageCoverSvg(title, baseColor, images);
     return makeGeometricCoverSvg(title, baseColor);
@@ -1025,10 +1151,12 @@ async function makeCover(title: string, style: CoverStyle, images: string[], acc
     if (!ctx) {
       if (normStyle === 'radio') return makeRadioCoverSvg(title, '#70a6f4', images);
       if (normStyle === 'vinyl') return makeVinylCoverSvg(title, baseColor, images);
-      if (normStyle === 'banner') return makeBannerCoverSvg(title, baseColor, images);
+      if (normStyle === 'editorial') return makeEditorialCoverSvg(title, baseColor, images, variationSeed);
+      if (normStyle === 'duotone') return makeDuotoneCoverSvg(title, baseColor, images, variationSeed);
+      if (normStyle === 'banner') return makeBannerCoverSvg(title, baseColor, images, variationSeed);
       if (normStyle === 'badge') return makeEraCoverSvg(title, baseColor, title, images, 'Spotifree Mix');
       if (normStyle === 'collage') return makeCollageCoverSvg(title, baseColor, images);
-      return makeBannerCoverSvg(title, baseColor, images);
+      return makeBannerCoverSvg(title, baseColor, images, variationSeed);
     }
 
     if (!accent && images.length > 0 && images[0]) {
@@ -1209,7 +1337,7 @@ async function makeCover(title: string, style: CoverStyle, images: string[], acc
 
     // 1. STYLE: BANNER (Daddy Yankee Top Mixes style: foto completa + barra flotante inferior con acento vertical)
     if (normStyle === 'banner') {
-      const pal = getBannerPalette(title, accent);
+      const pal = getBannerPalette(title, accent, variationSeed);
       let imgLoaded: HTMLImageElement | null = null;
       const targetImgUrl = images[0] || resolveArtistPhoto(title);
       if (targetImgUrl) {
@@ -1430,6 +1558,154 @@ async function makeCover(title: string, style: CoverStyle, images: string[], acc
       return c.toDataURL('image/jpeg', 0.88);
     }
 
+    // 3b. STYLE: EDITORIAL (tilted framed artwork card + diagonal highlight + clean issue badge)
+    if (normStyle === 'editorial') {
+      const pal = getBannerPalette(title, accent, variationSeed);
+      const bg = ctx.createLinearGradient(0, 0, S, S);
+      bg.addColorStop(0, pal.banner);
+      bg.addColorStop(0.55, '#191919');
+      bg.addColorStop(1, '#0b0b0b');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, S, S);
+
+      ctx.save();
+      ctx.fillStyle = hexToRgba(pal.banner.startsWith('#') ? pal.banner : '#1ed760', 0.22);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(S, 0);
+      ctx.lineTo(S, S * 0.36);
+      ctx.lineTo(0, S * 0.54);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      let imgLoaded: HTMLImageElement | null = null;
+      const targetImgUrl = images[0] || resolveArtistPhoto(title);
+      if (targetImgUrl) {
+        try { imgLoaded = await loadImg(targetImgUrl); } catch {}
+      }
+      if (!imgLoaded) {
+        try { imgLoaded = await loadImg(resolveArtistPhoto(title)); } catch {}
+      }
+
+      if (imgLoaded) {
+        const cardX = S * 0.36;
+        const cardY = S * 0.11;
+        const cardSize = S * 0.54;
+        ctx.save();
+        ctx.translate(cardX + cardSize / 2, cardY + cardSize / 2);
+        ctx.rotate((4 * Math.PI) / 180);
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = '#181818';
+        ctx.fillRect(-cardSize / 2, -cardSize / 2, cardSize, cardSize);
+        ctx.beginPath();
+        ctx.rect(-cardSize / 2, -cardSize / 2, cardSize, cardSize);
+        ctx.clip();
+        drawImageAspectCover(ctx, imgLoaded, -cardSize / 2, -cardSize / 2, cardSize, cardSize);
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cardX + cardSize / 2, cardY + cardSize / 2);
+        ctx.rotate((4 * Math.PI) / 180);
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-cardSize / 2, -cardSize / 2, cardSize, cardSize);
+        ctx.restore();
+      }
+
+      // Top-left edition pill
+      ctx.save();
+      ctx.fillStyle = pal.pill;
+      if (typeof ctx.roundRect === 'function') {
+        ctx.beginPath();
+        ctx.roundRect(28, 28, 108, 24, 12);
+        ctx.fill();
+      } else {
+        ctx.fillRect(28, 28, 108, 24);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 11px "SpotifyMixUI", system-ui, sans-serif';
+      ctx.fillText('SPOTIFREE', 44, 44);
+      ctx.restore();
+
+      const bottomFade = ctx.createLinearGradient(0, S * 0.6, 0, S);
+      bottomFade.addColorStop(0, 'rgba(0,0,0,0)');
+      bottomFade.addColorStop(1, 'rgba(0,0,0,0.9)');
+      ctx.fillStyle = bottomFade;
+      ctx.fillRect(0, S * 0.6, S, S * 0.4);
+
+      ctx.save();
+      ctx.fillStyle = pal.banner;
+      ctx.fillRect(28, S - 92, 46, 5);
+      ctx.font = '900 32px "SpotifyMixUITitle", "Montserrat", system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      const lines = wrapTitle(ctx, title, S - 56);
+      lines.forEach((l, i) => ctx.fillText(l, 28, S - 32 - (lines.length - 1 - i) * 36));
+      ctx.restore();
+
+      return c.toDataURL('image/jpeg', 0.88);
+    }
+
+    // 3c. STYLE: DUOTONE (full-bleed photo with colorful wash + corner arcs + vertical stripe title)
+    if (normStyle === 'duotone') {
+      const pal = getBannerPalette(title, accent, variationSeed);
+      let imgLoaded: HTMLImageElement | null = null;
+      const targetImgUrl = images[0] || resolveArtistPhoto(title);
+      if (targetImgUrl) {
+        try { imgLoaded = await loadImg(targetImgUrl); } catch {}
+      }
+      if (!imgLoaded) {
+        try { imgLoaded = await loadImg(resolveArtistPhoto(title)); } catch {}
+      }
+
+      if (imgLoaded) {
+        drawImageAspectCover(ctx, imgLoaded, 0, 0, S, S);
+      } else {
+        ctx.fillStyle = '#181818';
+        ctx.fillRect(0, 0, S, S);
+      }
+
+      const wash = ctx.createLinearGradient(0, 0, S, S);
+      wash.addColorStop(0, hexToRgba(pal.banner.startsWith('#') ? pal.banner : '#1ed760', 0.62));
+      wash.addColorStop(0.55, 'rgba(18, 18, 18, 0.52)');
+      wash.addColorStop(1, 'rgba(8, 8, 8, 0.92)');
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, S, S);
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(S * 0.84, S * 0.2, S * 0.23, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(S * 0.84, S * 0.2, S * 0.15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(28, 30, 128, 26);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 11px "SpotifyMixUI", system-ui, sans-serif';
+      ctx.fillText('HECHO PARA TI', 42, 47);
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = pal.banner;
+      ctx.fillRect(28, S - 98, 8, 66);
+      ctx.font = '900 32px "SpotifyMixUITitle", "Montserrat", system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = 10;
+      const lines = wrapTitle(ctx, title, S - 72);
+      lines.forEach((l, i) => ctx.fillText(l, 48, S - 36 - (lines.length - 1 - i) * 36));
+      ctx.restore();
+
+      return c.toDataURL('image/jpeg', 0.88);
+    }
+
     // 4. STYLE: GEOMETRIC (Diseño gráfico con gradientes y ondas)
     const g = ctx.createLinearGradient(0, 0, S, S);
     g.addColorStop(0, baseColor);
@@ -1464,10 +1740,12 @@ async function makeCover(title: string, style: CoverStyle, images: string[], acc
 
     return c.toDataURL('image/jpeg', 0.88);
   } catch {
-    if (normStyle === 'banner') return makeBannerCoverSvg(title, baseColor, images);
+    if (normStyle === 'editorial') return makeEditorialCoverSvg(title, baseColor, images, variationSeed);
+    if (normStyle === 'duotone') return makeDuotoneCoverSvg(title, baseColor, images, variationSeed);
+    if (normStyle === 'banner') return makeBannerCoverSvg(title, baseColor, images, variationSeed);
     if (normStyle === 'badge') return makeEraCoverSvg(title, baseColor, title, images, 'Spotifree Mix');
     if (normStyle === 'collage') return makeCollageCoverSvg(title, baseColor, images);
-    return makeBannerCoverSvg(title, baseColor, images);
+    return makeBannerCoverSvg(title, baseColor, images, variationSeed);
   }
 }
 
@@ -1475,7 +1753,23 @@ async function makeCover(title: string, style: CoverStyle, images: string[], acc
 // 5. Building the playlists
 // ---------------------------------------------------------------------------
 export interface SpotifreeMix extends Playlist {
-  sfKind: 'daily' | 'discover' | 'radar' | 'repeat' | 'classics' | 'artist' | 'soundcloud' | 'era' | 'genre' | 'mood' | 'trending';
+  sfKind:
+    | 'daily'
+    | 'discover'
+    | 'radar'
+    | 'repeat'
+    | 'classics'
+    | 'artist'
+    | 'soundcloud'
+    | 'era'
+    | 'genre'
+    | 'mood'
+    | 'trending'
+    | 'yt-chain'
+    | 'sp-extract'
+    | 'bridge'
+    | 'context'
+    | 'pop-dynamic';
 }
 
 
@@ -1501,6 +1795,16 @@ export function selectWeeklyTracks<T>(pool: T[], count = 25, seedOffset = 0): T[
     copy[j] = tmp;
   }
   return copy.slice(0, count);
+}
+
+/**
+ * Selects a personalized, daily-rotating track list from a pool so different users
+ * (and different days) never receive the exact same Pop / Genre / Mood / Era mix.
+ */
+export function selectPersonalizedPoolTracks<T>(pool: T[], seedKey: string, count = 25): T[] {
+  if (!pool || pool.length === 0) return [];
+  const picked = shuffle(pool, rng(hash(seedKey)));
+  return picked.slice(0, Math.min(count, picked.length));
 }
 
 function hexToRgba(hex: string, alpha = 1): string {
@@ -1631,15 +1935,22 @@ export async function makeCuratedThemedCover(
   color: string,
   images: string[] = [],
   subtitle = 'Actualizado esta semana · Spotifree',
-  style: CoverStyle = 'banner'
+  style: CoverStyle = 'banner',
+  variationSeed?: string
 ): Promise<string> {
   const validImages = (images || []).filter((u) => u && !isPlaceholderOrAvatar(u));
   if (style === 'banner') {
-    const res = await makeCover(title, 'banner', validImages, color);
+    const res = variationSeed
+      ? await makeCover(title, 'banner', validImages, color, variationSeed)
+      : await makeCover(title, 'banner', validImages, color);
+    if (res) return res;
+  }
+  if (style === 'editorial' || style === 'duotone' || style === 'vinyl') {
+    const res = await makeCover(title, style, validImages, color, variationSeed);
     if (res) return res;
   }
   if (style === 'collage' && validImages.length >= 2) {
-    const res = await makeCover(title, 'collage', validImages, color);
+    const res = await makeCover(title, 'collage', validImages, color, variationSeed);
     if (res) return res;
   }
 
@@ -2127,6 +2438,23 @@ export const ERA_PLAYLIST_DEFINITIONS = [
       { name: 'Since U Been Gone', artist: 'Kelly Clarkson', album: 'Breakaway', duration_ms: 188000 },
       { name: 'Havana', artist: 'Camila Cabello, Young Thug', album: 'Camila', duration_ms: 217000 },
       { name: 'Lush Life', artist: 'Zara Larsson', album: 'So Good', duration_ms: 201000 },
+      { name: 'Espresso', artist: 'Sabrina Carpenter', album: "Short n' Sweet", duration_ms: 175000 },
+      { name: 'BIRDS OF A FEATHER', artist: 'Billie Eilish', album: 'HIT ME HARD AND SOFT', duration_ms: 190000 },
+      { name: 'Cruel Summer', artist: 'Taylor Swift', album: 'Lover', duration_ms: 178000 },
+      { name: 'As It Was', artist: 'Harry Styles', album: "Harry's House", duration_ms: 167000 },
+      { name: 'Flowers', artist: 'Miley Cyrus', album: 'Endless Summer Vacation', duration_ms: 200000 },
+      { name: 'vampire', artist: 'Olivia Rodrigo', album: 'GUTS', duration_ms: 219000 },
+      { name: 'Die With A Smile', artist: 'Lady Gaga, Bruno Mars', album: 'Die With A Smile', duration_ms: 251000 },
+      { name: 'Los Ángeles', artist: 'Aitana', album: 'alpha', duration_ms: 158000 },
+      { name: 'Cómo Te Atreves', artist: 'Morat', album: 'Sobre el Amor y Sus Efectos Secundarios', duration_ms: 240000 },
+      { name: 'Vas a Quedarte', artist: 'Aitana', album: 'Tráiler', duration_ms: 226000 },
+      { name: 'La Reina', artist: 'Lola Índigo', album: 'NAVE DRAGÓN', duration_ms: 160000 },
+      { name: 'Tu Jardín Con Enanitos', artist: 'Melendi', album: 'Lágrimas desordenadas', duration_ms: 242000 },
+      { name: 'Soldadito Marinero', artist: 'Fito & Fitipaldis', album: 'Lo Más Lejos, a Tu Lado', duration_ms: 254000 },
+      { name: 'DESPECHÁ', artist: 'Rosalía', album: 'MOTOMAMI +', duration_ms: 157000 },
+      { name: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours', duration_ms: 200000 },
+      { name: 'Houdini', artist: 'Dua Lipa', album: 'Radical Optimism', duration_ms: 185000 },
+      { name: 'Greedy', artist: 'Tate McRae', album: 'THINK LATER', duration_ms: 131000 },
     ],
     get tracks() {
       return selectWeeklyTracks(this.pool, 25, 7);
@@ -3454,39 +3782,83 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     if (vm) out.push(vm);
   }
 
+  const userKey = uid();
+  const buildUserCoverSeed = (id: string) => `${userKey}:${day}:${id}`;
+  const ROTATING_COVER_STYLES: CoverStyle[] = ['banner', 'editorial', 'duotone', 'collage', 'badge'];
+  const pickDailyCoverStyle = (id: string, fallbackStyle: CoverStyle): CoverStyle => {
+    const sHash = Math.abs(hash(`${userKey}:${day}:${id}:coverstyle`));
+    // Mixes with rich photos rotate cleanly across all templates per user and day
+    if (sHash % 6 === 0) return fallbackStyle;
+    return ROTATING_COVER_STYLES[sHash % ROTATING_COVER_STYLES.length];
+  };
+  const pickDailyHeroGallery = (key: string, defaultPhoto: string, songPhotos: string[], extraSampleImages: string[], seedKey: string): string[] => {
+    const gallery = CATEGORY_HERO_GALLERY[key] || [];
+    const pool = [...songPhotos, ...gallery, defaultPhoto, ...extraSampleImages].filter((u) => u && !isPlaceholderOrAvatar(u));
+    const uniquePool = [...new Set(pool)];
+    return shuffle(uniquePool, rng(hash(`${seedKey}:hero`))).slice(0, 4);
+  };
+
   // Decade / Era Mixes & Genre Mixes ("Mixes por época" y "Playlists por género")
   for (const def of ERA_PLAYLIST_DEFINITIONS) {
     const isGenre = (def as any).category === 'genre';
     const kind: SpotifreeMix['sfKind'] = isGenre ? 'genre' : 'era';
-    const items = def.tracks.map((t, idx) => toEraTrack(t, def.decade, idx));
     const eraKey = (def.decade || '').toLowerCase();
+    const seedKey = buildUserCoverSeed(def.id);
+    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 25);
+    const poolItems = selectedPool.map((t, idx) => toEraTrack(t, def.decade, idx));
+
+    // Blend in matching tracks from user's own profile / discovered related tracks for personalization (especially Pop / Indie / Urbano)
+    const matchingUserTracks =
+      eraKey === 'pop' || eraKey === 'urbano' || eraKey === 'indie' || eraKey === '2020s'
+        ? shuffle(
+            [
+              ...profile.tracks.map((pt) => pt.track),
+              ...seeds.slice(0, 3).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 3)),
+            ].filter((tr) => {
+              const a = norm(firstArtist(tr));
+              return selectedPool.some((sp) => norm(sp.artist).includes(a) || a.includes(norm(sp.artist.split(',')[0])));
+            }),
+            rng(hash(`${seedKey}:blend`))
+          ).slice(0, 6)
+        : [];
+    const items = dedupe([...matchingUserTracks, ...poolItems], undefined, 4).slice(0, 28);
+
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[eraKey] || CURATED_CATEGORY_PHOTOS[(def as any).key] || '';
-    const defStyle: CoverStyle = (def as any).coverStyle || (
+    const baseStyle: CoverStyle = (def as any).coverStyle || (
       eraKey.includes('2000') || eraKey.includes('2010') || eraKey.includes('pop') || eraKey.includes('urbano') || eraKey.includes('indie')
         ? 'banner'
         : eraKey.includes('90') || eraKey.includes('electronica')
         ? 'collage'
         : 'badge'
     );
+    const defStyle = pickDailyCoverStyle(def.id, baseStyle);
 
-    const songPhotos = def.pool
-      .slice(0, 8)
+    const songPhotos = items
+      .slice(0, 10)
       .map((t) => {
-        const fromCache = TRACK_COVER_CACHE.get(t.name) || TRACK_COVER_CACHE.get(trackKey(t.name, t.artist));
+        const direct = coverOf(t);
+        if (direct && !isPlaceholderOrAvatar(direct)) return direct;
+        const fromCache = TRACK_COVER_CACHE.get(t.name) || TRACK_COVER_CACHE.get(trackKey(t.name, firstArtist(t)));
         if (fromCache && !isPlaceholderOrAvatar(fromCache)) return fromCache;
-        const fromProfile = profile.tracks.find(
-          (pt) => norm(pt.track.name) === norm(t.name) || norm(firstArtist(pt.track)) === norm(t.artist)
-        )?.track?.album?.images?.[0]?.url;
-        if (fromProfile && !isPlaceholderOrAvatar(fromProfile)) return fromProfile;
-        const artPic = pictureOf(t.artist);
+        const artPic = pictureOf(firstArtist(t));
         if (artPic && !isPlaceholderOrAvatar(artPic)) return artPic;
         return '';
       })
       .filter(Boolean);
 
-    const finalImages = [curatedPhoto, ...songPhotos, ...((def as any).sampleImages || [])]
-      .filter((u) => u && !isPlaceholderOrAvatar(u))
-      .slice(0, 4);
+    const finalImages = pickDailyHeroGallery(
+      eraKey,
+      curatedPhoto,
+      songPhotos,
+      (def as any).sampleImages || [],
+      seedKey
+    );
+
+    const dynamicArtists = [...new Set(items.map((t) => firstArtist(t)).filter(Boolean))].slice(0, 3);
+    const dynamicDesc =
+      eraKey === 'pop' && dynamicArtists.length >= 2
+        ? `${dynamicArtists.join(', ')} y más éxitos Pop adaptados a tu ritmo hoy.`
+        : def.description;
 
     const cover = (await makeCuratedThemedCover(
       def.decade,
@@ -3494,26 +3866,30 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       def.color,
       finalImages,
       isGenre ? 'Grandes Éxitos · Spotifree' : 'Lo mejor de la época · Spotifree',
-      defStyle
+      defStyle,
+      seedKey
     )) || makeMoodCoverSvg(def.name, def.color, isGenre ? 'Grandes Éxitos' : 'Lo mejor de la época', defStyle, finalImages);
 
-    out.push(mix(def.id, kind, def.name, def.description, items, cover, userName));
+    out.push(mix(def.id, kind, def.name, dynamicDesc, items, cover, userName));
   }
 
   // Mood / Ambience Mixes ("Estados de ánimo y Momentos")
   for (const def of MOOD_PLAYLIST_DEFINITIONS) {
-    const items = def.tracks.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
+    const seedKey = buildUserCoverSeed(def.id);
+    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 25);
+    const items = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
     const cleanBadge = def.name.replace(/^Mix\s+/i, '').split('&')[0].trim();
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[def.key] || CURATED_CATEGORY_PHOTOS[cleanBadge.toLowerCase()] || '';
-    const moodStyle: CoverStyle = (def as any).coverStyle || (
+    const baseStyle: CoverStyle = (def as any).coverStyle || (
       def.key === 'entreno' || def.key === 'chill' || def.key === 'coche' || def.key === 'romantico'
         ? 'banner'
         : def.key === 'fiesta'
         ? 'collage'
         : 'badge'
     );
+    const moodStyle = pickDailyCoverStyle(def.id, baseStyle);
 
-    const songPhotos = def.pool
+    const songPhotos = selectedPool
       .slice(0, 8)
       .map((t) => {
         const fromCache = TRACK_COVER_CACHE.get(t.name) || TRACK_COVER_CACHE.get(trackKey(t.name, t.artist));
@@ -3528,27 +3904,34 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       })
       .filter(Boolean);
 
-    const finalImages = [curatedPhoto, ...songPhotos, ...((def as any).sampleImages || [])]
-      .filter((u) => u && !isPlaceholderOrAvatar(u))
-      .slice(0, 4);
+    const finalImages = pickDailyHeroGallery(
+      def.key,
+      curatedPhoto,
+      songPhotos,
+      (def as any).sampleImages || [],
+      seedKey
+    );
 
-    const cover = (await makeCuratedThemedCover(cleanBadge, def.name, def.color, finalImages, 'Mix por ambiente · Spotifree', moodStyle)) ||
+    const cover = (await makeCuratedThemedCover(cleanBadge, def.name, def.color, finalImages, 'Mix por ambiente · Spotifree', moodStyle, seedKey)) ||
       makeMoodCoverSvg(def.name, def.color, 'Mix por ambiente', moodStyle, finalImages);
     out.push(mix(def.id, 'mood', def.name, def.description, items, cover, userName));
   }
 
   // Trending & Global Mixes ("Tendencias & Virales")
   for (const def of TRENDING_PLAYLIST_DEFINITIONS) {
-    const items = def.tracks.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
+    const seedKey = buildUserCoverSeed(def.id);
+    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 25);
+    const items = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
     const cleanBadge = def.name.replace(/^Top\s+/i, '').replace(/^Mix\s+/i, '').split(':')[0].trim();
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[def.key] || CURATED_CATEGORY_PHOTOS[cleanBadge.toLowerCase()] || '';
-    const trendStyle: CoverStyle = (def as any).coverStyle || (
+    const baseStyle: CoverStyle = (def as any).coverStyle || (
       def.key === 'trend_spain' || def.key === 'trend_global'
         ? 'banner'
         : 'collage'
     );
+    const trendStyle = pickDailyCoverStyle(def.id, baseStyle);
 
-    const songPhotos = def.pool
+    const songPhotos = selectedPool
       .slice(0, 8)
       .map((t) => {
         const fromCache = TRACK_COVER_CACHE.get(t.name) || TRACK_COVER_CACHE.get(trackKey(t.name, t.artist));
@@ -3563,13 +3946,341 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       })
       .filter(Boolean);
 
-    const finalImages = [curatedPhoto, ...songPhotos, ...((def as any).sampleImages || [])]
-      .filter((u) => u && !isPlaceholderOrAvatar(u))
-      .slice(0, 4);
+    const finalImages = pickDailyHeroGallery(
+      def.key,
+      curatedPhoto,
+      songPhotos,
+      (def as any).sampleImages || [],
+      seedKey
+    );
 
-    const cover = (await makeCuratedThemedCover(cleanBadge, def.name, def.color, finalImages, 'Tendencias · Spotifree', trendStyle)) ||
+    const dynamicArtists = [...new Set(selectedPool.map((t) => t.artist.split(',')[0].trim()).filter(Boolean))].slice(0, 3);
+    const dynamicDesc =
+      def.key === 'trend_pop' && dynamicArtists.length >= 2
+        ? `${dynamicArtists.join(', ')} y las novedades Pop rotativas de hoy.`
+        : def.description;
+
+    const cover = (await makeCuratedThemedCover(cleanBadge, def.name, def.color, finalImages, 'Tendencias · Spotifree', trendStyle, seedKey)) ||
       makeMoodCoverSvg(def.name, def.color, 'Tendencias', trendStyle, finalImages);
-    out.push(mix(def.id, 'trending', def.name, def.description, items, cover, userName));
+    out.push(mix(def.id, 'trending', def.name, dynamicDesc, items, cover, userName));
+  }
+
+  // -------------------------------------------------------------------------
+  // Multi-Algorithm Daily Playlists:
+  // 1) YouTube Music follow-up recommendation chains
+  // 2) Live Spotify playlist extraction & remixing
+  // 3) Personalized Pop + Discovery Capsule + Cross-Artist Bridge + Time Context
+  // -------------------------------------------------------------------------
+  try {
+    const algoRand = rng(hash(`${userKey}:${day}:algorithms`));
+    const algoStyles: CoverStyle[] = ['editorial', 'duotone', 'collage', 'banner', 'vinyl'];
+    const pickStyleFor = (id: string): CoverStyle => {
+      const idx = Math.abs(hash(`${userKey}:${day}:${id}`)) % algoStyles.length;
+      return algoStyles[idx];
+    };
+
+    const seedTrackCandidates = shuffle(
+      [
+        ...profile.tracks.slice(0, 12).map((t) => ({ title: t.track.name, artist: firstArtist(t.track) })),
+        ...seeds.slice(0, 5).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 2).map((tr) => ({ title: tr.name, artist: firstArtist(tr) }))),
+      ].filter((x) => x.title && x.artist),
+      algoRand
+    );
+    const ytSeed = seedTrackCandidates[0] || { title: 'Espresso', artist: 'Sabrina Carpenter' };
+
+    const spSearchTopics = shuffle(
+      [
+        { query: 'pop hits 2026', label: 'Pop Actual' },
+        { query: 'pop en espanol exitos', label: 'Pop en Español' },
+        { query: 'indie pop alternativo', label: 'Indie & Pop' },
+        { query: 'exitos virales musica', label: 'Tendencias Virales' },
+        { query: 'urbano reggaeton top', label: 'Ritmo Urbano' },
+        { query: 'chill acoustic focus', label: 'Chill & Acústico' },
+        { query: `${seeds[0]?.name || 'pop'} playlist`, label: `Universo ${seeds[0]?.name || 'Pop'}` },
+      ],
+      algoRand
+    );
+    const chosenSpTopic = spSearchTopics[0];
+
+    const fetchYtChain = async (): Promise<Track[]> => {
+      try {
+        const res1 = await fetch(
+          `/api/audio/recommendations?title=${encodeURIComponent(ytSeed.title)}&artist=${encodeURIComponent(ytSeed.artist)}&limit=18`,
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(3400) : undefined }
+        );
+        if (!res1.ok) return [];
+        const d1 = await res1.json();
+        const hop1: Track[] = Array.isArray(d1?.tracks) ? d1.tracks : [];
+        if (hop1.length < 3) return hop1;
+
+        const bridgeTrack = hop1[Math.min(3, hop1.length - 1)];
+        const bridgeArtist = firstArtist(bridgeTrack) || ytSeed.artist;
+        const res2 = await fetch(
+          `/api/audio/recommendations?title=${encodeURIComponent(bridgeTrack.name)}&artist=${encodeURIComponent(bridgeArtist)}&limit=14`,
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(2800) : undefined }
+        ).catch(() => null);
+        const hop2: Track[] = res2 && res2.ok ? ((await res2.json())?.tracks || []) : [];
+        return dedupe([...hop1, ...hop2], undefined, 3).slice(0, 26);
+      } catch {
+        return [];
+      }
+    };
+
+    const fetchSpotifyExtractedTracks = async (): Promise<{ tracks: Track[]; sourceName: string }> => {
+      try {
+        const sRes = await fetch(
+          `/api/spotify/search?q=${encodeURIComponent(chosenSpTopic.query)}&limit=8&fast=1`,
+          { signal: AbortSignal.timeout ? AbortSignal.timeout(3200) : undefined }
+        );
+        if (!sRes.ok) return { tracks: [], sourceName: chosenSpTopic.label };
+        const sJson = await sRes.json();
+        const candPls: any[] = (sJson?.playlists?.items || []).filter(
+          (p: any) => p?.id && !String(p.id).startsWith('sf-') && !taken.has(norm(p.name))
+        );
+        if (candPls.length === 0) return { tracks: [], sourceName: chosenSpTopic.label };
+        const pickedPl = candPls[Math.abs(hash(`${userKey}:${day}:sppick`)) % Math.min(3, candPls.length)];
+        const plRes = await fetch(`/api/spotify/playlist/${encodeURIComponent(pickedPl.id)}`, {
+          signal: AbortSignal.timeout ? AbortSignal.timeout(3400) : undefined,
+        });
+        if (!plRes.ok) return { tracks: [], sourceName: pickedPl.name || chosenSpTopic.label };
+        const plData = await plRes.json();
+        const rawTracks: Track[] = Array.isArray(plData?.tracks?.items) ? plData.tracks.items : [];
+        const shuffled = shuffle(rawTracks, rng(hash(`${userKey}:${day}:sptracks`))).slice(0, 28);
+        return { tracks: dedupe(shuffled, undefined, 4), sourceName: pickedPl.name || chosenSpTopic.label };
+      } catch {
+        return { tracks: [], sourceName: chosenSpTopic.label };
+      }
+    };
+
+    const [ytChainRes, spExtractRes] = await Promise.allSettled([
+      fetchYtChain(),
+      fetchSpotifyExtractedTracks(),
+    ]);
+
+    const ytTracks = ytChainRes.status === 'fulfilled' ? ytChainRes.value : [];
+    const spResult = spExtractRes.status === 'fulfilled' ? spExtractRes.value : { tracks: [], sourceName: chosenSpTopic.label };
+
+    // A) YouTube Follow-Up Sequence Mix (with fallback to related Deezer/user chain if offline)
+    {
+      const ytFallback = ytTracks.length >= 6
+        ? ytTracks
+        : dedupe(
+            [
+              ...shuffle(seeds.slice(0, 4).flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 4))), algoRand),
+              ...shuffle(profile.tracks.map((t) => t.track), algoRand).slice(0, 10),
+            ],
+            undefined,
+            3
+          ).slice(0, 24);
+      if (ytFallback.length >= 5) {
+        const ytTitle = `Secuencia YouTube: ${ytSeed.artist}`;
+        const ytImgs = [...new Set([pictureOf(ytSeed.artist), ...ytFallback.map(coverOf).filter(Boolean)])].slice(0, 5);
+        const ytStyle = pickStyleFor('sf-algo-yt-chain-1');
+        const ytCover =
+          (await makeCover(ytTitle, ytStyle, ytImgs, undefined, `${userKey}:${day}:yt`)) || ytImgs[0] || '';
+        out.push(
+          mix(
+            'sf-algo-yt-chain-1',
+            'yt-chain',
+            ytTitle,
+            `Recomendaciones seguidas partiendo de "${ytSeed.title}" · ${ytSeed.artist}`,
+            ytFallback,
+            ytCover,
+            userName
+          )
+        );
+      }
+    }
+
+    // B) Live Spotify Playlist Extraction & Remix
+    if (spResult.tracks.length >= 5) {
+      const spTitle = `Selección Spotify: ${chosenSpTopic.label}`;
+      const spImgs = shuffle(spResult.tracks.map(coverOf).filter(Boolean), algoRand).slice(0, 5);
+      const spStyle = pickStyleFor('sf-algo-sp-extract-1');
+      const spCover =
+        (await makeCover(spTitle, spStyle, spImgs, '#1db954', `${userKey}:${day}:sp`)) || spImgs[0] || '';
+      out.push(
+        mix(
+          'sf-algo-sp-extract-1',
+          'sp-extract',
+          spTitle,
+          `Extraída y remezclada de "${spResult.sourceName}" para ti hoy`,
+          spResult.tracks,
+          spCover,
+          userName
+        )
+      );
+    }
+
+    // C) Personalized Anti-Clone Pop Mix ("Pop a tu medida")
+    {
+      const popDef = ERA_PLAYLIST_DEFINITIONS.find((d) => d.id === 'sf-era-pop');
+      const popBaseTracks = (popDef?.pool || []).map((t, idx) => toEraTrack(t, 'pop-dynamic', idx));
+      const popUserAffinities = profile.tracks
+        .map((t) => t.track)
+        .filter((tr) => {
+          const a = norm(firstArtist(tr));
+          return (popDef?.pool || []).some((p) => norm(p.artist).includes(a) || a.includes(norm(p.artist.split(',')[0])));
+        });
+      const spPopExtras = spResult.tracks.filter(() => chosenSpTopic.query.includes('pop')).slice(0, 8);
+      const ytPopExtras = ytTracks.slice(0, 6);
+      const popPool = dedupe(
+        shuffle(
+          [
+            ...popUserAffinities.slice(0, 8),
+            ...spPopExtras,
+            ...ytPopExtras,
+            ...selectPersonalizedPoolTracks(popBaseTracks, `${userKey}:${day}:pop-dynamic`, 24),
+          ],
+          rng(hash(`${userKey}:${day}:pop-dyn-order`))
+        ),
+        undefined,
+        3
+      ).slice(0, 26);
+
+      if (popPool.length >= 5) {
+        const popFeatured = [...new Set(popPool.map((t) => firstArtist(t)).filter(Boolean))].slice(0, 3);
+        const popTitle = 'Pop a tu medida';
+        const popImgs = shuffle(
+          [...CATEGORY_HERO_GALLERY.pop, ...popPool.map(coverOf).filter(Boolean)],
+          rng(hash(`${userKey}:${day}:pop-dyn-img`))
+        ).slice(0, 5);
+        const popStyle = pickStyleFor('sf-algo-pop-dynamic');
+        const popCover =
+          (await makeCover(popTitle, popStyle, popImgs, '#e91e63', `${userKey}:${day}:popdyn`)) || popImgs[0] || '';
+        out.push(
+          mix(
+            'sf-algo-pop-dynamic',
+            'pop-dynamic',
+            popTitle,
+            `${popFeatured.join(', ')} y éxitos Pop únicos calculados para tu cuenta hoy`,
+            popPool,
+            popCover,
+            userName
+          )
+        );
+      }
+    }
+
+    // D) Discovery Capsule (Strict novelty: zero tracks the user already knows)
+    {
+      const relatedPool = shuffle(
+        [
+          ...seeds.flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 3))),
+          ...ytTracks.slice(2),
+          ...spResult.tracks.slice(0, 10),
+        ],
+        rng(hash(`${userKey}:${day}:gem`))
+      );
+      const gemTracks = dedupe(relatedPool, profile.known, 2).slice(0, 22);
+      if (gemTracks.length >= 5) {
+        const gemTitle = 'Cápsula de Descubrimiento';
+        const gemImgs = shuffle(gemTracks.map(coverOf).filter(Boolean), algoRand).slice(0, 5);
+        const gemStyle = pickStyleFor('sf-algo-gem-1');
+        const gemCover =
+          (await makeCover(gemTitle, gemStyle, gemImgs, '#7c4dff', `${userKey}:${day}:gem`)) || gemImgs[0] || '';
+        out.push(
+          mix(
+            'sf-algo-gem-1',
+            'daily',
+            gemTitle,
+            'Canciones que aún no están en tu biblioteca, cruzando artistas afines y YouTube',
+            gemTracks,
+            gemCover,
+            userName
+          )
+        );
+      }
+    }
+
+    // E) Cross-Artist Bridge ("Fusión de Dos Mundos")
+    if (seeds.length >= 2) {
+      const a1 = seeds[0];
+      const a2 = seeds[Math.min(2, seeds.length - 1)] || seeds[1];
+      const t1 = shuffle(
+        [...(disc.get(norm(a1.name))?.top || []).slice(0, 6), ...(disc.get(norm(a1.name))?.related || []).flatMap((r) => r.top.slice(0, 2))],
+        algoRand
+      );
+      const t2 = shuffle(
+        [...(disc.get(norm(a2.name))?.top || []).slice(0, 6), ...(disc.get(norm(a2.name))?.related || []).flatMap((r) => r.top.slice(0, 2))],
+        algoRand
+      );
+      const interleaved: Track[] = [];
+      for (let i = 0; i < Math.max(t1.length, t2.length); i++) {
+        if (t1[i]) interleaved.push(t1[i]);
+        if (t2[i]) interleaved.push(t2[i]);
+      }
+      const bridgeTracks = dedupe(interleaved, undefined, 3).slice(0, 22);
+      if (bridgeTracks.length >= 5 && norm(a1.name) !== norm(a2.name)) {
+        const bridgeTitle = `${a1.name} x ${a2.name}`;
+        const bridgeImgs = [pictureOf(a1.name), pictureOf(a2.name), ...bridgeTracks.map(coverOf).filter(Boolean)];
+        const bridgeCover =
+          (await makeCover(bridgeTitle, 'radio', bridgeImgs, '#5e81f4', `${userKey}:${day}:bridge`)) || bridgeImgs[0] || '';
+        out.push(
+          mix(
+            'sf-algo-bridge-1',
+            'bridge',
+            bridgeTitle,
+            `Puente sonoro diario entre ${a1.name}, ${a2.name} y sonidos cercanos`,
+            bridgeTracks,
+            bridgeCover,
+            userName
+          )
+        );
+      }
+    }
+
+    // F) General Time / Context Mix Archetype
+    {
+      const hour = new Date().getHours();
+      const contextModes = [
+        { key: 'chill', title: 'Café & Mañanas Suaves', desc: 'Acústicos, indie suave y pop ligero para empezar con calma.', color: '#ff8f00' },
+        { key: 'focus', title: 'Flujo & Concentración', desc: 'Ritmos constantes e instrumentales elegidos para rendir mejor hoy.', color: '#5c6bc0' },
+        { key: 'coche', title: 'Modo Tarde · En Ruta', desc: 'Temas con ritmo y estribillos épicos para acompañar tu tarde.', color: '#00897b' },
+        { key: 'fiesta', title: 'Modo Noche · Late Vibe', desc: 'Selección nocturna de club, urbano y hits energéticos.', color: '#8e24aa' },
+      ];
+      const timeSlot = hour >= 6 && hour < 12 ? 0 : hour >= 12 && hour < 18 ? 1 : hour >= 18 && hour < 22 ? 2 : 3;
+      const pickedContext = contextModes[(timeSlot + (Math.abs(hash(`${userKey}:${day}:ctx`)) % 2)) % contextModes.length];
+      const matchingMoodDef = MOOD_PLAYLIST_DEFINITIONS.find((m) => m.key === pickedContext.key);
+      const moodBaseTracks = (matchingMoodDef?.pool || []).map((t, idx) => toCuratedCategoryTrack(t, pickedContext.key, idx));
+      const ctxTracks = dedupe(
+        shuffle(
+          [
+            ...ytTracks.slice(0, 5),
+            ...selectPersonalizedPoolTracks(moodBaseTracks, `${userKey}:${day}:ctxtracks`, 20),
+          ],
+          algoRand
+        ),
+        undefined,
+        3
+      ).slice(0, 22);
+
+      if (ctxTracks.length >= 5) {
+        const ctxImgs = pickDailyHeroGallery(
+          pickedContext.key,
+          CURATED_CATEGORY_PHOTOS[pickedContext.key] || '',
+          ctxTracks.map(coverOf).filter(Boolean),
+          [],
+          `${userKey}:${day}:ctximg`
+        );
+        const ctxStyle = pickStyleFor('sf-algo-context-1');
+        const ctxCover =
+          (await makeCover(pickedContext.title, ctxStyle, ctxImgs, pickedContext.color, `${userKey}:${day}:ctx`)) || ctxImgs[0] || '';
+        out.push(
+          mix(
+            'sf-algo-context-1',
+            'context',
+            pickedContext.title,
+            pickedContext.desc,
+            ctxTracks,
+            ctxCover,
+            userName
+          )
+        );
+      }
+    }
+  } catch (algoErr) {
+    console.warn('[SpotifreeMixes] algorithmic daily generation partial fallback:', algoErr);
   }
 
   // "Artistas que te pueden gustar": similar to several of the user's artists, not heard yet
@@ -3628,8 +4339,8 @@ function publish(mixes: SpotifreeMix[], builtDay: string | null, suggestedArtist
   }));
 }
 
-// mixes_v6 upgraded to v7, v8, now mixes_v9: guaranteed 100% verified portraits, unique dedicated photography, zero silhouettes
-const storeKey = () => `mixes_v9:${uid()}`;
+// mixes_v9 upgraded to mixes_v10: per-user & per-day personalized Pop/Genre mixes, dynamic covers, YouTube & Spotify algorithmic picks
+const storeKey = () => `mixes_v10:${uid()}`;
 let building: Promise<void> | null = null;
 
 /** Rebuilds the account's playlists (once a day, or when asked) */
@@ -3637,9 +4348,10 @@ export function refreshSpotifreeMixes(force = false): Promise<void> {
   if (building) return building;
   building = (async () => {
     try {
-      // Clean up previous cache versions with stale silhouettes or duplicate portraits
+      // Clean up previous cache versions so updated algorithms & varied covers take effect right away
       try {
         await Promise.all([
+          kvDel(`mixes_v9:${uid()}`),
           kvDel(`mixes_v8:${uid()}`),
           kvDel(`mixes_v7:${uid()}`),
           kvDel(`mixes_v6:${uid()}`),
@@ -3809,7 +4521,21 @@ export function withSpotifreeShelves(
   suggestedArtists: SuggestedArtist[] = []
 ): DynamicShelf[] {
   if (!mixes.length) return dedupeHomeShelves(base);
-  const made = mixes.filter((m) => m.sfKind !== 'artist' && m.sfKind !== 'soundcloud' && m.sfKind !== 'era' && m.sfKind !== 'genre' && m.sfKind !== 'mood' && m.sfKind !== 'trending' && (m as any).sfKind !== 'inspired').map(cardOf);
+  const algoKinds = new Set(['yt-chain', 'sp-extract', 'bridge', 'context', 'pop-dynamic']);
+  const made = mixes
+    .filter(
+      (m) =>
+        m.sfKind !== 'artist' &&
+        m.sfKind !== 'soundcloud' &&
+        m.sfKind !== 'era' &&
+        m.sfKind !== 'genre' &&
+        m.sfKind !== 'mood' &&
+        m.sfKind !== 'trending' &&
+        (m as any).sfKind !== 'inspired' &&
+        !algoKinds.has(m.sfKind)
+    )
+    .map(cardOf);
+  const algoMixes = mixes.filter((m) => algoKinds.has(m.sfKind) || m.id.startsWith('sf-algo-')).map(cardOf);
   const artists = mixes.filter((m) => m.sfKind === 'artist').map(cardOf);
   const inspiredMixes = mixes.filter((m) => (m as any).sfKind === 'inspired').map(cardOf);
   const soundcloudMixes = mixes.filter((m) => m.sfKind === 'soundcloud').map(cardOf);
@@ -3822,10 +4548,21 @@ export function withSpotifreeShelves(
   const madeForIdx = base.findIndex((s) => s.type === 'made_for' || /hecho para|made for/i.test(`${s.prefix || ''} ${s.title}`));
   let shelves = base.slice();
 
+  const shelfAlgoDaily: DynamicShelf | null = algoMixes.length > 0 ? {
+    id: 'sf-algo-daily',
+    title: 'Descubrimiento diario · Algoritmos Spotifree',
+    prefix: 'YOUTUBE, SPOTIFY Y MÁS',
+    subtitle: 'Listas creadas cada día con secuencias de YouTube, extracciones de Spotify y mezclas inteligentes',
+    type: 'mixes',
+    cards: algoMixes,
+    hasSeeAll: true,
+  } : null;
+
   const shelfTopMixes: DynamicShelf | null = (() => {
     const topMixPicks: any[] = [];
-    for (const e of eraMixes.slice(0, 3)) topMixPicks.push(e);
-    for (const m of moodMixes.slice(0, 3)) topMixPicks.push(m);
+    for (const al of algoMixes.slice(0, 2)) topMixPicks.push(al);
+    for (const e of eraMixes.slice(0, 2)) topMixPicks.push(e);
+    for (const m of moodMixes.slice(0, 2)) topMixPicks.push(m);
     for (const g of genreMixes.slice(0, 3)) topMixPicks.push(g);
     for (const a of artists.slice(0, 3)) topMixPicks.push(a);
     if (topMixPicks.length < 6) return null;
@@ -3956,6 +4693,7 @@ export function withSpotifreeShelves(
   let candidateShelves: (DynamicShelf | null)[] = [];
   if (dayCycle === 0) {
     candidateShelves = [
+      shelfAlgoDaily,
       shelfTopMixes,
       madeForIdx < 0 ? shelfMadeFor : null,
       shelfInspired,
@@ -3968,6 +4706,7 @@ export function withSpotifreeShelves(
     ];
   } else if (dayCycle === 1) {
     candidateShelves = [
+      shelfAlgoDaily,
       madeForIdx < 0 ? shelfMadeFor : null,
       shelfInspired,
       shelfGenres,
@@ -3980,6 +4719,7 @@ export function withSpotifreeShelves(
     ];
   } else {
     candidateShelves = [
+      shelfAlgoDaily,
       madeForIdx < 0 ? shelfMadeFor : null,
       shelfInspired,
       shelfEras,

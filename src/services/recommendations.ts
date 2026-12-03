@@ -207,16 +207,54 @@ export const CURATED_RECOMMENDATION_POOL: CuratedRecommendationEntry[] = [
     image: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=600&auto=format&fit=crop&q=80',
     genre: 'chill_electronic',
   },
+  {
+    id: '37i9dQZF1DWUa8ZRTfalHk',
+    title: 'Pop Rising',
+    subtitle: 'Nuevas voces y tendencias globales del pop alternativo y mainstream.',
+    image: 'https://cdn-images.dzcdn.net/images/artist/4a9cdc7737e2a0e59b4917b47884b859/500x500-000000-80-0-0.jpg',
+    genre: 'pop_charts',
+  },
+  {
+    id: '37i9dQZF1DXdPec7aLTmlC',
+    title: 'Happy Hits!',
+    subtitle: 'Pop luminoso y energía positiva para cambiar el ritmo del día.',
+    image: 'https://cdn-images.dzcdn.net/images/artist/877872aaf75694f11d53c318700ab2b5/500x500-000000-80-0-0.jpg',
+    genre: 'pop_charts',
+  },
+  {
+    id: '37i9dQZF1DX4pUKG1kS0Ac',
+    title: 'Guilty Pleasures Pop',
+    subtitle: 'Clásicos pop bailables que nunca fallan en cualquier momento.',
+    image: 'https://cdn-images.dzcdn.net/images/artist/cc2495870fe1a792ad0cdb05501ad5ec/500x500-000000-80-0-0.jpg',
+    genre: 'pop_charts',
+  },
+  {
+    id: '37i9dQZF1DX1spT6G94GFC',
+    title: 'Indie Pop Chill',
+    subtitle: 'Electropop suave, guitarras cálidas y estribillos frescos.',
+    image: 'https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=600&auto=format&fit=crop&q=80',
+    genre: 'discovery_new',
+  },
+  {
+    id: '37i9dQZF1DX2RxBhJY4Lbh',
+    title: 'Most Necessary',
+    subtitle: 'Sonido urbano, beats actuales y voces emergentes del hip-hop.',
+    image: 'https://cdn-images.dzcdn.net/images/artist/be0a7c550567f4af0ed202d7235b74d6/500x500-000000-80-0-0.jpg',
+    genre: 'urban_latin',
+  },
 ];
 
 /**
- * Daily community search queries rotated by day seed
+ * Daily community search queries rotated by day seed and user affinity
  */
 const COMMUNITY_ROTATING_QUERIES = [
   'mejores playlists comunidad',
   'éxitos de fiesta',
   'descubrimiento semanal',
   'top canciones 2026',
+  'pop actual hits',
+  'pop en español novedades',
+  'indie pop vibes',
   'temazos del momento',
   'reggaeton hits verano',
   'rock alternativo joyas',
@@ -229,12 +267,20 @@ const COMMUNITY_ROTATING_QUERIES = [
 
 const LOCAL_STORAGE_CACHE_KEY_PREFIX = 'spotifree_daily_recs_';
 
+export interface DailyRecommendationOptions {
+  userId?: string;
+  topArtists?: string[];
+  seedTracks?: Array<{ title: string; artist: string }>;
+  forceRefresh?: boolean;
+  onCachePlaylist?: (playlist: any) => void;
+}
+
 /**
- * Generates balanced, date-seeded curated cards with genre diversity
+ * Generates balanced, date-seeded (and optionally user-seeded) curated cards with genre diversity
  */
-export function getDailyRotatingPlaylists(date = new Date(), count = 8): DynamicShelfCard[] {
+export function getDailyRotatingPlaylists(date = new Date(), count = 8, userSeed?: string): DynamicShelfCard[] {
   const day = todayRecommendationKey(date);
-  const baseSeed = hashSeed(day);
+  const baseSeed = userSeed ? hashSeed(`${day}:${userSeed}`) : hashSeed(day);
 
   // Group pool by genre
   const byGenre: Record<string, CuratedRecommendationEntry[]> = {
@@ -290,8 +336,8 @@ export function getDailyRotatingPlaylists(date = new Date(), count = 8): Dynamic
 /**
  * Builds the synchronous daily rotating shelf for instant home feed rendering
  */
-export function buildDailyRotatingShelf(date = new Date()): DynamicShelf {
-  const cards = getDailyRotatingPlaylists(date, 8);
+export function buildDailyRotatingShelf(date = new Date(), userSeed?: string): DynamicShelf {
+  const cards = getDailyRotatingPlaylists(date, 8, userSeed);
   return {
     id: 'shelf-daily-recommendations',
     title: 'Recomendaciones del día',
@@ -304,15 +350,79 @@ export function buildDailyRotatingShelf(date = new Date()): DynamicShelf {
 }
 
 /**
- * Asynchronously fetches and enriches daily shelves with live community playlists.
+ * Fetches sequential YouTube Music recommendation chains as an instant playable daily playlist card
+ */
+async function buildYouTubeAlgorithmCard(
+  day: string,
+  userKey: string,
+  seedTrack: { title: string; artist: string },
+  onCachePlaylist?: (playlist: any) => void
+): Promise<DynamicShelfCard | null> {
+  if (typeof fetch !== 'function' || !seedTrack?.title || !seedTrack?.artist) return null;
+  try {
+    const res = await fetch(
+      `/api/audio/recommendations?title=${encodeURIComponent(seedTrack.title)}&artist=${encodeURIComponent(seedTrack.artist)}&limit=16`,
+      { signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(3200) : undefined }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+    if (tracks.length < 4) return null;
+
+    const plId = `sf-yt-rec-${hashSeed(`${day}:${userKey}:${seedTrack.artist}`).toString(36)}`;
+    const firstCover =
+      tracks.find((t: any) => t?.album?.images?.[0]?.url)?.album?.images?.[0]?.url ||
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg';
+    const plTitle = `Cadena YouTube: ${seedTrack.artist}`;
+    const plDesc = `Recomendaciones seguidas de YouTube Music a partir de "${seedTrack.title}"`;
+    const playlistObj = {
+      id: plId,
+      name: plTitle,
+      description: plDesc,
+      type: 'playlist',
+      images: firstCover ? [{ url: firstCover }] : [],
+      owner: { display_name: 'Spotifree · YouTube Mix', id: 'spotifree-yt' },
+      tracks: { total: tracks.length, items: tracks },
+    };
+
+    if (onCachePlaylist) {
+      onCachePlaylist(playlistObj);
+    } else {
+      import('../store/useSpotifyDataStore')
+        .then((m) => m.useSpotifyDataStore?.getState?.().cachePlaylistDetails?.(playlistObj as any))
+        .catch(() => {});
+    }
+
+    return {
+      id: plId,
+      title: plTitle,
+      subtitle: plDesc,
+      image: firstCover,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Asynchronously fetches and enriches daily shelves using multi-algorithm sources:
+ * 1) User-seeded curated diversity
+ * 2) Live Spotify community & Pop playlist search extractions
+ * 3) YouTube Music sequential recommendation chains
  * Falls back safely to buildDailyRotatingShelf on any network/API failure.
  */
-export async function fetchDailyRotatingShelves(date = new Date()): Promise<DynamicShelf[]> {
+export async function fetchDailyRotatingShelves(
+  date = new Date(),
+  options?: DailyRecommendationOptions
+): Promise<DynamicShelf[]> {
   const day = todayRecommendationKey(date);
-  const cacheKey = `${LOCAL_STORAGE_CACHE_KEY_PREFIX}${day}`;
+  const cleanUser = options?.userId ? String(options.userId).trim() : '';
+  const cacheKey = cleanUser
+    ? `${LOCAL_STORAGE_CACHE_KEY_PREFIX}${day}_${cleanUser}`
+    : `${LOCAL_STORAGE_CACHE_KEY_PREFIX}${day}`;
 
   // 1. Check local storage cache
-  if (typeof window !== 'undefined') {
+  if (!options?.forceRefresh && typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem(cacheKey);
       if (raw) {
@@ -324,18 +434,38 @@ export async function fetchDailyRotatingShelves(date = new Date()): Promise<Dyna
     } catch {}
   }
 
-  const baseShelf = buildDailyRotatingShelf(date);
+  const baseShelf = buildDailyRotatingShelf(date, cleanUser || undefined);
   const curatedCards = [...baseShelf.cards];
   const seenIds = new Set(curatedCards.map((c) => c.id));
 
-  // 2. Query live community playlists based on day seed
+  // 2. Query live community & Spotify playlists + YouTube sequence chain in parallel
   try {
-    const queryIdx = hashSeed(day) % COMMUNITY_ROTATING_QUERIES.length;
-    const query = COMMUNITY_ROTATING_QUERIES[queryIdx];
-    const liveData = await searchSpotify(query).catch(() => null);
+    const seedInt = hashSeed(cleanUser ? `${day}:${cleanUser}` : day);
+    const topArtist = options?.topArtists?.[0];
+    const queryIdx = seedInt % COMMUNITY_ROTATING_QUERIES.length;
+    const baseQuery = COMMUNITY_ROTATING_QUERIES[queryIdx];
+    const liveQuery = topArtist && seedInt % 2 === 0 ? `${topArtist} mix` : baseQuery;
+    const seedTrack = options?.seedTracks?.[seedInt % Math.max(1, options?.seedTracks?.length || 1)] || {
+      title: topArtist ? `${topArtist} hits` : 'Espresso',
+      artist: topArtist || 'Sabrina Carpenter',
+    };
+
+    const [liveDataRes, ytCardRes] = await Promise.allSettled([
+      searchSpotify(liveQuery).catch(() => null),
+      cleanUser
+        ? buildYouTubeAlgorithmCard(day, cleanUser, seedTrack, options?.onCachePlaylist)
+        : Promise.resolve(null),
+    ]);
+
+    const liveData = liveDataRes.status === 'fulfilled' ? liveDataRes.value : null;
+    const ytCard = ytCardRes.status === 'fulfilled' ? ytCardRes.value : null;
 
     const liveItems = liveData?.playlists?.items || [];
     const communityCards: DynamicShelfCard[] = [];
+    if (ytCard && !seenIds.has(ytCard.id)) {
+      seenIds.add(ytCard.id);
+      communityCards.push(ytCard);
+    }
 
     for (const item of liveItems) {
       if (!item?.id || item.id.startsWith('search-') || seenIds.has(item.id)) continue;
@@ -350,13 +480,13 @@ export async function fetchDailyRotatingShelves(date = new Date()): Promise<Dyna
         image,
       });
 
-      if (communityCards.length >= 4) break;
+      if (communityCards.length >= 5) break;
     }
 
     if (communityCards.length > 0) {
       const mergedShelf: DynamicShelf = {
         ...baseShelf,
-        cards: [...curatedCards.slice(0, 5), ...communityCards, ...curatedCards.slice(5)],
+        cards: [...communityCards.slice(0, 3), ...curatedCards.slice(0, 5), ...communityCards.slice(3), ...curatedCards.slice(5)],
       };
 
       const result = [mergedShelf];
