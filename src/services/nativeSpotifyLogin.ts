@@ -31,13 +31,23 @@ export async function loginWithSpotifyNative(language: 'es' | 'en' = 'es'): Prom
   const v = validateSpotifyCookie(cookie);
   if (!v.valid) throw new Error(v.error || 'No se recibió la sesión de Spotify.');
   const session = await extractSpotifySessionFromCookie(cookie);
+  useSpotifyDataStore.getState().applyCookieSession(session, cookie);
   const cloudAcc = getSavedSpotifreeAccount();
   if (cloudAcc) {
     try {
-      await syncSpotifreeAccount({ email: cloudAcc.email, uid: cloudAcc.uid, spotifyCookie: cookie });
+      const { mergeAccountPlaylists } = await import('./spotifreeAuth');
+      const mergedPlaylists = mergeAccountPlaylists(
+        useSpotifyDataStore.getState().playlists || [],
+        cloudAcc.playlists || [],
+      );
+      await syncSpotifreeAccount({
+        email: cloudAcc.email,
+        uid: cloudAcc.uid,
+        spotifyCookie: cookie,
+        playlists: mergedPlaylists,
+      });
     } catch {}
   }
-  useSpotifyDataStore.getState().applyCookieSession(session, cookie);
   return { name: session.user?.display_name || '' };
 }
 

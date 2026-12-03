@@ -2311,6 +2311,18 @@ const store = create<SpotifyDataState>((set, get) => ({
   refreshData: async () => {
     const userToken = window.localStorage.getItem('spotify_access_token');
     if (!userToken) {
+      const savedCookie = window.localStorage.getItem('user_spotify_cookie') || '';
+      if (validateSpotifyCookie(savedCookie).valid) {
+        await get().refreshSpotifySession(true);
+        return;
+      }
+      const { getSavedSpotifreeAccount } = await import('../services/spotifreeAuth');
+      const spotifreeAccount = getSavedSpotifreeAccount();
+      const isGuest = window.localStorage.getItem('spotifree_is_guest') === 'true';
+      if (spotifreeAccount || isGuest) {
+        set({ isLoading: false });
+        return;
+      }
       set({
         isAuthenticated: false,
         user: null,
@@ -2329,10 +2341,17 @@ const store = create<SpotifyDataState>((set, get) => ({
         fetchTopTracks(),
       ]);
 
+      const deletedSet = getDeletedPlaylistIds();
+      const isActivePlaylist = (p: Playlist) => {
+        if (!p?.id) return false;
+        const cleanId = p.id.replace(/^spotify:playlist:/i, '').split('?')[0];
+        return !deletedSet.has(p.id) && !deletedSet.has(cleanId);
+      };
+
       if (!user) {
         // Spotify Web API token check didn't return a profile (Developer Mode or expired token)
         console.warn('Spotify /v1/me returned no user profile; checking for active Spotifree account.');
-        
+
         const { getSavedSpotifreeAccount } = await import('../services/spotifreeAuth');
         const spotifreeAccount = getSavedSpotifreeAccount();
 
@@ -2351,13 +2370,33 @@ const store = create<SpotifyDataState>((set, get) => ({
             window.localStorage.removeItem('spotify_logged_out');
           }
 
+          const existingState = get();
+          const preservedPlaylists = deduplicateUserPlaylists([
+            ...(playlists || []),
+            ...(spotifreeAccount.playlists || []),
+            ...(existingState.playlists || []),
+            ...getGuestPlaylists(),
+          ]).filter(isActivePlaylist);
+
+          const preservedTop = (top && top.length > 0) ? top : (existingState.topTracks || []);
+          const preservedShelves =
+            existingState.dynamicShelves && existingState.dynamicShelves.length > 0
+              ? existingState.dynamicShelves
+              : buildDynamicShelves(
+                  cloudUser,
+                  preservedPlaylists,
+                  `Sesión activa: ${cloudUser.display_name}`,
+                  [],
+                  preservedTop
+                );
+
           set({
             isAuthenticated: true,
             user: cloudUser,
-            playlists: playlists || [],
-            topTracks: top || [],
-            dynamicShelves: [],
-            quickAccessCards: [],
+            playlists: preservedPlaylists,
+            topTracks: preservedTop,
+            dynamicShelves: preservedShelves,
+            quickAccessCards: existingState.quickAccessCards || [],
             authWarning: null,
             featuredMessage: `Sesión activa: ${cloudUser.display_name}`,
             isLoading: false,
@@ -2370,6 +2409,17 @@ const store = create<SpotifyDataState>((set, get) => ({
           window.localStorage.removeItem('spotify_access_token');
         }
 
+        const savedCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
+        if (validateSpotifyCookie(savedCookie).valid) {
+          await get().refreshSpotifySession(true);
+          return;
+        }
+
+        if (typeof window !== 'undefined' && window.localStorage.getItem('spotifree_is_guest') === 'true') {
+          set({ isLoading: false });
+          return;
+        }
+
         set({
           isAuthenticated: false,
           user: null,
@@ -2379,7 +2429,8 @@ const store = create<SpotifyDataState>((set, get) => ({
         return;
       }
 
-      const userPlaylists = playlists || [];
+      const existingPlaylists = (get().playlists || []).filter(isActivePlaylist);
+      const userPlaylists = deduplicateUserPlaylists([...(playlists || []), ...existingPlaylists]).filter(isActivePlaylist);
 
       if (typeof window !== 'undefined' && user.id) {
         window.localStorage.setItem('spotifree_active_user_id', user.id);
@@ -2406,6 +2457,13 @@ const store = create<SpotifyDataState>((set, get) => ({
       });
     } catch (err) {
       console.error('Error refreshing Spotify data:', err);
+      const { getSavedSpotifreeAccount } = await import('../services/spotifreeAuth');
+      const savedCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
+      const isGuest = typeof window !== 'undefined' && window.localStorage.getItem('spotifree_is_guest') === 'true';
+      if (getSavedSpotifreeAccount() || validateSpotifyCookie(savedCookie).valid || isGuest) {
+        set({ isLoading: false });
+        return;
+      }
       logoutSpotify();
       set({
         isAuthenticated: false,

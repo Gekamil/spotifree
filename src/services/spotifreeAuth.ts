@@ -358,6 +358,38 @@ export function saveCurrentSpotifreeAccount(account: SpotifreeAccount | null): v
   } catch {}
 }
 
+function cleanCookieStr(raw?: string | null): string {
+  return String(raw || '').replace(/^sp_dc=/i, '').trim();
+}
+
+function getActiveSpotifySessionPlaylists(
+  expectedCookie?: string,
+  deletedSet?: Set<string>
+): Playlist[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem('spotify_extracted_session');
+    if (!raw) return [];
+    const session = JSON.parse(raw);
+    const list: Playlist[] = Array.isArray(session?.playlists) ? session.playlists : [];
+    if (list.length === 0) return [];
+    const storedCookie = cleanCookieStr(
+      session?._cookie || window.localStorage.getItem('user_spotify_cookie')
+    );
+    const targetCookie = cleanCookieStr(expectedCookie);
+    if (targetCookie && storedCookie && targetCookie !== storedCookie) {
+      return [];
+    }
+    return list.filter((p) => {
+      if (!p?.id) return false;
+      const c = cleanPid(p.id);
+      return !deletedSet?.has(p.id) && (!c || !deletedSet?.has(c));
+    });
+  } catch {
+    return [];
+  }
+}
+
 function getLocalDataToMerge(targetUid?: string) {
   let cookie = '';
   let playlists: any[] = [];
@@ -368,14 +400,33 @@ function getLocalDataToMerge(targetUid?: string) {
   if (typeof window !== 'undefined') {
     try {
       const activeUser = window.localStorage.getItem('spotifree_active_user_id');
-      // If local data belongs to another user (not guest, and not targetUid), DO NOT leak it!
-      if (activeUser && activeUser !== 'guest' && targetUid && activeUser !== targetUid) {
+      const extractedRaw = window.localStorage.getItem('spotify_extracted_session');
+      let extractedUserId = '';
+      try {
+        extractedUserId = extractedRaw ? String(JSON.parse(extractedRaw)?.user?.id || '') : '';
+      } catch {}
+      // If local data belongs to a completely different Spotifree user (not guest, not current Spotify user, not targetUid), DO NOT leak it!
+      if (
+        activeUser &&
+        activeUser !== 'guest' &&
+        targetUid &&
+        activeUser !== targetUid &&
+        (!extractedUserId || activeUser !== extractedUserId)
+      ) {
         return { cookie: '', playlists: [], likedTracks: [], avatarUrl: null, bannerUrl: null };
       }
 
       cookie = window.localStorage.getItem('user_spotify_cookie') || '';
       const rawPl = window.localStorage.getItem('user_imported_playlists');
-      if (rawPl) playlists = JSON.parse(rawPl);
+      const imported = rawPl ? JSON.parse(rawPl) : [];
+      const sessionLists = getActiveSpotifySessionPlaylists(cookie);
+      const storePlaylists = useSpotifyDataStore.getState().playlists || [];
+      playlists = deduplicateUserPlaylists([
+        ...(Array.isArray(imported) ? imported : []),
+        ...sessionLists,
+        ...storePlaylists,
+      ]);
+
       const rawLikes = window.localStorage.getItem('spotifree_liked_tracks');
       if (rawLikes) likedTracks = JSON.parse(rawLikes);
       const rawProf = window.localStorage.getItem('spotifree_custom_profile');
@@ -1060,9 +1111,73 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
         };
       });
 
+    let persistedPlaylists: Playlist[] = cleanPlaylists;
+    useSpotifyDataStore.setState((s) => {
+      const systemPlaylists = s.playlists.filter((p) => p.id === 'liked-songs' || p.id === 'user-liked-songs');
+      const cleanIds = new Set(cleanPlaylists.map((p) => p.id));
+      const remainingSystem = systemPlaylists.filter((p) => !cleanIds.has(p.id));
+      // A list that came from the cloud without its songs keeps any songs this device already has
+      const withSongs = cleanPlaylists.map((p) => {
+        if ((p.tracks?.items?.length || 0) > 0) return p;
+        const c = cleanPid(p.id);
+        const local =
+          s.playlistDetailsCache[p.id] ||
+          (c ? s.playlistDetailsCache[c] : undefined) ||
+          s.playlists.find((x) => x.id === p.id || (c && cleanPid(x.id) === c));
+        if (local?.tracks?.items?.length) {
+          return { ...p, tracks: local.tracks };
+        }
+        const shared = getSharedPlaylistById(p.id) || (c ? getSharedPlaylistById(c) : null);
+        if (shared?.tracks?.length) {
+          return { ...p, tracks: { total: Math.max(p.tracks?.total || 0, shared.tracks.length), items: shared.tracks } };
+        }
+        return p;
+      });
+      // Preserve locally created/imported custom playlists and, for the same active user or linked
+      // Spotify session, never let an empty/partial cloud snapshot wipe existing library playlists.
+      const storeCookieMatches = Boolean(
+        acc.spotifyCookie &&
+          typeof window !== 'undefined' &&
+          cleanCookieStr(window.localStorage.getItem('user_spotify_cookie')) === cleanCookieStr(acc.spotifyCookie)
+      );
+      const preserveExistingStoreLists = !isDifferentUser || storeCookieMatches;
+      const localPreserved = s.playlists.filter((p) => {
+        if (!p?.id || deletedSet.has(p.id) || deletedSet.has(cleanPid(p.id)) || cleanIds.has(p.id)) return false;
+        return (p as any).is_custom || preserveExistingStoreLists;
+      });
+      const sessionFallback = preserveExistingStoreLists
+        ? getActiveSpotifySessionPlaylists(acc.spotifyCookie, deletedSet).filter((p) => !cleanIds.has(p.id))
+        : [];
+      const combined = deduplicateUserPlaylists([...withSongs, ...localPreserved, ...sessionFallback, ...remainingSystem]);
+      persistedPlaylists = combined;
+      const updatedCache = { ...s.playlistDetailsCache };
+      combined.forEach((p) => {
+        if (p && p.id) {
+          updatedCache[p.id] = p;
+        }
+      });
+      const prevCustomCount = s.playlists.filter((p) => (p as any).is_custom).length;
+      const nextCustomCount = combined.filter((p) => (p as any).is_custom).length;
+      const nextUser = {
+        id: userId,
+        display_name: displayName,
+        email: acc.email,
+        images: images.length > 0 ? images : (s.user?.images || []),
+        bannerUrl: acc.bannerUrl || (s.user as any)?.bannerUrl || null,
+        followers: s.user?.followers || { total: 0 },
+      } as any;
+      return {
+        playlists: combined,
+        playlistDetailsCache: updatedCache,
+        ...(prevCustomCount !== nextCustomCount || s.dynamicShelves.length === 0
+          ? { dynamicShelves: buildDynamicShelves(nextUser, combined, s.featuredMessage) }
+          : {}),
+      };
+    });
+
     if (typeof window !== 'undefined') {
       try {
-        const slimClean = cleanPlaylists.map(slimPlaylistForStorage);
+        const slimClean = persistedPlaylists.map(slimPlaylistForStorage);
         safeSetLocalStorage('user_imported_playlists', JSON.stringify(slimClean), () =>
           JSON.stringify(slimClean.map((p: any) =>
             isPreservedListForStorage(p)
@@ -1070,7 +1185,7 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
               : { ...p, tracks: { total: p.tracks?.total || 0, items: [] } }
           ))
         );
-        syncSavedLibraryIdsFromPlaylists(cleanPlaylists, deletedSet);
+        syncSavedLibraryIdsFromPlaylists(persistedPlaylists, deletedSet);
 
         // Prime cache for each playlist so tracks and items are instantly accessible
         const rawCache = window.localStorage.getItem(`spotifree_playlist_cache_${userId}`);
@@ -1100,7 +1215,7 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
           p.id?.includes('collection:tracks') ||
           /^(canciones que te gustan|canciones que me gustan|tus me gusta|liked songs)/i.test((p.name || '').trim());
 
-        const likedPl = cleanPlaylists.find(isLikedPl);
+        const likedPl = persistedPlaylists.find(isLikedPl);
         if (likedPl?.tracks?.items && Array.isArray(likedPl.tracks.items) && likedPl.tracks.items.length > 0) {
           const likedRemovedSet = getRemovedTrackIdsForPlaylist('liked-songs');
           const cleanLikedItems = likedPl.tracks.items.filter((t) => {
@@ -1126,61 +1241,11 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
           }));
         }
       } catch {}
-    }
-    useSpotifyDataStore.setState((s) => {
-      const systemPlaylists = s.playlists.filter((p) => p.id === 'liked-songs' || p.id === 'user-liked-songs');
-      const cleanIds = new Set(cleanPlaylists.map((p) => p.id));
-      const remainingSystem = systemPlaylists.filter((p) => !cleanIds.has(p.id));
-      // A list that came from the cloud without its songs keeps any songs this device already has
-      const withSongs = cleanPlaylists.map((p) => {
-        if ((p.tracks?.items?.length || 0) > 0) return p;
-        const c = cleanPid(p.id);
-        const local =
-          s.playlistDetailsCache[p.id] ||
-          (c ? s.playlistDetailsCache[c] : undefined) ||
-          s.playlists.find((x) => x.id === p.id || (c && cleanPid(x.id) === c));
-        if (local?.tracks?.items?.length) {
-          return { ...p, tracks: local.tracks };
-        }
-        const shared = getSharedPlaylistById(p.id) || (c ? getSharedPlaylistById(c) : null);
-        if (shared?.tracks?.length) {
-          return { ...p, tracks: { total: Math.max(p.tracks?.total || 0, shared.tracks.length), items: shared.tracks } };
-        }
-        return p;
-      });
-      // Preserve any locally created custom playlists that are not deleted and not yet in the cloud list
-      const localCustom = s.playlists.filter((p) => (p as any).is_custom && !deletedSet.has(p.id) && !cleanIds.has(p.id));
-      const combined = deduplicateUserPlaylists([...withSongs, ...localCustom, ...remainingSystem]);
-      const updatedCache = { ...s.playlistDetailsCache };
-      combined.forEach((p) => {
-        if (p && p.id) {
-          updatedCache[p.id] = p;
-        }
-      });
-      const prevCustomCount = s.playlists.filter((p) => (p as any).is_custom).length;
-      const nextCustomCount = combined.filter((p) => (p as any).is_custom).length;
-      const nextUser = {
-        id: userId,
-        display_name: displayName,
-        email: acc.email,
-        images: images.length > 0 ? images : (s.user?.images || []),
-        bannerUrl: acc.bannerUrl || (s.user as any)?.bannerUrl || null,
-        followers: s.user?.followers || { total: 0 },
-      } as any;
-      return {
-        playlists: combined,
-        playlistDetailsCache: updatedCache,
-        ...(prevCustomCount !== nextCustomCount || s.dynamicShelves.length === 0
-          ? { dynamicShelves: buildDynamicShelves(nextUser, combined, s.featuredMessage) }
-          : {}),
-      };
-    });
 
-    // Notify all active playlist views in real time that cloud sync has arrived
-    if (typeof window !== 'undefined') {
+      // Notify all active playlist views in real time that cloud sync has arrived
       window.dispatchEvent(
         new CustomEvent('spotifree_playlists_synced', {
-          detail: { playlists: cleanPlaylists },
+          detail: { playlists: persistedPlaylists },
         })
       );
     }
@@ -1392,12 +1457,33 @@ export function initAuthListener(): () => void {
         : null;
 
       const { account: reconciledAccRaw, hasNewerLocal } = reconcileAccountWithLocalSnapshot(baseAcc, localSavedHydrated);
-      const hydratedReconciled = hydrateEmptyPlaylistsFromDevice(reconciledAccRaw.playlists || [], user.uid);
+      const sessionListsForUser = getActiveSpotifySessionPlaylists(reconciledAccRaw.spotifyCookie);
+      const prevStoreState = useSpotifyDataStore.getState();
+      const prevUid = prevStoreState.user?.id || '';
+      const cookieMatchesLocal = Boolean(
+        reconciledAccRaw.spotifyCookie &&
+          typeof window !== 'undefined' &&
+          cleanCookieStr(window.localStorage.getItem('user_spotify_cookie')) === cleanCookieStr(reconciledAccRaw.spotifyCookie)
+      );
+      const canMergeStoreLists = !prevUid || prevUid === user.uid || cookieMatchesLocal;
+      const preExistingLists = [
+        ...sessionListsForUser,
+        ...(canMergeStoreLists ? prevStoreState.playlists || [] : []),
+      ];
+      const mergedInitialLists = mergeAccountPlaylists(
+        reconciledAccRaw.playlists || [],
+        preExistingLists,
+        new Set(reconciledAccRaw.deletedPlaylistIds || [])
+      );
+      const hydratedReconciled = hydrateEmptyPlaylistsFromDevice(mergedInitialLists, user.uid);
       const reconciledAcc: SpotifreeAccount = {
         ...reconciledAccRaw,
         playlists: hydratedReconciled.playlists,
       };
-      const needsCloudPush = hasNewerLocal || hydratedLocal.recoveredAny || hydratedReconciled.recoveredAny;
+      const recoveredFromSessionOrStore =
+        hydratedReconciled.playlists.length > (reconciledAccRaw.playlists?.length || 0);
+      const needsCloudPush =
+        hasNewerLocal || hydratedLocal.recoveredAny || hydratedReconciled.recoveredAny || recoveredFromSessionOrStore;
       if (!reconciledAcc.updatedAt) {
         reconciledAcc.updatedAt = Date.now();
       }
