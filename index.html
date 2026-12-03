@@ -81,7 +81,17 @@
       (function () {
         try {
           var cap = window.Capacitor;
-          if (cap && cap.isNativePlatform && cap.isNativePlatform()) document.documentElement.classList.add('sf-native');
+          var isNative = Boolean(cap && cap.isNativePlatform && cap.isNativePlatform());
+          if (isNative) {
+            document.documentElement.classList.add('sf-native');
+          } else {
+            var uaStr = navigator.userAgent || '';
+            var isAppleTouch = /iPhone|iPad|iPod/i.test(uaStr) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            var isStandalone = Boolean(window.navigator && window.navigator.standalone) || Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+            if (isAppleTouch && isStandalone) {
+              document.documentElement.classList.add('sf-ios-pwa');
+            }
+          }
         } catch (e) {}
         window.__sfSplashStart = Date.now();
         // Never leave it up: if the app does not call it, it goes away after 8 s
@@ -107,6 +117,7 @@
   </head>
   <body class="bg-[#121212] text-spotify-textBase select-none overflow-hidden m-0 p-0 antialiased font-sans overscroll-none touch-manipulation">
     <div id="sf-splash" aria-hidden="true"><div class="sf-logo"><img src="/icon-192.png" alt="" width="104" height="104" /></div><div class="sf-bars"><i></i><i></i><i></i><i></i></div></div>
+    <div class="sf-ios-pwa-top-cap" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
