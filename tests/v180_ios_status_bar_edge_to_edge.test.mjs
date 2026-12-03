@@ -50,10 +50,10 @@ test('iOS PWA uses black-translucent with #000000 top blackout cap and 24px blur
   assert.ok(css.includes('background-color: #121212;'), 'index.css html/body should match #121212 surface');
   assert.ok(
     css.includes('html.sf-ios-pwa') &&
-      css.includes('--ios-pwa-clearance: 24px;') &&
+      css.includes('--ios-pwa-clearance: 10px;') &&
       css.includes('.sf-ios-pwa-top-cap') &&
       css.includes('#000000'),
-    'index.css must mask Safari top blur with the #000000 top cap and 24px clearance'
+    'index.css must mask Safari top blur with the compact #000000 top cap and 10px clearance'
   );
 });
 

@@ -56,7 +56,7 @@
   }
 
   html.sf-ios-pwa {
-    --ios-pwa-clearance: 24px;
+    --ios-pwa-clearance: 10px;
   }
 
   .sf-ios-pwa-top-cap {
@@ -69,14 +69,14 @@
     top: 0;
     left: 0;
     right: 0;
-    height: calc(var(--sat-raw) + 30px);
+    height: calc(var(--sat-raw) + 12px);
     z-index: 45;
     pointer-events: none;
     background: linear-gradient(
       180deg,
       #000000 0%,
-      #000000 calc(var(--sat-raw) + 14px),
-      rgba(0, 0, 0, 0.72) calc(var(--sat-raw) + 22px),
+      #000000 calc(var(--sat-raw) + 2px),
+      rgba(0, 0, 0, 0.72) calc(var(--sat-raw) + 7px),
       rgba(0, 0, 0, 0) 100%
     );
   }
