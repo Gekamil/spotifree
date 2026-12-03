@@ -49,8 +49,8 @@ test('iOS PWA status bar uses edge-to-edge black-translucent mode, top blackout 
   const css = readSrc('src/index.css');
   assert.ok(css.includes('background-color: #121212;'), 'index.css html/body should match #121212 surface');
   assert.ok(
-    css.includes('html.sf-ios-pwa') && css.includes('--ios-pwa-clearance: 24px;') && css.includes('.sf-ios-pwa-top-cap'),
-    'index.css must reserve extra top blur clearance and style .sf-ios-pwa-top-cap for iOS PWA standalone mode'
+    css.includes('html.sf-ios-pwa') && css.includes('--ios-pwa-clearance: 10px;') && css.includes('.sf-ios-pwa-top-cap'),
+    'index.css must reserve compact top blur clearance and style .sf-ios-pwa-top-cap for iOS PWA standalone mode'
   );
 });
 
