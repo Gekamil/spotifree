@@ -464,29 +464,39 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     resolveVibrantColor(playlist.id, playlist.name, (playlist as any).color)
   );
 
-  // Load real Spotify recommendations tailored to this playlist on enter or refresh
-  const loadRecommendations = async () => {
+  const recSeedOffsetRef = useRef(0);
+  const recRequestIdRef = useRef(0);
+
+  // Load multi-source ensemble recommendations tailored to actual songs inside this playlist
+  const loadRecommendations = async (advanceSeed = false) => {
+    const reqId = ++recRequestIdRef.current;
+    if (advanceSeed) recSeedOffsetRef.current += 1;
     setIsLoadingSuggestions(true);
     try {
       const recs = await fetchPlaylistRecommendations(
         playlist.id,
         playlist.name,
         tracks,
-        8
+        8,
+        { seedOffset: recSeedOffsetRef.current }
       );
-      if (recs && recs.length > 0) {
+      if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
         setPopularSuggestions(filterMusicTracksOnly(recs));
       }
     } catch (err) {
       console.warn('[MobilePlaylistView] loadRecommendations error:', err);
     } finally {
-      setIsLoadingSuggestions(false);
+      if (reqId === recRequestIdRef.current) {
+        setIsLoadingSuggestions(false);
+      }
     }
   };
 
+  const recTracksReadyKey = `${playlist.id}:${tracks.length > 0 ? 'loaded' : 'empty'}:${tracks[0]?.id || ''}`;
   useEffect(() => {
-    loadRecommendations();
-  }, [playlist.id, playlist.name]);
+    recSeedOffsetRef.current = 0;
+    loadRecommendations(false);
+  }, [playlist.id, playlist.name, recTracksReadyKey]);
 
   // Debounced search for adding tracks to playlist
   useEffect(() => {
@@ -2492,7 +2502,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                   </p>
                 </div>
                 <button
-                  onClick={() => loadRecommendations()}
+                  onClick={() => loadRecommendations(true)}
                   disabled={isLoadingSuggestions}
                   className="px-2.5 py-1 rounded-full border border-white/20 text-[11px] font-bold text-[#b3b3b3] hover:text-white flex items-center gap-1 active:scale-95 cursor-pointer"
                   title="Actualizar recomendaciones"

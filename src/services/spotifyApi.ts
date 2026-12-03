@@ -1043,59 +1043,334 @@ export async function fetchRecommendations(options: {
   return [];
 }
 
+export interface PlaylistSeedSample {
+  seedSongs: Array<{ id: string; title: string; artist: string; videoId?: string }>;
+  weightedArtists: string[];
+  seedTrackIds: string[];
+  existingKeys: string[];
+}
+
+function normalizePlaylistRecText(value = ''): string {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b(feat\.?|ft\.?|with|remaster(ed)?|version|edit|radio|live|en vivo)\b/gi, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizedPlaylistRecKey(title = '', artist = ''): string {
+  const cleanTitle = normalizePlaylistRecText(title);
+  const firstArtist = String(artist || '').split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0] || '';
+  const cleanArtist = normalizePlaylistRecText(firstArtist);
+  return `${cleanTitle}::${cleanArtist}`;
+}
+
 /**
- * Fetches real Spotify recommendations tailored specifically to the opened playlist
- * using Spotify Pathfinder and Web Player queries based on playlist artists & tracks.
+ * Samples representative songs and frequency-weighted artists spread across the playlist
+ * so recommendations reflect the actual tracks inside the playlist rather than a static artist dump.
+ */
+export function samplePlaylistRecommendationSeeds(
+  existingTracks: Track[] = [],
+  options: { maxSongs?: number; maxArtists?: number; seedOffset?: number } = {}
+): PlaylistSeedSample {
+  const maxSongs = Math.max(1, options.maxSongs ?? 4);
+  const maxArtists = Math.max(1, options.maxArtists ?? 8);
+  const seedOffset = Math.max(0, options.seedOffset ?? 0);
+
+  const artistFreq = new Map<string, { displayName: string; count: number }>();
+  const existingKeys: string[] = [];
+  const seenKeys = new Set<string>();
+  const seedTrackIds: string[] = [];
+
+  for (const t of existingTracks) {
+    if (!t?.name) continue;
+    const rawId = String(t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    if (rawId && seedTrackIds.length < 40) seedTrackIds.push(rawId);
+
+    const primaryArtist = t.artists?.[0]?.name || '';
+    const recKey = normalizedPlaylistRecKey(t.name, primaryArtist);
+    if (recKey !== '::' && !seenKeys.has(recKey)) {
+      seenKeys.add(recKey);
+      existingKeys.push(recKey);
+    }
+
+    for (const a of t.artists || []) {
+      const name = String(a?.name || '').trim();
+      const norm = normalizePlaylistRecText(name);
+      if (!name || name.length <= 1 || norm === 'spotify' || norm === 'artista') continue;
+      const cur = artistFreq.get(norm);
+      if (cur) cur.count += 1;
+      else artistFreq.set(norm, { displayName: name, count: 1 });
+    }
+  }
+
+  const sortedArtists = Array.from(artistFreq.values())
+    .sort((a, b) => b.count - a.count)
+    .map((a) => a.displayName);
+
+  // Rotate tail artists when refreshing so repeat clicks discover different pockets of the playlist
+  let weightedArtists = sortedArtists.slice(0, maxArtists);
+  if (sortedArtists.length > 3 && seedOffset > 0) {
+    const core = sortedArtists.slice(0, 2);
+    const tail = sortedArtists.slice(2);
+    const shift = seedOffset % tail.length;
+    const rotatedTail = [...tail.slice(shift), ...tail.slice(0, shift)];
+    weightedArtists = [...core, ...rotatedTail].slice(0, maxArtists);
+  }
+
+  // Spread sampled seed songs evenly from start, middle, and recent tracks, preferring distinct artists
+  const validTracks = existingTracks.filter((t) => t?.name && (t.artists?.[0]?.name || '').trim());
+  const seedSongs: Array<{ id: string; title: string; artist: string; videoId?: string }> = [];
+  const usedSongIndices = new Set<number>();
+  const usedSeedArtists = new Set<string>();
+
+  if (validTracks.length > 0) {
+    const step = validTracks.length / Math.min(maxSongs, validTracks.length);
+    for (let slot = 0; slot < maxSongs && seedSongs.length < maxSongs; slot++) {
+      const baseIdx = Math.floor((slot * step + seedOffset * 2) % validTracks.length);
+      // Scan nearby offsets to prefer a track whose primary artist hasn't already been seeded
+      let pickedIdx = -1;
+      for (let probe = 0; probe < Math.min(validTracks.length, 6); probe++) {
+        const candidateIdx = (baseIdx + probe) % validTracks.length;
+        if (usedSongIndices.has(candidateIdx)) continue;
+        const candidateArtist = normalizePlaylistRecText(validTracks[candidateIdx]?.artists?.[0]?.name || '');
+        if (!usedSeedArtists.has(candidateArtist) || probe === Math.min(validTracks.length, 6) - 1) {
+          pickedIdx = candidateIdx;
+          break;
+        }
+      }
+      if (pickedIdx === -1) continue;
+      usedSongIndices.add(pickedIdx);
+      const tr = validTracks[pickedIdx];
+      const artist = tr.artists?.[0]?.name || '';
+      usedSeedArtists.add(normalizePlaylistRecText(artist));
+      const cleanId = String(tr.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+      const videoId = cleanId.startsWith('yt-') ? cleanId.slice(3) : undefined;
+      seedSongs.push({ id: cleanId, title: tr.name, artist, videoId });
+    }
+  }
+
+  return { seedSongs, weightedArtists, seedTrackIds, existingKeys };
+}
+
+/**
+ * Fuses and ranks candidate recommendation tracks from multiple algorithms
+ * (YouTube Music seed radio chains, Spotify Pathfinder, Deezer Related Artists, etc.).
+ */
+export function rankEnsembleRecommendations(
+  candidateGroups: Array<{ method: string; weight?: number; tracks: Track[] }>,
+  existingTracks: Track[] = [],
+  preferredArtists: string[] = [],
+  limit = 8
+): Track[] {
+  const existingIds = new Set<string>();
+  const existingKeys = new Set<string>();
+  for (const t of existingTracks) {
+    const cleanId = String(t?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    if (cleanId) existingIds.add(cleanId);
+    if (t?.name) {
+      const key = normalizedPlaylistRecKey(t.name, t.artists?.[0]?.name || '');
+      if (key !== '::') existingKeys.add(key);
+    }
+  }
+
+  const preferredSet = new Set(preferredArtists.map((a) => normalizePlaylistRecText(a)).filter(Boolean));
+
+  interface ScoredEntry {
+    track: Track;
+    recKey: string;
+    primaryArtist: string;
+    methods: Set<string>;
+    occurrences: number;
+    score: number;
+  }
+
+  const pool = new Map<string, ScoredEntry>();
+
+  for (const group of candidateGroups) {
+    const methodWeight = group.weight ?? 24;
+    const filtered = withoutNotInterested(filterMusicTracksOnly(group.tracks || []));
+    filtered.forEach((tr, idx) => {
+      if (!tr?.name) return;
+      const cleanId = String(tr.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+      if (!cleanId || existingIds.has(cleanId)) return;
+
+      const mainArtist = tr.artists?.[0]?.name || '';
+      const normArtist = normalizePlaylistRecText(mainArtist);
+      const recKey = normalizedPlaylistRecKey(tr.name, mainArtist);
+      if (!recKey || recKey === '::' || existingKeys.has(recKey)) return;
+
+      const hasArt = Boolean(tr.album?.images?.[0]?.url);
+      const artistAffinityBonus = preferredSet.has(normArtist) ? 14 : (normArtist ? 10 : 0);
+      const rankScore = Math.max(2, 14 - idx);
+      const existing = pool.get(recKey);
+
+      if (!existing) {
+        pool.set(recKey, {
+          track: { ...tr, added_at: 'Recomendada' },
+          recKey,
+          primaryArtist: normArtist,
+          methods: new Set([group.method]),
+          occurrences: 1,
+          score: methodWeight + rankScore + artistAffinityBonus + (hasArt ? 6 : 0),
+        });
+      } else {
+        existing.methods.add(group.method);
+        existing.occurrences += 1;
+        existing.score += 18 + Math.round(methodWeight * 0.45);
+        // Prefer richer Spotify/Deezer cover metadata when two methods agree on the same song
+        if (hasArt && (!existing.track.album?.images?.[0]?.url || (!cleanId.startsWith('yt-') && existing.track.id?.startsWith('yt-')))) {
+          existing.track = { ...tr, added_at: 'Recomendada' };
+        }
+      }
+    });
+  }
+
+  const ranked = Array.from(pool.values())
+    .map((entry) => ({
+      ...entry,
+      finalScore: entry.score + (entry.methods.size - 1) * 38 + (entry.occurrences - 1) * 22,
+    }))
+    .sort((a, b) => b.finalScore - a.finalScore);
+
+  const result: Track[] = [];
+  const seenTitles = new Set<string>();
+  const artistCounts = new Map<string, number>();
+
+  for (const item of ranked) {
+    const cleanT = normalizePlaylistRecText(item.track.name);
+    if (cleanT && seenTitles.has(cleanT)) continue;
+    if (item.primaryArtist && (artistCounts.get(item.primaryArtist) || 0) >= 2) continue;
+
+    if (cleanT) seenTitles.add(cleanT);
+    if (item.primaryArtist) artistCounts.set(item.primaryArtist, (artistCounts.get(item.primaryArtist) || 0) + 1);
+    result.push(item.track);
+    if (result.length >= limit) break;
+  }
+
+  return result;
+}
+
+/**
+ * Fetches an ensemble of tailored recommendations using:
+ * 1) YouTube Music radio chains (/api/audio?action=recommendations) seeded from X songs inside the playlist
+ * 2) Backend playlist engine (/api/playlist?action=recommendations: Spotify Pathfinder + Deezer Related Artists + YouTube Music)
+ * 3) Client-side iTunes fallback if network/backend responses are sparse
  */
 export async function fetchPlaylistRecommendations(
   playlistId: string,
   playlistTitle: string,
   existingTracks: Track[] = [],
-  limit = 8
+  limit = 8,
+  options: { seedOffset?: number } = {}
 ): Promise<Track[]> {
+  const { seedSongs, weightedArtists, seedTrackIds, existingKeys } = samplePlaylistRecommendationSeeds(existingTracks, {
+    maxSongs: 4,
+    maxArtists: 8,
+    seedOffset: options.seedOffset ?? 0,
+  });
+
+  const candidateGroups: Array<{ method: string; weight?: number; tracks: Track[] }> = [];
+
   try {
     const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
     const headers: Record<string, string> = {};
     if (userCookie) headers['x-spotify-cookie'] = userCookie;
 
-    // Collect unique artist names from existing tracks
-    const artistSet = new Set<string>();
-    existingTracks.forEach((t) => {
-      t.artists?.forEach((a) => {
-        if (a.name && a.name !== 'Spotify' && a.name.length > 1) {
-          artistSet.add(a.name);
-        }
-      });
-    });
-
-    const artistsList = Array.from(artistSet);
-    const selectedArtists = [...artistsList].sort(() => Math.random() - 0.5).slice(0, 8);
-    const seedTrackIds = existingTracks.slice(0, 20).map((t) => t.id).filter(Boolean);
-
     const params = new URLSearchParams({
       action: 'recommendations',
       id: playlistId || '',
       title: playlistTitle || '',
-      artists: selectedArtists.join(','),
+      artists: weightedArtists.join(','),
       seedTracks: seedTrackIds.join(','),
-      limit: String(limit),
+      seedSongs: seedSongs.map((s) => `${s.title}::${s.artist}`).join('||'),
+      existingKeys: existingKeys.slice(0, 60).join('||'),
+      limit: String(Math.max(limit + 4, 12)),
       _t: String(Date.now()),
     });
 
-    const res = await fetch(`/api/playlist?${params.toString()}`, { headers });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.tracks && Array.isArray(data.tracks) && data.tracks.length > 0) {
-        // "No me interesa" songs are never recommended
-        return withoutNotInterested(filterMusicTracksOnly(data.tracks));
-      }
+    const playlistBackendPromise = fetch(`/api/playlist?${params.toString()}`, { headers })
+      .then(async (res) => {
+        if (!res.ok) return [] as Track[];
+        const data = await res.json();
+        return Array.isArray(data?.tracks) ? (data.tracks as Track[]) : [];
+      })
+      .catch(() => [] as Track[]);
+
+    // Fan out up to 3 sampled playlist songs into YouTube Music's recommendation graph in parallel
+    const ytSeeds = seedSongs.slice(0, 3);
+    const ytSeedPromises = ytSeeds.map((seed) => {
+      const ytParams = new URLSearchParams({
+        action: 'recommendations',
+        title: seed.title,
+        artist: seed.artist,
+        limit: '8',
+      });
+      if (seed.videoId) ytParams.set('videoId', seed.videoId);
+      return fetch(`/api/audio?${ytParams.toString()}`)
+        .then(async (res) => {
+          if (!res.ok) return [] as Track[];
+          const data = await res.json();
+          return Array.isArray(data?.tracks) ? (data.tracks as Track[]) : [];
+        })
+        .catch(() => [] as Track[]);
+    });
+
+    const [backendTracks, ...ytTracksPerSeed] = await Promise.all([playlistBackendPromise, ...ytSeedPromises]);
+
+    if (backendTracks.length > 0) {
+      candidateGroups.push({ method: 'playlist-backend-ensemble', weight: 28, tracks: backendTracks });
     }
+    ytTracksPerSeed.forEach((ytList, idx) => {
+      if (ytList.length > 0) {
+        candidateGroups.push({ method: `youtube-radio-seed-${idx}`, weight: 30, tracks: ytList });
+      }
+    });
   } catch (err) {
-    console.warn('[SpotifyApi] fetchPlaylistRecommendations error:', err);
+    console.warn('[SpotifyApi] fetchPlaylistRecommendations ensemble error:', err);
   }
 
-  // Client-side fallback so recommendations ALWAYS display
-  return [
+  let ranked = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit);
+  if (ranked.length >= limit) return ranked;
+
+  // Lightweight iTunes fallback from playlist artists/songs before curated emergency items
+  if (weightedArtists.length > 0 || seedSongs.length > 0) {
+    try {
+      const q = weightedArtists[0] || `${seedSongs[0]?.title || ''} ${seedSongs[0]?.artist || ''}`.trim();
+      if (q) {
+        const itRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=12`);
+        if (itRes.ok) {
+          const itData = await itRes.json();
+          const itTracks: Track[] = (itData.results || []).map((t: any) => ({
+            id: `it-${t.trackId}`,
+            name: t.trackName,
+            artists: [{ id: `art-${t.artistId || t.trackId}`, name: t.artistName || 'Artista' }],
+            album: {
+              id: `alb-${t.collectionId || t.trackId}`,
+              name: t.collectionName || t.trackName,
+              images: t.artworkUrl100 ? [{ url: String(t.artworkUrl100).replace('100x100bb', '600x600bb') }] : [],
+            },
+            duration_ms: t.trackTimeMillis || 180000,
+            preview_url: t.previewUrl || null,
+            added_at: 'Recomendada',
+          }));
+          candidateGroups.push({ method: 'itunes-discovery', weight: 18, tracks: itTracks });
+          ranked = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit);
+          if (ranked.length >= limit) return ranked;
+        }
+      }
+    } catch {}
+  }
+
+  if (ranked.length > 0) return ranked;
+
+  // Emergency client-side fallback so recommendations NEVER display empty when offline
+  const CURATED_FALLBACK: Track[] = [
     {
       id: 'dz-2432976725',
       name: 'Columbia',
@@ -1175,4 +1450,5 @@ export async function fetchPlaylistRecommendations(
       added_at: 'Recomendada',
     },
   ];
+  return rankEnsembleRecommendations([{ method: 'curated-fallback', weight: 10, tracks: CURATED_FALLBACK }], existingTracks, weightedArtists, limit);
 }

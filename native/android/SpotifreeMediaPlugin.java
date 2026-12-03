@@ -213,11 +213,21 @@ public class SpotifreeMediaPlugin extends Plugin {
         Double pos = call.getDouble("positionMs");
         SpotifreeMediaService.durationMs = dur == null ? 0 : dur.longValue();
         SpotifreeMediaService.positionMs = pos == null ? 0 : pos.longValue();
+        SpotifreeMediaService.djSpeaking = Boolean.TRUE.equals(call.getBoolean("djSpeaking", false));
         boolean playing = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
         SpotifreeMediaService.playing = playing;
-        // Screen off / app in the background: the page keeps running from the first song until
-        // the player is closed (no time limit, also while paused)
-        if (playing) SpotifreeMediaService.sessionOpen = true;
+        if (playing) {
+            SpotifreeMediaService.sessionOpen = true;
+            if (SpotifreeMediaService.current != null) SpotifreeMediaService.current.onSystemInterruptionUpdated(false);
+            else SpotifreeMediaService.interruptedBySystem = false;
+        } else {
+            Boolean interruptedOpt = call.getBoolean("interruptedBySystem");
+            if (interruptedOpt != null) {
+                boolean interrupted = interruptedOpt.booleanValue();
+                if (SpotifreeMediaService.current != null) SpotifreeMediaService.current.onSystemInterruptionUpdated(interrupted);
+                else SpotifreeMediaService.interruptedBySystem = interrupted;
+            }
+        }
         SpotifreeWebView.sync();
         JSONArray q = arr(call, "queue");
         if (q != null) {
@@ -229,9 +239,25 @@ public class SpotifreeMediaPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getExternalAudioState(PluginCall call) {
+        JSObject ret = new JSObject();
+        boolean active = false;
+        if (SpotifreeMediaService.current != null) {
+            active = SpotifreeMediaService.current.isExternalAudioBlockingNow(true);
+        }
+        ret.put("externalAudioActive", active);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         SpotifreeMediaService.playing = false;
-        if (SpotifreeMediaService.current != null) SpotifreeMediaService.current.refresh();
+        if (SpotifreeMediaService.current != null) {
+            SpotifreeMediaService.current.onSystemInterruptionUpdated(false);
+            SpotifreeMediaService.current.refresh();
+        } else {
+            SpotifreeMediaService.interruptedBySystem = false;
+        }
         SpotifreeWebView.sync();
         call.resolve();
     }

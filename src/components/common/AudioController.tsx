@@ -3,6 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { usePlayerStore, registerMediaSessionHandlers } from '../../store/usePlayerStore';
 import { audioEngine } from '../../services/audioEngine';
+import { isExternalAudioActiveNative, isNativeMediaAvailable } from '../../services/nativeMedia';
 
 /**
  * Universal Headless Audio Coordinator
@@ -83,33 +84,44 @@ export const AudioController: React.FC = () => {
     registerMediaSessionHandlers();
   }, []);
 
-  // 5. Automatic recovery from transient phone calls and continuous background playback
+  // 5. Automatic recovery from external audio interruptions (WhatsApp voice notes, calls, car comms)
   useEffect(() => {
     let removeCapAppListener: (() => void) | null = null;
+    let cancelled = false;
 
-    const handleResumeFromInterruption = () => {
-      if (audioEngine.wasPlayingBeforeInterruption) {
-        setTimeout(() => {
-          audioEngine.recoverFromSystemInterruption();
-        }, 400);
+    const handleResumeFromInterruption = async () => {
+      if (cancelled || !audioEngine.wasPlayingBeforeInterruption) return;
+      if (isNativeMediaAvailable()) {
+        const stillBusy = await isExternalAudioActiveNative().catch(() => false);
+        if (stillBusy || cancelled || !audioEngine.wasPlayingBeforeInterruption) return;
+      }
+      setTimeout(async () => {
+        if (cancelled || !audioEngine.wasPlayingBeforeInterruption) return;
+        if (isNativeMediaAvailable()) {
+          const stillBusy = await isExternalAudioActiveNative().catch(() => false);
+          if (stillBusy) return;
+        }
+        audioEngine.recoverFromSystemInterruption();
+      }, 350);
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void handleResumeFromInterruption();
       }
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', handleResumeFromInterruption);
       window.addEventListener('pageshow', handleResumeFromInterruption);
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-          handleResumeFromInterruption();
-        }
-      });
+      document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
     try {
       if (Capacitor.isPluginAvailable('App')) {
         CapApp.addListener('appStateChange', ({ isActive }) => {
           if (isActive) {
-            handleResumeFromInterruption();
+            void handleResumeFromInterruption();
           }
           // When !isActive (app minimized/backgrounded), do NOT pause audio.
           // Native background playback and carrier continue playing like Spotify.
@@ -119,21 +131,28 @@ export const AudioController: React.FC = () => {
       }
     } catch {}
 
+    // Native fallback check: ONLY recover once Android confirms external audio has finished
+    // (never interrupt a long WhatsApp voice note or phone call with a blind 2.5s resume)
     const interval = setInterval(() => {
-      if (audioEngine.wasPlayingBeforeInterruption) {
-        const timeSince = Date.now() - audioEngine.interruptionTimestamp;
-        if (timeSince > 2500) {
-          audioEngine.recoverFromSystemInterruption();
+      if (!audioEngine.wasPlayingBeforeInterruption) return;
+      const timeSince = Date.now() - audioEngine.interruptionTimestamp;
+      if (isNativeMediaAvailable()) {
+        if (timeSince > 1500) {
+          void handleResumeFromInterruption();
         }
+      } else if (!document.hidden && timeSince > 2500) {
+        audioEngine.recoverFromSystemInterruption();
       }
-    }, 2000);
+    }, 1500);
 
     return () => {
+      cancelled = true;
       clearInterval(interval);
       removeCapAppListener?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleResumeFromInterruption);
         window.removeEventListener('pageshow', handleResumeFromInterruption);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
     };
   }, []);

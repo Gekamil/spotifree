@@ -294,6 +294,7 @@ class AudioEngine {
   private isExplicitlyPaused = false;
   /** Tracks whether audio was active right before an incoming phone call or car audio focus loss */
   public wasPlayingBeforeInterruption = false;
+  public isSystemInterrupted = false;
   public interruptionTimestamp = 0;
   private wakeLockSentinel: any = null;
 
@@ -2070,7 +2071,7 @@ class AudioEngine {
         if (!document.hidden) {
           // Tab/app became visible again — restore playback if it was supposed to be playing
           const { isPlaying } = usePlayerStore.getState();
-          if (isPlaying && !this.isExplicitlyPaused) {
+          if (isPlaying && !this.isExplicitlyPaused && !this.isSystemInterrupted) {
             this.startCarrier();
             this.startProgressTicker();
             if (this.activeEngine === 'html5' && this.audio.paused) {
@@ -2382,6 +2383,9 @@ class AudioEngine {
       this.consecutiveFailedTracks = 0;
       this.isTransitioning = false;
       this.isExplicitlyPaused = false;
+      this.isSystemInterrupted = false;
+      this.wasPlayingBeforeInterruption = false;
+      this.interruptionTimestamp = 0;
       this.startCarrier();
       this.checkAndSkipAd();
       usePlayerStore.setState({ isPlaying: true });
@@ -2391,7 +2395,7 @@ class AudioEngine {
         try { navigator.mediaSession.playbackState = 'playing'; } catch {}
       }
     } else if (code === 2) {
-      if (this.isExplicitlyPaused) {
+      if (this.isExplicitlyPaused || this.isSystemInterrupted || this.wasPlayingBeforeInterruption) {
         this.stopCarrier();
         this.stopProgressTicker();
         usePlayerStore.setState({ isPlaying: false });
@@ -2402,6 +2406,31 @@ class AudioEngine {
       }
 
       if (this.isTransitioning || this.isCrossfading) {
+        return;
+      }
+
+      // Check if an external app (WhatsApp voice note, call, car audio focus) paused WebView
+      const checkExternal = typeof window !== 'undefined' ? (window as any).__spotifreeCheckExternalAudio : null;
+      if (typeof checkExternal === 'function' && Date.now() - this.lastTrackStartTime > 3500) {
+        void Promise.resolve(checkExternal())
+          .then((externalActive) => {
+            if (externalActive) {
+              this.pauseForSystemInterruption('external_audio');
+              return;
+            }
+            if (!this.isExplicitlyPaused && !this.isSystemInterrupted && usePlayerStore.getState().isPlaying) {
+              this.startCarrier();
+              try {
+                if (this.ytPlayer && typeof this.ytPlayer.playVideo === 'function') {
+                  this.ytPlayer.playVideo();
+                }
+                if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+                  navigator.mediaSession.playbackState = 'playing';
+                }
+              } catch (_) {}
+            }
+          })
+          .catch(() => {});
         return;
       }
 
@@ -2961,11 +2990,17 @@ class AudioEngine {
           }
           if (usePlayerStore.getState().isPlaying) {
             this.wasPlayingBeforeInterruption = true;
+            this.isSystemInterrupted = true;
             this.interruptionTimestamp = Date.now();
+            this.stopCarrier();
+            this.stopProgressTicker();
           }
         }
         if (usePlayerStore.getState().isPlaying && !this.isCrossfading && !this.isTransitioning) {
           usePlayerStore.setState({ isPlaying: false });
+        }
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && (this.isExplicitlyPaused || this.isSystemInterrupted)) {
+          try { navigator.mediaSession.playbackState = 'paused'; } catch {}
         }
       });
 
@@ -4835,6 +4870,9 @@ class AudioEngine {
     this.isSeeking = false;
     this.isTransitioning = true;
     this.isExplicitlyPaused = false;
+    this.isSystemInterrupted = false;
+    this.wasPlayingBeforeInterruption = false;
+    this.interruptionTimestamp = 0;
     if (cleanNew !== cleanCur) {
       this.resetKaraokeForTrack(cleanNew);
     }
@@ -5332,12 +5370,10 @@ class AudioEngine {
     }
   }
 
-  public pause() {
-    this.wasPlayingBeforeInterruption = false;
-    this.interruptionTimestamp = 0;
-    this.isExplicitlyPaused = true;
+  private haltAllActivePlayback() {
     this.stopSoundCloudWarmTimer();
     this.stopCarrier();
+    this.stopProgressTicker();
     this.stopAuxiliaryTransitionFX();
     if (this.audioContext) {
       const now = this.audioContext.currentTime;
@@ -5351,7 +5387,6 @@ class AudioEngine {
       if (this.ytPlayers[1] && typeof this.ytPlayers[1].pauseVideo === 'function') {
         try { this.ytPlayers[1].pauseVideo(); } catch {}
       }
-      this.stopProgressTicker();
     }
     if (this.audios[0]) {
       try { this.audios[0].pause(); } catch {}
@@ -5361,7 +5396,7 @@ class AudioEngine {
     }
     if (typeof window !== 'undefined') {
       try {
-        (window as any).__aiDJVoiceService?.stopSpeaking();
+        (window as any).__aiDJVoiceService?.stopSpeaking?.();
         this.restoreDuckedVolume(0);
       } catch {}
     }
@@ -5369,6 +5404,14 @@ class AudioEngine {
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try { navigator.mediaSession.playbackState = 'paused'; } catch {}
     }
+  }
+
+  public pause() {
+    this.wasPlayingBeforeInterruption = false;
+    this.isSystemInterrupted = false;
+    this.interruptionTimestamp = 0;
+    this.isExplicitlyPaused = true;
+    this.haltAllActivePlayback();
   }
 
   public resetForRestoredTrack() {
@@ -5407,6 +5450,7 @@ class AudioEngine {
 
   public resume() {
     this.wasPlayingBeforeInterruption = false;
+    this.isSystemInterrupted = false;
     this.interruptionTimestamp = 0;
     this.isExplicitlyPaused = false;
     this.startCarrier();
@@ -5518,13 +5562,27 @@ class AudioEngine {
   public markInterruptedBySystem() {
     if (usePlayerStore.getState().isPlaying && !this.isExplicitlyPaused) {
       this.wasPlayingBeforeInterruption = true;
+      this.isSystemInterrupted = true;
       this.interruptionTimestamp = Date.now();
     }
+  }
+
+  public pauseForSystemInterruption(_reason: string = 'external') {
+    if (this.isExplicitlyPaused) return;
+    const storePlaying = usePlayerStore.getState().isPlaying;
+    if (!storePlaying && !this.wasPlayingBeforeInterruption) return;
+
+    this.wasPlayingBeforeInterruption = true;
+    this.isSystemInterrupted = true;
+    this.interruptionTimestamp = Date.now();
+    // Do NOT set isExplicitlyPaused = true so external-audio completion can resume cleanly
+    this.haltAllActivePlayback();
   }
 
   public recoverFromSystemInterruption() {
     if (this.wasPlayingBeforeInterruption && !this.isExplicitlyPaused) {
       this.wasPlayingBeforeInterruption = false;
+      this.isSystemInterrupted = false;
       this.interruptionTimestamp = 0;
       this.resume();
     }

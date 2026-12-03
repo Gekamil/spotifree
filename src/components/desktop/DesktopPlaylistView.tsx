@@ -838,29 +838,39 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const [popularSuggestions, setPopularSuggestions] = useState<Track[]>([]);
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
 
-  // Load real Spotify recommendations tailored to this playlist on enter or refresh
-  const loadRecommendations = async () => {
+  const recSeedOffsetRef = useRef(0);
+  const recRequestIdRef = useRef(0);
+
+  // Load multi-source ensemble recommendations tailored to actual songs inside this playlist
+  const loadRecommendations = async (advanceSeed = false) => {
+    const reqId = ++recRequestIdRef.current;
+    if (advanceSeed) recSeedOffsetRef.current += 1;
     setIsLoadingSuggestions(true);
     try {
       const recs = await fetchPlaylistRecommendations(
         playlist.id,
         playlist.name,
         dynamicTracks,
-        8
+        8,
+        { seedOffset: recSeedOffsetRef.current }
       );
-      if (recs && recs.length > 0) {
+      if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
         setPopularSuggestions(filterMusicTracksOnly(recs));
       }
     } catch (err) {
       console.warn('[DesktopPlaylistView] loadRecommendations error:', err);
     } finally {
-      setIsLoadingSuggestions(false);
+      if (reqId === recRequestIdRef.current) {
+        setIsLoadingSuggestions(false);
+      }
     }
   };
 
+  const recTracksReadyKey = `${playlist.id}:${dynamicTracks.length > 0 ? 'loaded' : 'empty'}:${dynamicTracks[0]?.id || ''}`;
   useEffect(() => {
-    loadRecommendations();
-  }, [playlist.id, playlist.name]);
+    recSeedOffsetRef.current = 0;
+    loadRecommendations(false);
+  }, [playlist.id, playlist.name, recTracksReadyKey]);
 
   // Debounced search for adding tracks to playlist
   useEffect(() => {
@@ -3200,7 +3210,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 Busquemos algo para tu lista
               </h3>
               <button
-                onClick={() => loadRecommendations()}
+                onClick={() => loadRecommendations(true)}
                 disabled={isLoadingSuggestions}
                 className="px-3 py-1 rounded-full border border-white/20 hover:border-white text-xs font-bold text-[#b3b3b3] hover:text-white transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer"
                 title="Actualizar recomendaciones de Spotify"

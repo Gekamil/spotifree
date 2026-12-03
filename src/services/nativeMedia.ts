@@ -35,7 +35,7 @@ interface MediaCommand {
     | 'playFromMediaId' | 'playFromSearch' | 'playQueueIndex'
     | 'toggleLike' | 'dislike' | 'toggleDislike' | 'toggleShuffle' | 'cycleRepeat'
     | 'loadPlaylist' | 'loadCategory' | 'search' | 'addToQueue' | 'likeItem'
-    | 'openUrl';
+    | 'openUrl' | 'audioInterruption';
   url?: string;
   positionMs?: number;
   mediaId?: string;
@@ -43,6 +43,8 @@ interface MediaCommand {
   index?: number;
   id?: string;
   requestId?: string;
+  state?: 'pause' | 'resume';
+  reason?: string;
 }
 
 interface CarItem { id: string; name: string; subtitle?: string; image?: string; downloaded?: boolean; is_dj?: boolean }
@@ -72,6 +74,7 @@ interface SpotifreeMediaPlugin {
   takePendingCommand(): Promise<{ command?: MediaCommand }>;
   backgroundStatus(): Promise<{ unrestricted: boolean }>;
   requestBackground(): Promise<void>;
+  getExternalAudioState(): Promise<{ externalAudioActive: boolean }>;
   shareImage(o: { base64: string; text?: string; title?: string }): Promise<void>;
   addListener(event: 'command', cb: (c: MediaCommand) => void): Promise<PluginListenerHandle>;
 }
@@ -128,6 +131,17 @@ export async function shareImageNative(base64Png: string, text?: string): Promis
 export function isNativeMediaAvailable(): boolean {
   try {
     return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SpotifreeMedia');
+  } catch {
+    return false;
+  }
+}
+
+/** Queries Android native AudioPlaybackCallback + Comm/SCO state so JS never resumes over WhatsApp/calls. */
+export async function isExternalAudioActiveNative(): Promise<boolean> {
+  if (!isNativeMediaAvailable()) return false;
+  try {
+    const res = await SpotifreeMedia.getExternalAudioState();
+    return Boolean(res?.externalAudioActive);
   } catch {
     return false;
   }
@@ -796,7 +810,10 @@ function pushNowPlaying(force = false) {
   const dislikeEnabled = isTasteRatingActive();
   const disliked = Boolean((t ? isNotInterested(t) : false) || isTrackDisliked(t));
   const artworkUrl = coverOf(t, true);
-  const key = `${t.id}|${s.isPlaying}|${line}|${liked}|${useStar}|${dislikeEnabled}|${disliked}|${shuffleMode}|${repeat}|${artworkUrl}|${useLanguageStore.getState().language}`;
+  const eng = engine();
+  const interruptedBySystem = !s.isPlaying && Boolean(eng?.isSystemInterrupted || eng?.wasPlayingBeforeInterruption);
+  const djSpeaking = Boolean(eng?.isAudioDucked);
+  const key = `${t.id}|${s.isPlaying}|${interruptedBySystem}|${djSpeaking}|${line}|${liked}|${useStar}|${dislikeEnabled}|${disliked}|${shuffleMode}|${repeat}|${artworkUrl}|${useLanguageStore.getState().language}`;
   const now = Date.now();
   // The system extrapolates the position while playing: resend on changes, or every 8 s for widget progress sync
   if (!force && key === lastSent && now - lastPushAt < (s.isPlaying ? 8000 : 15000)) return;
@@ -815,6 +832,8 @@ function pushNowPlaying(force = false) {
     durationMs: s.durationMs || t.duration_ms || 0,
     positionMs: s.progressMs || 0,
     isPlaying: Boolean(s.isPlaying),
+    interruptedBySystem,
+    djSpeaking,
     lyricLine: line,
     liked,
     useStar,
@@ -926,6 +945,15 @@ async function runCommand(c: MediaCommand) {
         }
       }
       break;
+    case 'audioInterruption':
+      if (c.state === 'pause') {
+        engine()?.pauseForSystemInterruption?.(c.reason || 'external');
+        pushNowPlaying(true);
+      } else if (c.state === 'resume') {
+        engine()?.recoverFromSystemInterruption?.();
+        pushNowPlaying(true);
+      }
+      return;
   }
   window.setTimeout(() => pushNowPlaying(true), 500);
 }
@@ -1077,8 +1105,9 @@ let started = false;
 export function initNativeMedia() {
   if (started || typeof window === 'undefined' || !isNativeMediaAvailable()) return;
   started = true;
-  // For debugging from the WebView inspector: simulate a car command
+  // For debugging from the WebView inspector & audioEngine interruption checks
   (window as any).__spotifreeCar = { runCommand, pushLibrary, pushNowPlaying };
+  (window as any).__spotifreeCheckExternalAudio = isExternalAudioActiveNative;
 
   SpotifreeMedia.addListener('command', (c) => {
     void runCommand(c);

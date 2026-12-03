@@ -4,12 +4,17 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.net.wifi.WifiManager;
 import android.os.PowerManager;
 import android.graphics.Bitmap;
@@ -198,12 +203,45 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     static volatile String repeat = "off";
     static volatile boolean loggedIn = true;
     static volatile String language = "es";
+    static volatile boolean interruptedBySystem = false;
+    static volatile boolean djSpeaking = false;
 
     @Nullable static SpotifreeMediaService current;
 
     private MediaSessionCompat session;
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
+    private AudioManager audioManager;
+    private AudioManager.AudioPlaybackCallback audioPlaybackCallback;
+    private Object modeChangedListener;
+    private BroadcastReceiver audioInterruptionReceiver;
+    private volatile boolean pausedForExternalAudio = false;
+    private volatile long interruptionStartedAtMs = 0L;
+    private final Runnable pollInterruptionEndTask = new Runnable() {
+        @Override public void run() {
+            if (!pausedForExternalAudio && !interruptedBySystem) return;
+            evaluateExternalAudio(false);
+            if (pausedForExternalAudio || interruptedBySystem) {
+                main.postDelayed(this, 500L);
+            }
+        }
+    };
+    private final Runnable resumeAfterSettleTask = () -> {
+        if (!pausedForExternalAudio && !interruptedBySystem) return;
+        if (!isExternalAudioBlockingNow(true)) {
+            pausedForExternalAudio = false;
+            interruptedBySystem = false;
+            main.removeCallbacks(pollInterruptionEndTask);
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("state", "resume");
+                payload.put("reason", "external_finished");
+            } catch (Exception ignored) {}
+            SpotifreeMediaPlugin.emit("audioInterruption", payload);
+        } else {
+            main.postDelayed(pollInterruptionEndTask, 500L);
+        }
+    };
     private String loadedArtUrl = null;
     private String lastAppliedQueueSig = "";
     private Bitmap art = null;
@@ -461,7 +499,187 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         session.setActive(true);
         setSessionToken(session.getSessionToken());
         createChannel();
+        startExternalAudioMonitoring();
         refresh();
+    }
+
+    @SuppressWarnings("deprecation")
+    boolean isExternalAudioBlockingNow(boolean includeAnyMediaWhilePaused) {
+        if (audioManager == null) return false;
+        try {
+            int mode = audioManager.getMode();
+            if (mode == AudioManager.MODE_IN_COMMUNICATION
+                || mode == AudioManager.MODE_IN_CALL
+                || mode == AudioManager.MODE_RINGTONE
+                || audioManager.isBluetoothScoOn()) {
+                return true;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                List<AudioPlaybackConfiguration> configs = audioManager.getActivePlaybackConfigurations();
+                if (configs != null) {
+                    for (AudioPlaybackConfiguration cfg : configs) {
+                        if (cfg == null) continue;
+                        AudioAttributes aa = cfg.getAudioAttributes();
+                        if (aa == null) continue;
+                        int usage = aa.getUsage();
+                        int content = aa.getContentType();
+                        boolean isVoiceOrCall = usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+                            || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
+                            || usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                            || usage == AudioAttributes.USAGE_ASSISTANT;
+                        boolean isSpeech = !djSpeaking && content == AudioAttributes.CONTENT_TYPE_SPEECH;
+                        if (isVoiceOrCall || isSpeech) {
+                            return true;
+                        }
+                        if (includeAnyMediaWhilePaused && !playing) {
+                            if (usage == AudioAttributes.USAGE_MEDIA
+                                || usage == AudioAttributes.USAGE_GAME
+                                || usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (includeAnyMediaWhilePaused && !playing) {
+                // Give Spotifree's own WebView audio track 650ms to finish releasing after pause
+                if (SystemClock.elapsedRealtime() - interruptionStartedAtMs < 650L) {
+                    return true;
+                }
+                if (audioManager.isMusicActive()) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    void onSystemInterruptionUpdated(boolean interrupted) {
+        interruptedBySystem = interrupted;
+        if (!interrupted) {
+            pausedForExternalAudio = false;
+            main.removeCallbacks(pollInterruptionEndTask);
+            main.removeCallbacks(resumeAfterSettleTask);
+        } else {
+            if (interruptionStartedAtMs == 0L) {
+                interruptionStartedAtMs = SystemClock.elapsedRealtime();
+            }
+            main.removeCallbacks(resumeAfterSettleTask);
+            main.removeCallbacks(pollInterruptionEndTask);
+            main.postDelayed(pollInterruptionEndTask, 500L);
+        }
+    }
+
+    private void evaluateExternalAudio(boolean fromNoisy) {
+        if (audioManager == null) return;
+        if (fromNoisy) {
+            // Headphones/Bluetooth disconnected: pause and stay paused (do not auto-resume onto speaker)
+            pausedForExternalAudio = false;
+            interruptedBySystem = false;
+            main.removeCallbacks(pollInterruptionEndTask);
+            main.removeCallbacks(resumeAfterSettleTask);
+            if (playing) {
+                SpotifreeMediaPlugin.emit("pause", null);
+            }
+            return;
+        }
+
+        boolean speechOrCommActive = isExternalAudioBlockingNow(false);
+
+        if (playing) {
+            if (speechOrCommActive) {
+                main.removeCallbacks(resumeAfterSettleTask);
+                pausedForExternalAudio = true;
+                interruptedBySystem = true;
+                interruptionStartedAtMs = SystemClock.elapsedRealtime();
+                JSONObject payload = new JSONObject();
+                try {
+                    payload.put("state", "pause");
+                    payload.put("reason", audioManager.getMode() != AudioManager.MODE_NORMAL || audioManager.isBluetoothScoOn()
+                        ? "communication"
+                        : "speech");
+                } catch (Exception ignored) {}
+                SpotifreeMediaPlugin.emit("audioInterruption", payload);
+                main.removeCallbacks(pollInterruptionEndTask);
+                main.postDelayed(pollInterruptionEndTask, 500L);
+            }
+            return;
+        }
+
+        if (pausedForExternalAudio || interruptedBySystem) {
+            boolean stillBusy = isExternalAudioBlockingNow(true);
+            if (stillBusy) {
+                main.removeCallbacks(resumeAfterSettleTask);
+            } else {
+                main.removeCallbacks(resumeAfterSettleTask);
+                main.postDelayed(resumeAfterSettleTask, 450L);
+            }
+        }
+    }
+
+    private void startExternalAudioMonitoring() {
+        try {
+            audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) return;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioPlaybackCallback == null) {
+                audioPlaybackCallback = new AudioManager.AudioPlaybackCallback() {
+                    @Override
+                    public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+                        main.post(() -> evaluateExternalAudio(false));
+                    }
+                };
+                audioManager.registerAudioPlaybackCallback(audioPlaybackCallback, main);
+            }
+
+            if (Build.VERSION.SDK_INT >= 31 && modeChangedListener == null) {
+                AudioManager.OnModeChangedListener listener = mode -> main.post(() -> evaluateExternalAudio(false));
+                modeChangedListener = listener;
+                audioManager.addOnModeChangedListener(main::post, listener);
+            }
+
+            if (audioInterruptionReceiver == null) {
+                audioInterruptionReceiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        if (intent == null) return;
+                        String act = intent.getAction();
+                        if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(act)) {
+                            main.post(() -> evaluateExternalAudio(true));
+                        } else if (AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED.equals(act)) {
+                            main.post(() -> evaluateExternalAudio(false));
+                        }
+                    }
+                };
+                IntentFilter filter = new IntentFilter();
+                filter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+                filter.addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED);
+                ContextCompat.registerReceiver(this, audioInterruptionReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopExternalAudioMonitoring() {
+        main.removeCallbacks(pollInterruptionEndTask);
+        main.removeCallbacks(resumeAfterSettleTask);
+        try {
+            if (audioManager != null && audioPlaybackCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioManager.unregisterAudioPlaybackCallback(audioPlaybackCallback);
+            }
+        } catch (Throwable ignored) {}
+        audioPlaybackCallback = null;
+        try {
+            if (audioManager != null && modeChangedListener != null && Build.VERSION.SDK_INT >= 31) {
+                audioManager.removeOnModeChangedListener((AudioManager.OnModeChangedListener) modeChangedListener);
+            }
+        } catch (Throwable ignored) {}
+        modeChangedListener = null;
+        try {
+            if (audioInterruptionReceiver != null) {
+                unregisterReceiver(audioInterruptionReceiver);
+            }
+        } catch (Throwable ignored) {}
+        audioInterruptionReceiver = null;
     }
 
     private static JSONObject obj(String k, Object v) {
@@ -1323,6 +1541,7 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         SpotifreeWebView.sync();
         exitForeground();
         main.removeCallbacks(releaseLocks);
+        stopExternalAudioMonitoring();
         releaseLocksNow();
         if (current == this) current = null;
         SpotifreeWidget.update(this); // the widget's buttons open the app again
