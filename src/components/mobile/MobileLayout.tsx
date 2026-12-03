@@ -729,6 +729,7 @@ export const MobileLayout: React.FC = () => {
     <div
       className="h-[100dvh] w-screen flex flex-col bg-[#121212] text-white overflow-hidden font-['SpotifyMixUI'] select-none relative"
     >
+      {mobileTab !== 'playlist' && <div className="sf-ios-pwa-top-cap" aria-hidden="true" />}
       {/* Scrollable Center Content */}
       <div
         ref={mobileScrollRef}
@@ -790,11 +791,11 @@ export const MobileLayout: React.FC = () => {
 
         {/* TAB 1: HOME */}
         <div className={mobileTab === 'home' && !seeAllShelf ? 'min-h-full transition-colors duration-500 spf-tab-fade relative bg-[#121212]' : 'hidden'}>
-            {/* Ambient Parallax Gradient Background (Subtle dark tint matching Spotify Real Photo 1) */}
+            {/* Ambient Parallax Gradient Background (starts below status bar so top edge stays uniform #121212) */}
             <div
               className="pointer-events-none absolute inset-x-0 top-0 h-[300px] transition-colors duration-700 z-0 will-change-transform"
               style={{
-                background: `linear-gradient(180deg, ${lastVibrantColor}24 0%, rgba(18, 18, 18, 0.96) 200px, #121212 100%)`,
+                background: `linear-gradient(180deg, #121212 0px, #121212 calc(var(--sat) + 4px), ${lastVibrantColor}20 calc(var(--sat) + 44px), rgba(18, 18, 18, 0.96) 220px, #121212 100%)`,
                 transform: `translate3d(0, ${-Math.min(scrollOffset * 0.45, 120)}px, 0)`,
               }}
             />
