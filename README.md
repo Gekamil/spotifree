@@ -17,6 +17,7 @@ Modo DJ, karaoke, escucha sin conexión y sesiones compartidas.
 [![Build APK](https://img.shields.io/github/actions/workflow/status/Gekamil/spotifree/android-apk.yml?branch=main&style=flat-square&label=build%20apk&labelColor=181818)](https://github.com/Gekamil/spotifree/actions/workflows/android-apk.yml)
 [![Último commit](https://img.shields.io/github/last-commit/Gekamil/spotifree?style=flat-square&label=último%20commit&labelColor=181818&color=2a2a2a)](https://github.com/Gekamil/spotifree/commits/main)
 [![Stars](https://img.shields.io/github/stars/Gekamil/spotifree?style=flat-square&labelColor=181818&color=2a2a2a)](https://github.com/Gekamil/spotifree/stargazers)
+[![Licencia: AGPL v3](https://img.shields.io/badge/licencia-AGPL--3.0-1ED760?style=flat-square&labelColor=181818)](./LICENSE)
 
 <br />
 
@@ -275,6 +276,18 @@ spotifree/
 - **Versiones conservadas:** cada APK queda archivado en [Releases](https://github.com/Gekamil/spotifree/releases).
 
 [Historial completo de versiones](./src/data/changelog.ts)
+
+<br />
+
+## Licencia y autoría
+
+Copyright (C) 2026 Jorge ([Gekamil](https://github.com/Gekamil/spotifree)).
+
+Este proyecto es software libre bajo licencia **[GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)**:
+
+- **Código abierto con copyleft estricto:** puedes estudiar, modificar y distribuir el código manteniendo intactos los avisos de copyright y este archivo [NOTICE](./NOTICE).
+- **Obligación en web y forks:** cualquier versión modificada —incluida una desplegada en servidor/web pública sin distribuir instaladores— debe publicar íntegro su código fuente bajo la misma licencia `AGPL-3.0` y acreditar al autor original.
+- **Marca y firma oficial:** el nombre del proyecto, los iconos propios y la firma criptográfica de los lanzamientos oficiales permanecen reservados y no autorizan suplantar la aplicación original.
 
 <br />
 

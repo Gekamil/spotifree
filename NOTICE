@@ -1,0 +1,28 @@
+Spotifree
+Copyright (C) 2026 Jorge (Gekamil) <https://github.com/Gekamil/spotifree>
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+See LICENSE in the repository root for the full license text
+(SPDX-License-Identifier: AGPL-3.0-only).
+
+Attribution and Network Interaction Requirement (AGPL-3.0 Section 13):
+1. All copies, forks, compiled APKs, and modified web deployments must
+   retain original copyright notices, attribution to the original
+   author/repository, and this NOTICE file.
+2. Anyone operating a modified version over a computer network (such as
+   hosting a web instance or backend) must prominently offer access to
+   the Corresponding Source of the modified version under AGPL-3.0.
+
+Brand and Signing Reservation:
+- Trademarks, custom branding assets, and the official release signing
+  keys belong to the original author and are not granted for publishing
+  impersonating apps or misleading official releases.
