@@ -36,7 +36,7 @@ test('Strict Zero-Emoji Rule across iOS edge-to-edge layout files and 1.8 change
   assert.equal(v18Block.match(emojiRegex), null, 'Found forbidden emoji in 1.8 changelog section');
 });
 
-test('iOS PWA uses black-translucent with seamless solid #121212 top cap (no gradient mismatch) and keeps Android intact', () => {
+test('iOS PWA uses black-translucent with #000000 top blackout cap and 24px blur clearance while keeping Android intact', () => {
   const html = readSrc('index.html');
   assert.ok(
     html.includes('name="apple-mobile-web-app-status-bar-style" content="black-translucent"') &&
@@ -50,10 +50,10 @@ test('iOS PWA uses black-translucent with seamless solid #121212 top cap (no gra
   assert.ok(css.includes('background-color: #121212;'), 'index.css html/body should match #121212 surface');
   assert.ok(
     css.includes('html.sf-ios-pwa') &&
-      css.includes('--ios-pwa-clearance: 10px;') &&
+      css.includes('--ios-pwa-clearance: 24px;') &&
       css.includes('.sf-ios-pwa-top-cap') &&
-      css.includes('background-color: #121212;'),
-    'index.css must use a compact solid #121212 top cap without dark black gradient mismatch'
+      css.includes('#000000'),
+    'index.css must mask Safari top blur with the #000000 top cap and 24px clearance'
   );
 });
 
