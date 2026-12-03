@@ -11,14 +11,26 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '1.9',
+    date: '3 de diciembre, 2026',
+    title: 'Spotifree 1.9: Portadas Radio con color dinamico y texto ampliado, Inicio sin playlists ni fotos repetidas, Pop personalizado y algoritmos diarios de YouTube y Spotify',
+    isLatest: true,
+    highlights: [
+      'Portadas estilo Radio con color propio y tipografia ampliada: cada lista inspirada o mix de artista genera su propio fondo de color con contraste optimizado segun la playlist y muestra el titulo inferior a mayor tamano para leerlo de un vistazo.',
+      'Inicio sin playlists ni portadas repetidas: eliminada la duplicacion de listas entre secciones al hacer scroll (incluyendo playlists inspiradas en tu biblioteca) y asignacion de fotografias distintas por categoria para evitar repetir las mismas imagenes.',
+      'Motor diario multi-algoritmo y fin del Pop identico: cada cuenta recibe mixes de Pop, genero y epoca unicos al dia junto a nuevas listas creadas con cadenas seguidas de YouTube Music, extracciones en vivo de Spotify, capsula de descubrimiento y modos por momento del dia.',
+      'Portadas rotativas diarias con nuevos disenos: plantillas Editorial, Duotone, Radio, Banner, Collage y Vinilo que rotan por usuario y dia.',
+    ],
+  },
   {
     version: '1.8',
     date: '30 de noviembre, 2026',
     title: 'Spotifree 1.8: Perfiles de artistas con giras y scroll horizontal, badge explicito [E], catalogo completo de 38 categorias, modo invitado internacional y reproduccion continua en segundo plano',
-    isLatest: true,
+    isLatest: false,
     highlights: [
       'Sistema diario multi-algoritmo de playlists y portadas dinamicas: eliminadas las listas Pop identicas para todos los usuarios; cada cuenta recibe selecciones Pop y por genero personalizadas al dia con rotacion de portadas (Editorial, Duotone, Banner, Collage y Badge) y nuevas playlists diarias creadas con cadenas de recomendaciones seguidas de YouTube, extracciones en vivo de Spotify, capsula de descubrimiento, puentes entre artistas y modos por momento del dia.',
       'Preservacion fiable de playlists en Tu biblioteca en Android (APK): corregida la desaparicion de listas un segundo despues de abrir la biblioteca en instalaciones nuevas cuando conviven la sesion de Spotify y la sincronizacion en la nube de Spotifree, conservando listas de sesion, cache local y cuenta sin sobrescribir la biblioteca con snapshots parciales ni tokens caducados.',
