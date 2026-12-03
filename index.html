@@ -9,10 +9,23 @@
     <meta name="theme-color" content="#121212" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="Spotifree" />
     <meta name="application-name" content="Spotifree" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta id="app-viewport" name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <script>
+      (function() {
+        try {
+          var ua = navigator.userAgent || '';
+          var isApple = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          var isCap = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+          if (isApple && !isCap) {
+            var vp = document.getElementById('app-viewport');
+            if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>Spotifree</title>
     <script>
       (function() {
@@ -81,17 +94,7 @@
       (function () {
         try {
           var cap = window.Capacitor;
-          var isNative = Boolean(cap && cap.isNativePlatform && cap.isNativePlatform());
-          if (isNative) {
-            document.documentElement.classList.add('sf-native');
-          } else {
-            var uaStr = navigator.userAgent || '';
-            var isAppleTouch = /iPhone|iPad|iPod/i.test(uaStr) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-            var isStandalone = Boolean(window.navigator && window.navigator.standalone) || Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-            if (isAppleTouch && isStandalone) {
-              document.documentElement.classList.add('sf-ios-pwa');
-            }
-          }
+          if (cap && cap.isNativePlatform && cap.isNativePlatform()) document.documentElement.classList.add('sf-native');
         } catch (e) {}
         window.__sfSplashStart = Date.now();
         // Never leave it up: if the app does not call it, it goes away after 8 s
@@ -117,7 +120,6 @@
   </head>
   <body class="bg-[#121212] text-spotify-textBase select-none overflow-hidden m-0 p-0 antialiased font-sans overscroll-none touch-manipulation">
     <div id="sf-splash" aria-hidden="true"><div class="sf-logo"><img src="/icon-192.png" alt="" width="104" height="104" /></div><div class="sf-bars"><i></i><i></i><i></i><i></i></div></div>
-    <div class="sf-ios-pwa-top-cap" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

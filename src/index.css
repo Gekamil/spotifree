@@ -47,38 +47,10 @@
 
   :root {
     /* In the APK, Capacitor also injects --safe-area-inset-* (WebViews where env() is 0) */
-    --sat-raw: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
-    --ios-pwa-clearance: 0px;
-    --sat: calc(var(--sat-raw) + var(--ios-pwa-clearance));
+    --sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
     --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
     --sal: env(safe-area-inset-left, 0px);
     --sar: env(safe-area-inset-right, 0px);
-  }
-
-  html.sf-ios-pwa {
-    --ios-pwa-clearance: 10px;
-  }
-
-  .sf-ios-pwa-top-cap {
-    display: none;
-  }
-
-  html.sf-ios-pwa .sf-ios-pwa-top-cap {
-    display: block;
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: calc(var(--sat-raw) + 14px);
-    z-index: 45;
-    pointer-events: none;
-    background: linear-gradient(
-      180deg,
-      #000000 0%,
-      #000000 calc(var(--sat-raw) + 4px),
-      rgba(0, 0, 0, 0.7) calc(var(--sat-raw) + 9px),
-      rgba(0, 0, 0, 0) 100%
-    );
   }
 
   html, body, #root {

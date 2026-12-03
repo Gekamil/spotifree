@@ -36,21 +36,25 @@ test('Strict Zero-Emoji Rule across iOS edge-to-edge layout files and 1.8 change
   assert.equal(v18Block.match(emojiRegex), null, 'Found forbidden emoji in 1.8 changelog section');
 });
 
-test('iOS PWA status bar uses edge-to-edge black-translucent mode, top blackout cap, and unified #121212 surface', () => {
+test('iOS PWA uses status-bar black without viewport-fit=cover on iOS while keeping viewport-fit=cover intact for Android/desktop', () => {
   const html = readSrc('index.html');
   assert.ok(
-    html.includes('content="black-translucent"') && html.includes('viewport-fit=cover'),
-    'index.html must use apple-mobile-web-app-status-bar-style="black-translucent" with viewport-fit=cover'
+    html.includes('name="apple-mobile-web-app-status-bar-style" content="black"'),
+    'index.html must use apple-mobile-web-app-status-bar-style="black"'
   );
-  assert.ok(html.includes('sf-ios-pwa'), 'index.html should tag iOS standalone PWAs cleanly with sf-ios-pwa');
-  assert.ok(html.includes('sf-ios-pwa-top-cap'), 'index.html should mount sf-ios-pwa-top-cap');
+  assert.ok(
+    html.includes('id="app-viewport"') &&
+      html.includes('viewport-fit=cover') &&
+      html.includes('if (isApple && !isCap)'),
+    'index.html must keep viewport-fit=cover by default for Android/desktop and omit it only on non-native iOS'
+  );
   assert.ok(html.includes('bg-[#121212]'), 'body class should match #121212 dark surface');
 
   const css = readSrc('src/index.css');
   assert.ok(css.includes('background-color: #121212;'), 'index.css html/body should match #121212 surface');
   assert.ok(
-    css.includes('html.sf-ios-pwa') && css.includes('--ios-pwa-clearance: 10px;') && css.includes('.sf-ios-pwa-top-cap'),
-    'index.css must reserve compact top blur clearance and style .sf-ios-pwa-top-cap for iOS PWA standalone mode'
+    css.includes('--sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));'),
+    'index.css must keep --sat clean for Capacitor Android and fallback iOS insets'
   );
 });
 
