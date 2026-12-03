@@ -36,11 +36,11 @@ test('Strict Zero-Emoji Rule across iOS edge-to-edge layout files and 1.8 change
   assert.equal(v18Block.match(emojiRegex), null, 'Found forbidden emoji in 1.8 changelog section');
 });
 
-test('iOS PWA status bar avoids translucent blur scrim and unifies #121212 surface', () => {
+test('iOS PWA status bar uses edge-to-edge black-translucent mode and unified #121212 surface', () => {
   const html = readSrc('index.html');
   assert.ok(
-    html.includes('content="black"') && !html.includes('content="black-translucent"'),
-    'index.html must use apple-mobile-web-app-status-bar-style="black" instead of black-translucent'
+    html.includes('content="black-translucent"') && html.includes('viewport-fit=cover'),
+    'index.html must use apple-mobile-web-app-status-bar-style="black-translucent" with viewport-fit=cover so there is no solid black bar above the iOS gradient'
   );
   assert.ok(html.includes('bg-[#121212]'), 'body class should match #121212 dark surface');
 

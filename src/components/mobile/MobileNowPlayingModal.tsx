@@ -614,7 +614,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
           />
         )}
         {/* Authentic Spotify gradient overlay for pristine legibility of text and controls */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/20 to-black/85 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/15 to-black/85 pointer-events-none" />
       </div>
 
       {/* Top Header */}
