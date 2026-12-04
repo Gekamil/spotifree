@@ -193,13 +193,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
   const handleAddTrackToSpecificPlaylist = (targetPlId: string) => {
     if (!targetTrack) return;
     const user = useSpotifyDataStore.getState().user;
-    saveCustomTrackToStorage(targetPlId, false, targetTrack, user?.id);
+    const stampedTrack = { ...targetTrack, added_at: new Date().toISOString() };
+    saveCustomTrackToStorage(targetPlId, false, stampedTrack, user?.id);
 
     const pl = playlists.find((p) => p.id === targetPlId);
     if (pl) {
       const items = pl.tracks?.items || [];
       if (!items.some((t) => t.id === targetTrack.id)) {
-        const updated = [...items, { ...targetTrack, added_at: 'Hoy' }];
+        const updated = [...items, stampedTrack];
         const updatedPl = {
           ...pl,
           tracks: { total: updated.length, items: updated },

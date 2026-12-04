@@ -61,7 +61,7 @@ function parseEmbedHtml(html, cleanId) {
       },
       duration_ms: t.duration || 180000,
       preview_url: t.audioPreview?.url || null,
-      added_at: 'Reciente',
+      added_at: t.addedAt?.isoString || t.added_at || 'Reciente',
     };
   });
 
@@ -158,7 +158,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
             },
             duration_ms: (t.duration || 180) * 1000,
             preview_url: null,
-            added_at: 'Hoy',
+            added_at: new Date().toISOString(),
           }));
 
           const resolvedChart = {
@@ -536,7 +536,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
               },
               duration_ms: tr.duration_ms || 180000,
               preview_url: tr.preview_url || null,
-              added_at: it.added_at ? new Date(it.added_at).toLocaleDateString('es-ES') : 'Reciente',
+              added_at: it.added_at || 'Reciente',
             };
           });
 
@@ -672,7 +672,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
                   images: [{ url: coverUrl }],
                 },
                 duration_ms: tr.trackDuration?.totalMilliseconds || tr.duration_ms || 180000,
-                added_at: it.addedAt?.isoString ? new Date(it.addedAt.isoString).toLocaleDateString('es-ES') : 'Reciente',
+                added_at: it.addedAt?.isoString || 'Reciente',
               };
             });
 
@@ -836,7 +836,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
                 },
                 duration_ms: tr.trackDuration?.totalMilliseconds || tr.duration_ms || 180000,
                 preview_url: tr.preview_url || null,
-                added_at: c.addedAt?.isoString ? new Date(c.addedAt.isoString).toLocaleDateString('es-ES') : 'Reciente',
+                added_at: c.addedAt?.isoString || 'Reciente',
               };
             });
 
@@ -933,7 +933,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
                   },
                   duration_ms: tr.duration_ms || 180000,
                   preview_url: tr.preview_url || null,
-                  added_at: it.added_at ? new Date(it.added_at).toLocaleDateString('es-ES') : 'Reciente',
+                  added_at: it.added_at || 'Reciente',
                 };
               })
               .filter(Boolean);

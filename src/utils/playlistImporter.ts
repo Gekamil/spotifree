@@ -289,13 +289,18 @@ export async function importExternalPlaylist(
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
       onProgress?.(0, 100);
+      const importNowIso = new Date().toISOString();
+      const resolveImportedDate = (raw?: string | null) =>
+        raw && raw !== 'Reciente' && raw !== 'Hoy' && raw !== 'Popular' && raw !== 'Recomendada'
+          ? raw
+          : importNowIso;
       const res = await fetch(`/api/playlist?id=${encodeURIComponent(playlistId)}&refresh=1`, { headers });
       if (res.ok) {
         const data = await res.json();
         let allTracks: Track[] = (data.tracks?.items || []).map((t: Track) => ({
           ...t,
           added_by: userName,
-          added_at: 'Hoy',
+          added_at: resolveImportedDate(t.added_at),
         }));
         const total = data.tracks?.total || allTracks.length;
         onProgress?.(allTracks.length, total);
@@ -314,7 +319,7 @@ export async function importExternalPlaylist(
             const newItems: Track[] = (pageData.tracks?.items || []).map((t: Track) => ({
               ...t,
               added_by: userName,
-              added_at: 'Hoy',
+              added_at: resolveImportedDate(t.added_at),
             }));
             if (!newItems.length) {
               consecutiveEmpty++;
@@ -382,6 +387,7 @@ export async function importExternalPlaylist(
       const cover = data.image || FALLBACK_COVER;
       const { tracks, matched } = await matchAll(songs, cover, onProgress);
       const from = SOURCE_NAME[data.source] || 'otra app';
+      const externalNowIso = new Date().toISOString();
       const pl: Playlist = {
         id: `imported-${data.source}-${Date.now().toString(36)}`,
         name: data.name || `Playlist de ${from}`,
@@ -391,7 +397,7 @@ export async function importExternalPlaylist(
         is_custom: true,
         sourceUrl: data.sourceUrl || input,
         ...(data.scPlaylistId ? { scPlaylistId: data.scPlaylistId } : {}),
-        tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: 'Hoy' })) },
+        tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: t.added_at && t.added_at !== 'Hoy' ? t.added_at : externalNowIso })) },
       } as any;
       finish(pl, userId, userName);
       return { success: true, playlist: pl, matched, total: songs.length };
@@ -412,6 +418,7 @@ export async function importExternalPlaylist(
         return { title: (parts[0] || line).trim(), artist: (parts[1] || '').trim() };
       });
       const { tracks, matched } = await matchAll(songs, FALLBACK_COVER, onProgress);
+      const customImportIso = new Date().toISOString();
       const pl: Playlist = {
         id: `imported-custom-${Date.now()}`,
         name: lines.length === 1 ? lines[0] : `Mix importado (${tracks.length} temas)`,
@@ -419,7 +426,7 @@ export async function importExternalPlaylist(
         images: [{ url: tracks[0]?.album?.images?.[0]?.url || FALLBACK_COVER }],
         owner: { display_name: userName, id: userId },
         is_custom: true,
-        tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: 'Hoy' })) },
+        tracks: { total: tracks.length, items: tracks.map((t) => ({ ...t, added_by: userName, added_at: customImportIso })) },
       } as any;
       finish(pl, userId, userName);
       return { success: true, playlist: pl, matched, total: songs.length };

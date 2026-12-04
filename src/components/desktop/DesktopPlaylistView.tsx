@@ -21,7 +21,7 @@ import { showGlobalToast } from '../../utils/globalToast';
 import { isFollowingArtist, toggleFollowArtist } from '../../utils/artistFollow';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
-import { formatDuration, stripHtml } from '../../utils/formatters';
+import { formatDuration, stripHtml, formatAddedAt, parseAddedAtTimestamp, backfillAddedAtFromRemote } from '../../utils/formatters';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
 import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById, saveSharedPlaylist } from '../../utils/userStorage';
 import { importExternalPlaylist } from '../../utils/playlistImporter';
@@ -89,25 +89,6 @@ import { PLAYLIST_SORTS, loadPlaylistSort, savePlaylistSort, sortPlaylistTracks,
 import { AddedByAvatar, SharedMembersRow, useSharedCode, useSharedMembers } from '../common/SharedPlaylistBits';
 import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { ArtistTourSection } from '../common/ArtistTourSection';
-
-/** "Fecha en la que se añadió" like Spotify: "hace 3 días" when recent, "12 mar 2024" otherwise */
-function formatAddedAt(v?: string | null): string {
-  const t = Date.parse(String(v || ''));
-  if (!Number.isFinite(t)) return '';
-  const diff = Date.now() - t;
-  const min = Math.floor(diff / 60000);
-  if (min < 1) return 'ahora';
-  if (min < 60) return `hace ${min} min`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `hace ${h} ${h === 1 ? 'hora' : 'horas'}`;
-  const d = Math.floor(h / 24);
-  if (d < 7) return `hace ${d} ${d === 1 ? 'día' : 'días'}`;
-  if (d < 28) {
-    const w = Math.floor(d / 7);
-    return `hace ${w} ${w === 1 ? 'semana' : 'semanas'}`;
-  }
-  return new Date(t).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
-}
 
 /** A column title of the song table: click to sort by it (again to reverse) */
 const SortHeader: React.FC<{ label: React.ReactNode; title?: string; active: boolean; desc: boolean; onClick: () => void }> = ({ label, title, active, desc, onClick }) => (
@@ -956,7 +937,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
     const newTrack: Track = {
       ...track,
-      added_at: 'Hoy',
+      added_at: new Date().toISOString(),
     };
 
     const updated = [...dynamicTracks, newTrack];
@@ -1372,8 +1353,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         return;
       }
 
-      // Skip remote refresh if an imported Spotify playlist already has all its songs loaded
-      if (isImportedSpotify && mapped.length > 0 && mapped.length >= (playlist.tracks?.total || 0)) {
+      // Skip remote refresh if an imported Spotify playlist already has all its songs AND valid dates loaded
+      const hasMissingDates = mapped.some((t) => parseAddedAtTimestamp(t.added_at) === null || t.added_at === 'Hoy');
+      if (isImportedSpotify && mapped.length > 0 && mapped.length >= (playlist.tracks?.total || 0) && !hasMissingDates) {
         setLoading(false);
         return;
       }
@@ -1414,11 +1396,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             };
             const filteredDataItems = (data.tracks?.items || []).filter(isNotRemoved);
 
-            // Merge with current custom tracks to preserve user additions
+            // Merge with current custom tracks to preserve user additions & backfill missing dates from Spotify
             const currentCustom = getSavedCustomTracks(playlist.id, isLikedInitially, user?.id);
             const customIds = new Set(currentCustom.map((t) => (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim()));
             const combinedTracks = deduplicateTracks([
-              ...currentCustom.filter(isNotRemoved),
+              ...backfillAddedAtFromRemote(currentCustom.filter(isNotRemoved), filteredDataItems),
               ...filteredDataItems.filter((t: Track) => {
                 const c = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
                 return !customIds.has(c) && isNotRemoved(t);
@@ -1514,7 +1496,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         const customIds = new Set(currentCustom.map((t) => (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim()));
         const filtered = (data.tracks.items || []).filter(isNotRemoved);
         const merged = deduplicateTracks([
-          ...currentCustom.filter(isNotRemoved),
+          ...backfillAddedAtFromRemote(currentCustom.filter(isNotRemoved), filtered),
           ...filtered.filter((t: Track) => {
             const c = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
             return !customIds.has(c) && isNotRemoved(t);

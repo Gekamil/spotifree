@@ -81,3 +81,91 @@ export const toThumbnailImage = (url: string | null | undefined, size: 64 | 150 
   }
   return cleaned;
 };
+
+const ES_MONTH_INDEX: Record<string, number> = {
+  ene: 0, feb: 1, mar: 2, abr: 3, may: 4, jun: 5,
+  jul: 6, ago: 7, sep: 8, sept: 8, oct: 9, nov: 10, dic: 11,
+};
+
+/**
+ * Parses ISO dates, legacy Spanish slash dates ("12/8/2025"), and localized Spotify dates ("12 ago 2025").
+ */
+export function parseAddedAtTimestamp(v?: string | null): number | null {
+  const raw = String(v || '').trim();
+  if (!raw || raw === 'Reciente' || raw === 'Popular' || raw === 'Recomendada') return null;
+  if (/^(hoy|ahora)$/i.test(raw)) return Date.now();
+
+  // Spanish DD/MM/YYYY produced previously by toLocaleDateString('es-ES')
+  const slashMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const day = Number(slashMatch[1]);
+    const month = Number(slashMatch[2]);
+    const year = Number(slashMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return new Date(year, month - 1, day, 12, 0, 0).getTime();
+    }
+  }
+
+  // Localized Spanish date like "12 ago 2025" or "29 abr. 2025"
+  const textMatch = raw.toLowerCase().match(/^(\d{1,2})\s+([a-záéíóú]+)\.?\s+(\d{4})$/);
+  if (textMatch) {
+    const day = Number(textMatch[1]);
+    const mon = ES_MONTH_INDEX[textMatch[2]];
+    const year = Number(textMatch[3]);
+    if (mon !== undefined && day >= 1 && day <= 31) {
+      return new Date(year, mon, day, 12, 0, 0).getTime();
+    }
+  }
+
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Formats "Fecha en la que se añadió" matching Spotify ("ahora", "hace X días", "12 ago 2025").
+ */
+export function formatAddedAt(v?: string | null): string {
+  const raw = String(v || '').trim();
+  if (!raw || raw === 'Reciente' || raw === 'Popular' || raw === 'Recomendada') return '';
+  if (/^hoy$/i.test(raw)) return 'hoy';
+  if (/^hace\s+\d+/i.test(raw)) return raw;
+
+  const t = parseAddedAtTimestamp(raw);
+  if (t === null) return '';
+
+  const diff = Math.max(0, Date.now() - t);
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return 'ahora';
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `hace ${h} ${h === 1 ? 'hora' : 'horas'}`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `hace ${d} ${d === 1 ? 'día' : 'días'}`;
+  if (d < 28) {
+    const w = Math.floor(d / 7);
+    return `hace ${w} ${w === 1 ? 'semana' : 'semanas'}`;
+  }
+  return new Date(t).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '');
+}
+
+/** Backfills missing/'Hoy'/'Reciente' added_at timestamps on local tracks using remote Spotify track dates. */
+export function backfillAddedAtFromRemote<T extends { id?: string; added_at?: string }>(
+  customTracks: T[],
+  remoteTracks: T[]
+): T[] {
+  const remoteDateByCleanId = new Map<string, string>();
+  for (const rt of remoteTracks) {
+    const rc = (rt.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    if (rc && rt.added_at && rt.added_at !== 'Reciente' && rt.added_at !== 'Hoy') {
+      remoteDateByCleanId.set(rc, rt.added_at);
+    }
+  }
+  if (remoteDateByCleanId.size === 0) return customTracks;
+  return customTracks.map((t) => {
+    const hasReal = Boolean(t.added_at && t.added_at !== 'Hoy' && t.added_at !== 'Reciente');
+    if (hasReal) return t;
+    const c = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    const backfilled = remoteDateByCleanId.get(c);
+    return backfilled ? { ...t, added_at: backfilled } : t;
+  });
+}

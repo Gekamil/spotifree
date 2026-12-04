@@ -55,7 +55,7 @@ export async function fetchPlaylistDetails(id: string, options?: { refresh?: boo
                   },
                   duration_ms: tr.duration_ms || 180000,
                   preview_url: tr.preview_url || null,
-                  added_at: it.added_at ? new Date(it.added_at).toLocaleDateString('es-ES') : 'Reciente',
+                  added_at: it.added_at || it.addedAt?.isoString || 'Reciente',
                 };
               })
               .filter(Boolean) as Track[];
@@ -77,7 +77,7 @@ export async function fetchPlaylistDetails(id: string, options?: { refresh?: boo
                   },
                   duration_ms: tr.duration_ms || 180000,
                   preview_url: tr.preview_url || null,
-                  added_at: it.added_at ? new Date(it.added_at).toLocaleDateString('es-ES') : 'Reciente',
+                  added_at: it.added_at || it.addedAt?.isoString || 'Reciente',
                 };
               })
               .filter(Boolean) as Track[];

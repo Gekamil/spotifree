@@ -113,14 +113,15 @@ export const AddToPlaylistModal: React.FC = () => {
     // 2. Commit Playlists changes
     selectedPlaylistIds.forEach((plId) => {
       if (!initialPlaylistIds.has(plId)) {
-        saveCustomTrackToStorage(plId, false, track, user?.id);
+        const stampedTrack = { ...track, added_at: new Date().toISOString() };
+        saveCustomTrackToStorage(plId, false, stampedTrack, user?.id);
 
         const store = useSpotifyDataStore.getState();
         const currentPl = store.playlists.find((p) => p.id === plId);
         if (currentPl) {
           const existing = currentPl.tracks?.items || [];
           if (!existing.some((t) => t.id === track.id)) {
-            const updated = [...existing, { ...track, added_at: new Date().toISOString() }];
+            const updated = [...existing, stampedTrack];
             useSpotifyDataStore.getState().updatePlaylist(plId, {
               tracks: { total: updated.length, items: updated },
             });
@@ -139,7 +140,7 @@ export const AddToPlaylistModal: React.FC = () => {
   const handleCreateNewPlaylist = () => {
     if (!track) return;
     const finalName = newPlaylistTitle.trim() || `Mi playlist nº ${userPlaylists.length + 1}`;
-    const trackWithDate = { ...track, added_at: track.added_at || 'Hoy' };
+    const trackWithDate = { ...track, added_at: new Date().toISOString() };
     commitPendingSelections();
     const newPl = useSpotifyDataStore.getState().createPlaylist(finalName, [trackWithDate]);
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Track } from '../../types/spotify';
 import { MobileSheet } from './MobileSheet';
+import { parseAddedAtTimestamp } from '../../utils/formatters';
 
 /** How a playlist is shown (Spotify's "Ordenar"): only the view, the playlist itself doesn't change */
 export type PlaylistSortKey = 'custom' | 'title' | 'artist' | 'album' | 'added' | 'duration';
@@ -34,8 +35,8 @@ export function savePlaylistSort(playlistId: string, key: PlaylistSortKey) {
 
 const collator = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
 const addedTime = (t: Track, i: number) => {
-  const v = Date.parse(String(t.added_at || ''));
-  return Number.isFinite(v) ? v : i; // songs without a date keep their place (later = newer)
+  const v = parseAddedAtTimestamp(t.added_at);
+  return v !== null ? v : i; // songs without a date keep their place (later = newer)
 };
 
 /** The songs in the chosen order (custom = as saved) */

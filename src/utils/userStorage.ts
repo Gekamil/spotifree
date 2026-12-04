@@ -221,9 +221,13 @@ export function saveCustomLikedSong(track: Track, userId?: string, currentTracks
     const exists = current.some(
       (t) => t.id === track.id || (t.name === track.name && t.artists[0]?.name === track.artists[0]?.name)
     );
+    const normalizedDate =
+      track.added_at && track.added_at !== 'Hoy' && track.added_at !== 'Reciente'
+        ? track.added_at
+        : new Date().toISOString();
     const trackWithDate: Track = {
       ...track,
-      added_at: track.added_at || 'Hoy',
+      added_at: normalizedDate,
     };
     const updated = exists ? current : [trackWithDate, ...current];
     window.localStorage.setItem(key, JSON.stringify(updated));
@@ -469,7 +473,11 @@ export function saveCustomTrackToStorage(
       }
     }
 
-    const trackWithDate: Track = { ...track, added_at: track.added_at || 'Hoy' };
+    const normalizedDate =
+      track.added_at && track.added_at !== 'Hoy' && track.added_at !== 'Reciente'
+        ? track.added_at
+        : new Date().toISOString();
+    const trackWithDate: Track = { ...track, added_at: normalizedDate };
     const exists = baseList.some(
       (t) => t.id === track.id || (t.name === track.name && t.artists[0]?.name === track.artists[0]?.name)
     );
