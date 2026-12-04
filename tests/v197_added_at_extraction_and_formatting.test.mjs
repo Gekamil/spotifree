@@ -109,4 +109,7 @@ test('Extraction & playlist importers preserve real added_at instead of mangling
   const importer = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'playlistImporter.ts'), 'utf8');
   assert.ok(importer.includes('resolveImportedDate'), 'playlistImporter.ts must keep extracted Spotify added_at dates');
   assert.ok(importer.includes('new Date().toISOString()'), 'playlistImporter.ts must stamp ISO timestamps instead of Hoy');
+
+  const desktop = fs.readFileSync(path.join(ROOT, 'src', 'components', 'desktop', 'DesktopPlaylistView.tsx'), 'utf8');
+  assert.ok(desktop.includes('h-[232px] pointer-events-none z-0'), 'DesktopPlaylistView must render seamless 232px lower gradient wash behind Action Bar');
 });

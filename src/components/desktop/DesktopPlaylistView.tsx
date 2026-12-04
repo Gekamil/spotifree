@@ -2140,7 +2140,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           className="px-8 pt-8 pb-6 flex items-end gap-6 relative transition-colors duration-700 overflow-hidden"
           style={{
             backgroundColor: themeColor,
-            backgroundImage: 'linear-gradient(180deg, rgba(0, 0, 0, 0.15) 0%, rgba(18, 18, 18, 0.82) 70%, #121212 100%)',
+            backgroundImage: 'linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.5) 100%)',
             transition: 'background-color 1s cubic-bezier(0.2, 0, 0, 1)',
           }}
         >
@@ -2322,17 +2322,21 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         </div>
       )}
 
+      {/* Seamless Lower Gradient Wash + Action Bar & Table */}
+      <div className="relative">
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-[232px] pointer-events-none z-0 transition-colors duration-700"
+          style={{
+            backgroundColor: hasBanner ? '#121212' : themeColor,
+            backgroundImage: hasBanner
+              ? 'linear-gradient(180deg, rgba(18, 18, 18, 0.4) 0%, #121212 100%)'
+              : 'linear-gradient(180deg, rgba(18, 18, 18, 0.54) 0%, #121212 100%)',
+          }}
+        />
+
       {/* Action Bar */}
-      <div
-        className="px-8 pt-6 pb-2 flex flex-col gap-4 transition-colors duration-500 relative z-10"
-        style={
-          hasBanner
-            ? {
-                background: 'linear-gradient(180deg, rgba(18, 18, 18, 0.4) 0%, #121212 100%)',
-              }
-            : undefined
-        }
-      >
+      <div className="px-8 pt-6 pb-2 flex flex-col gap-4 transition-colors duration-500 relative z-10">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-5">
             {/* Play Button: Turntable Platter (Modo DJ) or Classic Big Green */}
@@ -2655,7 +2659,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       </div>
 
       {/* Track List Table */}
-      <div className="px-8">
+      <div className="px-8 relative z-10">
         {isArtist && (
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h2 className="text-2xl font-black text-white font-['SpotifyMixUITitle']">
@@ -3398,6 +3402,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         </div>
       </div>
       )}
+      </div>
 
       {/* Interactive DJ Transition Editor Modal (✦ Automática) */}
       {transitionModalPair && (
