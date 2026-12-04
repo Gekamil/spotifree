@@ -12,6 +12,7 @@ import { LoginModal } from './LoginModal';
 import { ImportLibraryModal } from '../modals/ImportLibraryModal';
 import { DesktopSettingsView } from './DesktopSettingsView';
 import { DesktopGuideView } from './DesktopGuideView';
+import { DesktopLicenseView } from './DesktopLicenseView';
 import { DesktopProfileView } from './DesktopProfileView';
 import { LocalFilesView } from '../common/LocalFilesView';
 import { LOCAL_FILES_PLAYLIST_ID } from '../../utils/localFiles';
@@ -32,9 +33,16 @@ export const DesktopLayout: React.FC = () => {
   const [selectedPlaylist, setSelectedPlaylist] = React.useState<Playlist | null>(null);
   const mainScrollRef = useRef<HTMLDivElement>(null);
 
+  // Reset main panel scroll to top on tab transitions (e.g. clicking Home footer links)
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeMainTab]);
+
   // Require login when navigating or switching tabs without an authenticated session
   useEffect(() => {
-    if (!isAuthenticated && activeMainTab !== 'home') {
+    if (!isAuthenticated && activeMainTab !== 'home' && activeMainTab !== 'license') {
       setActiveMainTab('home');
       setSelectedPlaylist(null);
       useUIStore.getState().openLoginModal();
@@ -309,6 +317,12 @@ export const DesktopLayout: React.FC = () => {
             {activeMainTab === 'guide' && (
               <div key="guide" className="spf-page-enter min-h-full">
                 <DesktopGuideView />
+              </div>
+            )}
+
+            {activeMainTab === 'license' && (
+              <div key="license" className="spf-page-enter min-h-full">
+                <DesktopLicenseView />
               </div>
             )}
 

@@ -7,6 +7,7 @@ import { useStatsStore } from '../../store/useStatsStore';
 import { regenerateSpotifreeMixesNow, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
 import { useUIStore } from '../../store/useUIStore';
 import { DesktopShelfCarousel } from './DesktopShelfCarousel';
+import { DesktopFooter } from './DesktopFooter';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
 import { InteractiveMusicWaves } from '../dj/InteractiveMusicWaves';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
@@ -569,7 +570,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
   return (
     <div
       ref={homeRootRef}
-      className="select-none min-h-full pb-20 relative bg-[#121212]"
+      className="select-none min-h-full pb-10 relative bg-[#121212]"
       style={{
         backgroundColor: activeBg,
         backgroundImage: 'linear-gradient(180deg, rgba(0, 0, 0, 0.52) 0%, rgba(18, 18, 18, 0.88) 240px, #121212 380px)',
@@ -840,6 +841,8 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
             </section>
           )
         )}
+
+        <DesktopFooter />
       </div>
     </div>
   );
