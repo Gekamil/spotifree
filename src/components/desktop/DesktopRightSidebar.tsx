@@ -358,6 +358,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
   // Real track credits & upcoming tour concerts state
   const [trackCredits, setTrackCredits] = useState<Array<{ name: string; roles: string; isMain?: boolean }>>([]);
   const [trackConcerts, setTrackConcerts] = useState<Array<{ id: string; dateIso: string; monthShort: string; dayNum: string; weekdayTime: string; city: string; country?: string; venue: string; artistsText: string; url: string }>>([]);
+  const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsModal, setInsightsModal] = useState<'none' | 'credits' | 'concerts'>('none');
 
   // Scroll state for NPV floating header (diffused vignette at top -> solid dark bar on scroll)
@@ -379,6 +380,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     let cancelled = false;
     setTrackCredits([]);
     setTrackConcerts([]);
+    setInsightsLoading(true);
     const params = new URLSearchParams({
       action: 'track-insights',
       artist: primary,
@@ -392,7 +394,10 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
         if (Array.isArray(data.credits)) setTrackCredits(data.credits);
         if (Array.isArray(data.concerts)) setTrackConcerts(data.concerts);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setInsightsLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -1165,43 +1170,61 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </div>
             </div>
 
-            {/* 5b. "De gira" (Real upcoming tour dates from Songkick when available) */}
-            {trackConcerts.length > 0 && (
+            {/* 5b. "De gira" (Real upcoming tour dates from Songkick, always cleanly surfaced) */}
+            {currentTrack && (!insightsLoading || trackConcerts.length > 0) && (
               <div className="rounded-xl p-4 bg-[#1f1f1f] space-y-3.5 shadow-lg">
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold text-[15px] text-white">De gira</h3>
-                  <button
-                    type="button"
-                    onClick={() => setInsightsModal('concerts')}
-                    className="text-xs font-semibold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
-                  >
-                    Mostrar todos
-                  </button>
+                  {trackConcerts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setInsightsModal('concerts')}
+                      className="text-xs font-semibold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                    >
+                      Mostrar todos
+                    </button>
+                  )}
                 </div>
 
-                <div className="space-y-3">
-                  {trackConcerts.slice(0, 2).map((ev) => (
+                {trackConcerts.length > 0 ? (
+                  <div className="space-y-3">
+                    {trackConcerts.slice(0, 2).map((ev) => (
+                      <a
+                        key={ev.id}
+                        href={ev.url || undefined}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-lg hover:bg-white/[0.07] transition-colors cursor-pointer group/tour"
+                      >
+                        <div className="w-12 h-12 rounded-md bg-[#282828] shrink-0 flex flex-col items-center justify-center leading-tight border border-white/5 shadow-sm">
+                          <span className="text-[11px] font-semibold text-white/85">{ev.monthShort}</span>
+                          <span className="text-[17px] font-black text-white -mt-0.5">{ev.dayNum}</span>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[14px] font-bold text-white truncate group-hover/tour:underline">{ev.city}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ev.artistsText}</p>
+                          <p className="text-xs text-[#b3b3b3] truncate">
+                            {ev.weekdayTime}{ev.venue ? ` • ${ev.venue}` : ''}
+                          </p>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-[#b3b3b3] leading-snug">
+                      Sin próximos conciertos anunciados de {primaryArtist}.
+                    </p>
                     <a
-                      key={ev.id}
-                      href={ev.url || undefined}
+                      href={`https://www.songkick.com/search?type=artists&query=${encodeURIComponent(primaryArtist)}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-lg hover:bg-white/[0.07] transition-colors cursor-pointer group/tour"
+                      className="text-xs font-bold text-white/85 hover:text-white hover:underline shrink-0 cursor-pointer"
                     >
-                      <div className="w-12 h-12 rounded-md bg-[#282828] shrink-0 flex flex-col items-center justify-center leading-tight border border-white/5 shadow-sm">
-                        <span className="text-[11px] font-semibold text-white/85">{ev.monthShort}</span>
-                        <span className="text-[17px] font-black text-white -mt-0.5">{ev.dayNum}</span>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[14px] font-bold text-white truncate group-hover/tour:underline">{ev.city}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ev.artistsText}</p>
-                        <p className="text-xs text-[#b3b3b3] truncate">
-                          {ev.weekdayTime}{ev.venue ? ` • ${ev.venue}` : ''}
-                        </p>
-                      </div>
+                      Buscar entradas
                     </a>
-                  ))}
-                </div>
+                  </div>
+                )}
               </div>
             )}
 

@@ -31,6 +31,7 @@ import { AIDJView } from '../dj/AIDJView';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
 import { InteractiveMusicWaves } from '../dj/InteractiveMusicWaves';
 import { useAIDJStore } from '../../services/aiDJService';
+import { recordRecentPlaylistUsage, RECENT_PLAYLISTS_UPDATED_EVENT, sortPlaylistsByRecentUsage } from '../../utils/recentPlaylists';
 import { aiDJVoiceService } from '../../services/aiDJVoiceService';
 import type { Playlist } from '../../types/spotify';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
@@ -556,8 +557,16 @@ export const MobileLayout: React.FC = () => {
     return withoutShortcuts(dedupeHomeShelves(list as any) as typeof list);
   }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, sfMixes, sfArtists, shortcuts, autoCoverVersion]);
 
+  const [, setRecentPlTick] = useState(0);
+  useEffect(() => {
+    const onRecentPl = () => setRecentPlTick((t) => t + 1);
+    window.addEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, onRecentPl);
+    return () => window.removeEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, onRecentPl);
+  }, []);
+
   const handleSelectPlaylistById = (id: string, customName?: string, customImage?: string) => {
     const cleanId = id.replace(/^spotify:(playlist|album):/, '').split('?')[0];
+    recordRecentPlaylistUsage(cleanId || id);
     if (isAIDJPlaylist({ id: cleanId, name: customName })) {
       aiDJVoiceService.unlockAudioForMobile();
       if (mobileScrollRef.current) {
@@ -1325,15 +1334,21 @@ export const MobileLayout: React.FC = () => {
                   return true;
                 });
 
+              const pinnedMobile = list.filter((p) => (p as any).is_pinned);
+              const unpinnedMobile = list.filter((p) => !(p as any).is_pinned);
               if (sortOrder === 'alfabetico') {
-                list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+                unpinnedMobile.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
               } else if (sortOrder === 'creador') {
-                list.sort((a, b) =>
+                unpinnedMobile.sort((a, b) =>
                   (a.owner?.display_name || '').localeCompare(b.owner?.display_name || '')
                 );
               } else if (sortOrder === 'anadidos') {
-                list.reverse();
+                unpinnedMobile.reverse();
+              } else {
+                const sortedRecent = sortPlaylistsByRecentUsage(unpinnedMobile);
+                unpinnedMobile.splice(0, unpinnedMobile.length, ...sortedRecent);
               }
+              list = [...pinnedMobile, ...unpinnedMobile];
 
               if (isGrid) {
                 return (

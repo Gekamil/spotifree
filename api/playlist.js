@@ -543,7 +543,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
           const result = {
             id: 'collection-tracks',
             name: 'Canciones que te gustan',
-            description: `${totalReported || tracks.length} canciones guardadas`,
+            description: '',
             type: 'playlist',
             images: [{ url: 'https://misc.scdn.co/liked-songs/liked-songs-640.jpg' }],
             owner: { display_name: 'Tú', id: 'me' },
@@ -679,7 +679,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
             const result = {
               id: 'collection-tracks',
               name: 'Canciones que te gustan',
-              description: `${tracks.length} canciones guardadas`,
+              description: '',
               type: 'playlist',
               images: [{ url: 'https://misc.scdn.co/liked-songs/liked-songs-640.jpg' }],
               owner: { display_name: 'Tú', id: 'me' },

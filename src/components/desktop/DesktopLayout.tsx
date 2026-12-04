@@ -23,6 +23,7 @@ import { useUIStore } from '../../store/useUIStore';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useSpotifreeMixes } from '../../services/spotifreeMixes';
 import { isAIDJPlaylist } from '../../utils/djIdentifiers';
+import { recordRecentPlaylistUsage } from '../../utils/recentPlaylists';
 
 export const DesktopLayout: React.FC = () => {
   const { activeMainTab, setActiveMainTab, activeRightSidebar, toggleRightSidebar } = useUIStore();
@@ -47,6 +48,7 @@ export const DesktopLayout: React.FC = () => {
       useUIStore.getState().openLoginModal();
       return;
     }
+    recordRecentPlaylistUsage(playlist.id);
     if (isAIDJPlaylist(playlist)) {
       aiDJVoiceService.unlockAudioForMobile();
       if (mainScrollRef.current) {

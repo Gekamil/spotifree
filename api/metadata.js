@@ -867,7 +867,10 @@ async function fetchArtistConcerts(artist = '') {
   if (!slugTarget) return [];
 
   try {
-    const ua = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36' };
+    const ua = {
+      'User-Agent': 'Spotifree/1.9',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    };
     const srRes = await fetch(`https://www.songkick.com/search?type=artists&query=${encodeURIComponent(cleanName)}`, {
       headers: ua,
       signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,

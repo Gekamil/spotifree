@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Playlist } from '../../types/spotify';
 import { openImportPlaylistDialog } from '../common/ImportPlaylistDialog';
 import {
@@ -19,6 +19,7 @@ import { CreateMenuDropdown } from './CreateMenuDropdown';
 import { SortMenuDropdown } from './SortMenuDropdown';
 import { LocalFilesCover } from '../common/LocalFilesView';
 import { EMPTY_PLAYLIST_COVER, getPlaylistCover, onPlaylistCoverError, useAutoCovers } from '../../utils/playlistCover';
+import { RECENT_PLAYLISTS_UPDATED_EVENT, sortPlaylistsByRecentUsage } from '../../utils/recentPlaylists';
 
 interface DesktopSidebarProps {
   playlists: Playlist[];
@@ -78,6 +79,12 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   );
   const { isAuthenticated } = useSpotifyDataStore();
   useAutoCovers((s) => s.version); // repaint when a playlist's collage is ready
+  const [, setRecentOrderTick] = useState(0);
+  useEffect(() => {
+    const onRecentUpdate = () => setRecentOrderTick((t) => t + 1);
+    window.addEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, onRecentUpdate);
+    return () => window.removeEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, onRecentUpdate);
+  }, []);
   const {
     toggleCreateMenu,
     toggleSortMenu,
@@ -126,7 +133,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     (p) => !((p as any).is_pinned || p.id === 'liked-songs')
   );
 
-  // 4. Sort unpinned items
+  // 4. Sort unpinned items (Recientes puts most recently opened/played first below pinned lists)
   if (sortOrder === 'alfabetico') {
     unpinnedPlaylists.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   } else if (sortOrder === 'creador') {
@@ -135,6 +142,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     );
   } else if (sortOrder === 'anadidos') {
     unpinnedPlaylists.reverse();
+  } else {
+    const sortedRecent = sortPlaylistsByRecentUsage(unpinnedPlaylists);
+    unpinnedPlaylists.splice(0, unpinnedPlaylists.length, ...sortedRecent);
   }
 
   processedPlaylists = [...pinnedPlaylists, ...unpinnedPlaylists];

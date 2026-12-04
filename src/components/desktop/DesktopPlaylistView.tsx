@@ -21,7 +21,7 @@ import { showGlobalToast } from '../../utils/globalToast';
 import { isFollowingArtist, toggleFollowArtist } from '../../utils/artistFollow';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
-import { formatDuration, stripHtml, formatAddedAt, parseAddedAtTimestamp, backfillAddedAtFromRemote } from '../../utils/formatters';
+import { formatDuration, stripHtml, sanitizePlaylistDescription, formatAddedAt, parseAddedAtTimestamp, backfillAddedAtFromRemote } from '../../utils/formatters';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
 import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById, saveSharedPlaylist } from '../../utils/userStorage';
 import { importExternalPlaylist } from '../../utils/playlistImporter';
@@ -2238,9 +2238,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 {dynamicPlaylist.name}
               </h1>
 
-              {dynamicPlaylist.description && (
+              {sanitizePlaylistDescription(dynamicPlaylist.description) && (
                 <p className="text-sm text-[#b3b3b3] font-normal mt-1 line-clamp-2">
-                  {stripHtml(dynamicPlaylist.description)}
+                  {sanitizePlaylistDescription(dynamicPlaylist.description)}
                 </p>
               )}
 

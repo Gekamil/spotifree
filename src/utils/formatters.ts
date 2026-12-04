@@ -10,6 +10,16 @@ export const stripHtml = (html: string = ''): string => {
     .trim();
 };
 
+/** Hides redundant static track-count descriptions like "4 canciones guardadas" when live duration/count is shown below. */
+export const sanitizePlaylistDescription = (description?: string | null): string => {
+  const cleaned = stripHtml(description || '');
+  if (!cleaned) return '';
+  if (/^\d+\s+(?:canciones?(?:\s+guardadas?)?|saved\s+songs?|songs?)\s*\.?$/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+};
+
 export const formatDuration = (ms: number): string => {
   const totalSeconds = Math.floor(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);

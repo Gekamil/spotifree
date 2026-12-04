@@ -27,7 +27,7 @@ import {
   QueueNativeIcon,
   SpotifyBadgeIcon,
 } from '../icons/SpotifyNativeIcons';
-import { formatDuration, stripHtml, toHDImage } from '../../utils/formatters';
+import { formatDuration, sanitizePlaylistDescription, toHDImage } from '../../utils/formatters';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
 import { cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { searchSpotify, fetchPlaylistRecommendations } from '../../services/spotifyApi';
@@ -1800,9 +1800,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
               {/* Sub-header details under the full bleed photo */}
               <div className="px-5 pt-3 pb-2 space-y-2">
-                {playlist.description && (
+                {sanitizePlaylistDescription(playlist.description) && (
                   <p className="text-[13px] font-medium text-white/85 leading-relaxed">
-                    {stripHtml(playlist.description)}
+                    {sanitizePlaylistDescription(playlist.description)}
                   </p>
                 )}
                 <div className="flex items-center gap-1.5 text-xs text-white/90 font-bold">
@@ -1849,9 +1849,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               >
                 {activePlaylist.name}
               </h1>
-              {activePlaylist.description && (
+              {sanitizePlaylistDescription(activePlaylist.description) && (
                 <p className="text-[13px] font-medium text-white/70 leading-relaxed max-w-sm mb-2">
-                  {stripHtml(activePlaylist.description)}
+                  {sanitizePlaylistDescription(activePlaylist.description)}
                 </p>
               )}
               <div className="flex items-center gap-1.5 text-xs text-[#b3b3b3] font-medium flex-wrap justify-center">
