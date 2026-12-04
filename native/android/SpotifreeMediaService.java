@@ -15,6 +15,7 @@ import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
+import android.media.AudioRecordingConfiguration;
 import android.net.wifi.WifiManager;
 import android.os.PowerManager;
 import android.graphics.Bitmap;
@@ -213,10 +214,21 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AudioManager audioManager;
     private AudioManager.AudioPlaybackCallback audioPlaybackCallback;
+    private Object audioRecordingCallback;
     private Object modeChangedListener;
     private BroadcastReceiver audioInterruptionReceiver;
     private volatile boolean pausedForExternalAudio = false;
+    private volatile boolean bluetoothScoActive = false;
     private volatile long interruptionStartedAtMs = 0L;
+    private final Runnable activePlaybackWatchdog = new Runnable() {
+        @Override public void run() {
+            if (!playing) return;
+            evaluateExternalAudio(false);
+            if (playing) {
+                main.postDelayed(this, 1000L);
+            }
+        }
+    };
     private final Runnable pollInterruptionEndTask = new Runnable() {
         @Override public void run() {
             if (!pausedForExternalAudio && !interruptedBySystem) return;
@@ -511,12 +523,21 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             if (mode == AudioManager.MODE_IN_COMMUNICATION
                 || mode == AudioManager.MODE_IN_CALL
                 || mode == AudioManager.MODE_RINGTONE
+                || bluetoothScoActive
                 || audioManager.isBluetoothScoOn()) {
                 return true;
+            }
+            // Catch microphone recording immediately (e.g. recording a WhatsApp / car voice note)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                List<AudioRecordingConfiguration> recConfigs = audioManager.getActiveRecordingConfigurations();
+                if (recConfigs != null && !recConfigs.isEmpty()) {
+                    return true;
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 List<AudioPlaybackConfiguration> configs = audioManager.getActivePlaybackConfigurations();
                 if (configs != null) {
+                    int mediaCount = 0;
                     for (AudioPlaybackConfiguration cfg : configs) {
                         if (cfg == null) continue;
                         AudioAttributes aa = cfg.getAudioAttributes();
@@ -526,24 +547,29 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                         boolean isVoiceOrCall = usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
                             || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
                             || usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
-                            || usage == AudioAttributes.USAGE_ASSISTANT;
+                            || usage == AudioAttributes.USAGE_ASSISTANT
+                            || usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+                            || usage == AudioAttributes.USAGE_ALARM;
                         boolean isSpeech = !djSpeaking && content == AudioAttributes.CONTENT_TYPE_SPEECH;
                         if (isVoiceOrCall || isSpeech) {
                             return true;
                         }
-                        if (includeAnyMediaWhilePaused && !playing) {
-                            if (usage == AudioAttributes.USAGE_MEDIA
-                                || usage == AudioAttributes.USAGE_GAME
-                                || usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) {
-                                return true;
-                            }
+                        if (usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME) {
+                            mediaCount++;
                         }
+                    }
+                    if (includeAnyMediaWhilePaused && !playing && mediaCount > 0) {
+                        return true;
+                    }
+                    // External app started a second USAGE_MEDIA stream (e.g. WhatsApp voice playback / social video in car)
+                    if (playing && !djSpeaking && mediaCount >= 2) {
+                        return true;
                     }
                 }
             }
             if (includeAnyMediaWhilePaused && !playing) {
-                // Give Spotifree's own WebView audio track 650ms to finish releasing after pause
-                if (SystemClock.elapsedRealtime() - interruptionStartedAtMs < 650L) {
+                // Give external apps & Spotifree's WebView 1100ms to finish transitioning before checking idle
+                if (SystemClock.elapsedRealtime() - interruptionStartedAtMs < 1100L) {
                     return true;
                 }
                 if (audioManager.isMusicActive()) {
@@ -612,8 +638,15 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                 main.removeCallbacks(resumeAfterSettleTask);
             } else {
                 main.removeCallbacks(resumeAfterSettleTask);
-                main.postDelayed(resumeAfterSettleTask, 450L);
+                main.postDelayed(resumeAfterSettleTask, 600L);
             }
+        }
+    }
+
+    private void syncExternalAudioWatchdog() {
+        main.removeCallbacks(activePlaybackWatchdog);
+        if (playing) {
+            main.postDelayed(activePlaybackWatchdog, 1000L);
         }
     }
 
@@ -632,6 +665,17 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                 audioManager.registerAudioPlaybackCallback(audioPlaybackCallback, main);
             }
 
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && audioRecordingCallback == null) {
+                AudioManager.AudioRecordingCallback recCb = new AudioManager.AudioRecordingCallback() {
+                    @Override
+                    public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                        main.post(() -> evaluateExternalAudio(false));
+                    }
+                };
+                audioRecordingCallback = recCb;
+                audioManager.registerAudioRecordingCallback(recCb, main);
+            }
+
             if (Build.VERSION.SDK_INT >= 31 && modeChangedListener == null) {
                 AudioManager.OnModeChangedListener listener = mode -> main.post(() -> evaluateExternalAudio(false));
                 modeChangedListener = listener;
@@ -647,6 +691,9 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                         if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(act)) {
                             main.post(() -> evaluateExternalAudio(true));
                         } else if (AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED.equals(act)) {
+                            int scoState = intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, AudioManager.SCO_AUDIO_STATE_DISCONNECTED);
+                            bluetoothScoActive = scoState == AudioManager.SCO_AUDIO_STATE_CONNECTED
+                                || scoState == AudioManager.SCO_AUDIO_STATE_CONNECTING;
                             main.post(() -> evaluateExternalAudio(false));
                         }
                     }
@@ -660,6 +707,7 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     }
 
     private void stopExternalAudioMonitoring() {
+        main.removeCallbacks(activePlaybackWatchdog);
         main.removeCallbacks(pollInterruptionEndTask);
         main.removeCallbacks(resumeAfterSettleTask);
         try {
@@ -668,6 +716,12 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             }
         } catch (Throwable ignored) {}
         audioPlaybackCallback = null;
+        try {
+            if (audioManager != null && audioRecordingCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                audioManager.unregisterAudioRecordingCallback((AudioManager.AudioRecordingCallback) audioRecordingCallback);
+            }
+        } catch (Throwable ignored) {}
+        audioRecordingCallback = null;
         try {
             if (audioManager != null && modeChangedListener != null && Build.VERSION.SDK_INT >= 31) {
                 audioManager.removeOnModeChangedListener((AudioManager.OnModeChangedListener) modeChangedListener);
@@ -913,6 +967,7 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             : "all".equals(repeat) ? PlaybackStateCompat.REPEAT_MODE_ALL : PlaybackStateCompat.REPEAT_MODE_NONE);
 
         holdLocks(playing);
+        syncExternalAudioWatchdog();
         maybeLoadArt();
         updateNotification();
         SpotifreeWidget.update(this);

@@ -355,9 +355,42 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     return () => window.removeEventListener(LYRIC_OFFSET_CHANGED_EVENT, onOffsetChange);
   }, []);
 
+  // Real track credits & upcoming tour concerts state
+  const [trackCredits, setTrackCredits] = useState<Array<{ name: string; roles: string; isMain?: boolean }>>([]);
+  const [trackConcerts, setTrackConcerts] = useState<Array<{ id: string; dateIso: string; monthShort: string; dayNum: string; weekdayTime: string; city: string; country?: string; venue: string; artistsText: string; url: string }>>([]);
+  const [insightsModal, setInsightsModal] = useState<'none' | 'credits' | 'concerts'>('none');
+
   useEffect(() => {
     setSyncPanelOpen(false);
+    setInsightsModal('none');
   }, [currentTrack?.id, activeRightSidebar]);
+
+  useEffect(() => {
+    if (activeRightSidebar !== 'now-playing' || !currentTrack) return;
+    const primary = currentTrack.artists?.[0]?.name || '';
+    const title = currentTrack.name || '';
+    if (!primary && !title) return;
+    let cancelled = false;
+    setTrackCredits([]);
+    setTrackConcerts([]);
+    const params = new URLSearchParams({
+      action: 'track-insights',
+      artist: primary,
+      title,
+      trackId: currentTrack.id || '',
+    });
+    fetch(`/api/metadata?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.credits)) setTrackCredits(data.credits);
+        if (Array.isArray(data.concerts)) setTrackConcerts(data.concerts);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRightSidebar, currentTrack?.id]);
 
   // Resizable Right Sidebar State (Spotify Desktop Fidelity)
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -1034,44 +1067,198 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </div>
             </div>
 
-            {/* 5. "Créditos" (Clickable Artists) */}
-            <div className="rounded-xl p-4 bg-[#1f1f1f] space-y-3 shadow-lg">
+            {/* 5. "Créditos" (Real writers/producers + Principal artist with Follow button) */}
+            <div className="rounded-xl p-4 bg-[#1f1f1f] space-y-3.5 shadow-lg">
               <div className="flex items-center justify-between">
-                <h3 className="font-bold text-base text-white">Créditos</h3>
-                <span className="text-xs text-[#b3b3b3] hover:text-white hover:underline cursor-pointer">
-                  Mostrar todo
-                </span>
+                <h3 className="font-bold text-[15px] text-white">Créditos</h3>
+                <button
+                  type="button"
+                  onClick={() => setInsightsModal('credits')}
+                  className="text-xs font-semibold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                >
+                  Mostrar todos
+                </button>
               </div>
 
-              <div className="space-y-2 text-xs">
-                <div>
-                  <p
-                    onClick={() => handleArtistClick(primaryArtist, currentTrack?.artists?.[0]?.id)}
-                    className="font-bold text-white hover:underline cursor-pointer"
-                  >
-                    {primaryArtist}
-                  </p>
-                  <p className="text-[#b3b3b3]">Artista principal</p>
-                </div>
-                {currentTrack?.artists?.[1] && (
-                  <div>
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p
-                      onClick={() => handleArtistClick(currentTrack.artists[1].name, currentTrack.artists[1].id)}
-                      className="font-bold text-white hover:underline cursor-pointer"
+                      onClick={() => handleArtistClick(primaryArtist, currentTrack?.artists?.[0]?.id)}
+                      className="font-bold text-[14px] text-white hover:underline cursor-pointer truncate"
                     >
-                      {currentTrack.artists[1].name}
+                      {primaryArtist}
                     </p>
-                    <p className="text-[#b3b3b3]">Artista colaborador</p>
+                    <p className="text-[#b3b3b3] mt-0.5">Artista Principal</p>
                   </div>
-                )}
-                <div>
-                  <p className="font-bold text-white">
-                    {primaryArtist}, Sony / Universal Music
-                  </p>
-                  <p className="text-[#b3b3b3]">Compositores y producción</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (followArtistName) {
+                        toggleFollowArtist({ id: followArtistId, name: followArtistName, image: artistInfo.image || undefined });
+                      }
+                    }}
+                    className="border border-white/30 hover:border-white rounded-full px-3.5 py-1 text-xs font-bold text-white transition-all hover:scale-104 active:scale-95 shrink-0 cursor-pointer"
+                  >
+                    {isFollowing ? 'Siguiendo' : 'Seguir'}
+                  </button>
                 </div>
+
+                {(() => {
+                  const nonMainCredits = trackCredits.filter((c) => c.name.toLowerCase() !== primaryArtist.toLowerCase());
+                  if (nonMainCredits.length > 0) {
+                    return nonMainCredits.slice(0, 2).map((c) => (
+                      <div key={c.name} className="min-w-0">
+                        <p className="font-bold text-[14px] text-white truncate">{c.name}</p>
+                        <p className="text-[#b3b3b3] mt-0.5 truncate">{c.roles}</p>
+                      </div>
+                    ));
+                  }
+                  const featured = (currentTrack?.artists || []).slice(1, 3);
+                  if (featured.length > 0) {
+                    return featured.map((art, idx) => (
+                      <div key={art.id || idx} className="min-w-0">
+                        <p
+                          onClick={() => handleArtistClick(art.name, art.id)}
+                          className="font-bold text-[14px] text-white hover:underline cursor-pointer truncate"
+                        >
+                          {art.name}
+                        </p>
+                        <p className="text-[#b3b3b3] mt-0.5">Artista invitado/a</p>
+                      </div>
+                    ));
+                  }
+                  return null;
+                })()}
               </div>
             </div>
+
+            {/* 5b. "De gira" (Real upcoming tour dates from Songkick when available) */}
+            {trackConcerts.length > 0 && (
+              <div className="rounded-xl p-4 bg-[#1f1f1f] space-y-3.5 shadow-lg">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-[15px] text-white">De gira</h3>
+                  <button
+                    type="button"
+                    onClick={() => setInsightsModal('concerts')}
+                    className="text-xs font-semibold text-[#b3b3b3] hover:text-white hover:underline cursor-pointer"
+                  >
+                    Mostrar todos
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {trackConcerts.slice(0, 2).map((ev) => (
+                    <a
+                      key={ev.id}
+                      href={ev.url || undefined}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-lg hover:bg-white/[0.07] transition-colors cursor-pointer group/tour"
+                    >
+                      <div className="w-12 h-12 rounded-md bg-[#282828] shrink-0 flex flex-col items-center justify-center leading-tight border border-white/5 shadow-sm">
+                        <span className="text-[11px] font-semibold text-white/85">{ev.monthShort}</span>
+                        <span className="text-[17px] font-black text-white -mt-0.5">{ev.dayNum}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[14px] font-bold text-white truncate group-hover/tour:underline">{ev.city}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate mt-0.5">{ev.artistsText}</p>
+                        <p className="text-xs text-[#b3b3b3] truncate">
+                          {ev.weekdayTime}{ev.venue ? ` • ${ev.venue}` : ''}
+                        </p>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Expanded Credits / On Tour Modal */}
+            {insightsModal !== 'none' && (
+              <div
+                className="fixed inset-0 z-[200] flex items-center justify-center p-6 bg-black/70 font-['SpotifyMixUI'] animate-in fade-in duration-150"
+                onClick={() => setInsightsModal('none')}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={insightsModal === 'credits' ? 'Créditos' : 'De gira'}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-[460px] max-h-[80vh] flex flex-col rounded-xl bg-[#282828] p-6 text-white shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-white/10"
+                >
+                  <div className="flex items-center justify-between mb-4 shrink-0">
+                    <h2 className="text-[20px] font-bold font-['SpotifyMixUITitle']">
+                      {insightsModal === 'credits' ? 'Créditos' : `De gira • ${primaryArtist}`}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setInsightsModal('none')}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:bg-white/10 cursor-pointer"
+                      aria-label="Cerrar"
+                    >
+                      <CloseNativeIcon size={16} />
+                    </button>
+                  </div>
+
+                  <div className="overflow-y-auto space-y-3 pr-1">
+                    {insightsModal === 'credits' ? (
+                      <>
+                        <div className="pb-2 border-b border-white/10">
+                          <p className="text-base font-bold text-white">{currentTrack?.name}</p>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="font-bold text-sm text-white">{primaryArtist}</p>
+                            <p className="text-xs text-[#b3b3b3]">Artista Principal</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (followArtistName) {
+                                toggleFollowArtist({ id: followArtistId, name: followArtistName, image: artistInfo.image || undefined });
+                              }
+                            }}
+                            className="border border-white/30 hover:border-white rounded-full px-3.5 py-1 text-xs font-bold text-white cursor-pointer"
+                          >
+                            {isFollowing ? 'Siguiendo' : 'Seguir'}
+                          </button>
+                        </div>
+                        {trackCredits
+                          .filter((c) => c.name.toLowerCase() !== primaryArtist.toLowerCase())
+                          .map((c) => (
+                            <div key={c.name}>
+                              <p className="font-bold text-sm text-white">{c.name}</p>
+                              <p className="text-xs text-[#b3b3b3]">{c.roles}</p>
+                            </div>
+                          ))}
+                      </>
+                    ) : (
+                      trackConcerts.map((ev) => (
+                        <a
+                          key={ev.id}
+                          href={ev.url || undefined}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/[0.08] transition-colors cursor-pointer"
+                        >
+                          <div className="w-12 h-12 rounded-md bg-[#1f1f1f] shrink-0 flex flex-col items-center justify-center leading-tight border border-white/10">
+                            <span className="text-[11px] font-semibold text-white/85">{ev.monthShort}</span>
+                            <span className="text-[17px] font-black text-white -mt-0.5">{ev.dayNum}</span>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-bold text-white truncate">{ev.city}{ev.country ? `, ${ev.country}` : ''}</p>
+                            <p className="text-xs text-[#b3b3b3] truncate">{ev.artistsText}</p>
+                            <p className="text-xs text-[#b3b3b3] truncate">
+                              {ev.weekdayTime}{ev.venue ? ` • ${ev.venue}` : ''}
+                            </p>
+                          </div>
+                        </a>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Videoclip Oficial */}
             <div className="rounded-xl p-4 bg-[#1f1f1f] space-y-3 shadow-lg border border-white/5">

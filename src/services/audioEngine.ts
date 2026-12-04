@@ -2409,16 +2409,28 @@ class AudioEngine {
         return;
       }
 
-      // Check if an external app (WhatsApp voice note, call, car audio focus) paused WebView
+      // Check if an external app (WhatsApp voice note, recording, call, car audio focus) paused WebView.
+      // Delay a brief second verification check (350ms) so an external app buffering its voice stream
+      // does not get its audio focus immediately stolen back by ytPlayer.playVideo().
       const checkExternal = typeof window !== 'undefined' ? (window as any).__spotifreeCheckExternalAudio : null;
       if (typeof checkExternal === 'function' && Date.now() - this.lastTrackStartTime > 3500) {
+        const expectedTrackId = this.currentTrackId;
         void Promise.resolve(checkExternal())
-          .then((externalActive) => {
+          .then(async (externalActive) => {
             if (externalActive) {
               this.pauseForSystemInterruption('external_audio');
               return;
             }
-            if (!this.isExplicitlyPaused && !this.isSystemInterrupted && usePlayerStore.getState().isPlaying) {
+            await new Promise((r) => setTimeout(r, 350));
+            if (this.currentTrackId !== expectedTrackId || this.isExplicitlyPaused || this.isSystemInterrupted || this.wasPlayingBeforeInterruption) {
+              return;
+            }
+            const delayedExternalActive = await Promise.resolve(checkExternal()).catch(() => false);
+            if (delayedExternalActive) {
+              this.pauseForSystemInterruption('external_audio');
+              return;
+            }
+            if (!this.isExplicitlyPaused && !this.isSystemInterrupted && !this.wasPlayingBeforeInterruption && usePlayerStore.getState().isPlaying) {
               this.startCarrier();
               try {
                 if (this.ytPlayer && typeof this.ytPlayer.playVideo === 'function') {

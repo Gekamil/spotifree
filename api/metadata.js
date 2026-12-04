@@ -8,6 +8,8 @@ import { getWebPlayerAuth, searchSpotifyPublicPlaylists, toHDImage } from './_li
 
 const CANVAS_CACHE = new Map();
 const AUDIO_FEATURES_CACHE = new Map();
+const INSIGHTS_CACHE = new Map();
+const INSIGHTS_TTL_MS = 6 * 60 * 60 * 1000;
 
 // 1. Audio Features verified catalog
 let VERIFIED_CATALOG = {};
@@ -695,6 +697,256 @@ async function handleDiscover(req, res) {
   }
 }
 
+const CREDIT_ROLE_ES = {
+  main: 'Artista Principal',
+  featured: 'Artista invitado/a',
+  composer: 'Compositor/a',
+  lyricist: 'Letrista',
+  writer: 'Compositor/a',
+  producer: 'Productor',
+  engineer: 'Ingeniero/a de audio',
+  mix: 'Ingeniero/a de mezcla',
+  mastering: 'Ingeniero/a de masterización',
+  vocal: 'Voz',
+};
+
+const ES_MONTHS_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const ES_WEEKDAYS_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+
+function translateCreditRole(raw = '') {
+  const key = String(raw || '').trim().toLowerCase();
+  if (!key) return '';
+  if (CREDIT_ROLE_ES[key]) return CREDIT_ROLE_ES[key];
+  if (key.includes('compos')) return 'Compositor/a';
+  if (key.includes('lyric') || key.includes('text') || key.includes('word')) return 'Letrista';
+  if (key.includes('writ')) return 'Compositor/a';
+  if (key.includes('produc')) return 'Productor';
+  if (key.includes('mix')) return 'Ingeniero/a de mezcla';
+  if (key.includes('engineer')) return 'Ingeniero/a de audio';
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+function formatLineupEs(names = []) {
+  const clean = names.filter(Boolean);
+  if (clean.length === 0) return '';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} y ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')} y ${clean[clean.length - 1]}`;
+}
+
+function formatConcertEvent(ev, fallbackArtist) {
+  const startRaw = String(ev?.startDate || '').trim();
+  const dateObj = new Date(startRaw);
+  if (!startRaw || Number.isNaN(dateObj.getTime())) return null;
+  if (dateObj.getTime() < Date.now() - 86400000) return null;
+
+  const monthMatch = startRaw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const monthIdx = monthMatch ? Math.max(0, Math.min(11, parseInt(monthMatch[2], 10) - 1)) : dateObj.getMonth();
+  const dayNum = monthMatch ? String(parseInt(monthMatch[3], 10)) : String(dateObj.getDate());
+  const timeMatch = startRaw.match(/T(\d{2}:\d{2})/);
+  const timeStr = timeMatch ? timeMatch[1] : '';
+  const weekday = ES_WEEKDAYS_SHORT[dateObj.getDay()] || '';
+  const weekdayTime = timeStr ? `${weekday}, ${timeStr}` : weekday;
+
+  const loc = ev?.location || {};
+  const addr = loc?.address || {};
+  const city = String(addr?.addressLocality || '').trim();
+  const venue = String(loc?.name || '').trim();
+  if (!city && !venue) return null;
+
+  const rawPerformers = Array.isArray(ev?.performer)
+    ? ev.performer
+    : ev?.performer
+    ? [ev.performer]
+    : [];
+  const performerNames = rawPerformers
+    .map((p) => (typeof p === 'string' ? p : p?.name))
+    .filter(Boolean);
+  const artistsText = formatLineupEs(performerNames.length > 0 ? performerNames : [fallbackArtist]);
+
+  return {
+    id: `${startRaw}_${city}_${venue}`,
+    dateIso: startRaw,
+    monthShort: ES_MONTHS_SHORT[monthIdx] || 'Més',
+    dayNum,
+    weekdayTime,
+    city: city || venue,
+    country: String(addr?.addressCountry || '').trim(),
+    venue,
+    artistsText,
+    url: typeof ev?.url === 'string' ? ev.url.split('?')[0] : '',
+  };
+}
+
+async function fetchRealCredits(trackId = '', title = '', artist = '') {
+  const roleMap = new Map();
+  const addRole = (person, role) => {
+    const cleanPerson = String(person || '').trim();
+    const cleanRole = translateCreditRole(role);
+    if (!cleanPerson || !cleanRole) return;
+    if (!roleMap.has(cleanPerson)) roleMap.set(cleanPerson, new Set());
+    roleMap.get(cleanPerson).add(cleanRole);
+  };
+
+  // 1. Deezer track contributors
+  const dzTask = (async () => {
+    try {
+      const cleanId = String(trackId || '').replace(/^spotify:track:/i, '').trim();
+      let dzTrackId = cleanId.startsWith('dz-') ? cleanId.replace(/^dz-/, '') : (/^\d{5,}$/.test(cleanId) ? cleanId : '');
+      if (!dzTrackId && title && artist) {
+        const srUrl = `https://api.deezer.com/search?q=${encodeURIComponent(`artist:"${artist}" track:"${title}"`)}&limit=2`;
+        const srRes = await fetch(srUrl, { headers: { 'User-Agent': 'Spotifree/1.9' }, signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined });
+        if (srRes.ok) {
+          const srJson = await srRes.json();
+          if (srJson?.data?.[0]?.id) dzTrackId = String(srJson.data[0].id);
+        }
+      }
+      if (!dzTrackId) return;
+      const trRes = await fetch(`https://api.deezer.com/track/${dzTrackId}`, {
+        headers: { 'User-Agent': 'Spotifree/1.9' },
+        signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+      });
+      if (trRes.ok) {
+        const trJson = await trRes.json();
+        for (const c of (trJson?.contributors || [])) {
+          addRole(c?.name, c?.role);
+        }
+      }
+    } catch {}
+  })();
+
+  // 2. MusicBrainz recording & work credits (Composer / Lyricist / Producer)
+  const mbTask = (async () => {
+    if (!title || !artist) return;
+    try {
+      const q = encodeURIComponent(`recording:"${title}" AND artist:"${artist}"`);
+      const mbHeaders = { 'User-Agent': 'Spotifree/1.9 (contact@spotifree.app)', Accept: 'application/json' };
+      const recRes = await fetch(`https://musicbrainz.org/ws/2/recording/?query=${q}&inc=work-rels+artist-rels&limit=2&fmt=json`, {
+        headers: mbHeaders,
+        signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+      });
+      if (!recRes.ok) return;
+      const recJson = await recRes.json();
+      const firstRec = recJson?.recordings?.[0];
+      if (!firstRec) return;
+      let workId = '';
+      for (const rel of (firstRec.relations || [])) {
+        if (rel?.artist?.name && rel?.type) addRole(rel.artist.name, rel.type);
+        if (!workId && rel?.['target-type'] === 'work' && rel?.work?.id) {
+          workId = rel.work.id;
+        }
+      }
+      if (workId) {
+        const workRes = await fetch(`https://musicbrainz.org/ws/2/work/${workId}?inc=artist-rels&fmt=json`, {
+          headers: mbHeaders,
+          signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+        });
+        if (workRes.ok) {
+          const workJson = await workRes.json();
+          for (const rel of (workJson?.relations || [])) {
+            if (rel?.artist?.name && rel?.type) addRole(rel.artist.name, rel.type);
+          }
+        }
+      }
+    } catch {}
+  })();
+
+  await Promise.allSettled([dzTask, mbTask]);
+
+  return Array.from(roleMap.entries()).map(([name, rolesSet]) => {
+    const rolesArr = Array.from(rolesSet);
+    const isMain = rolesArr.includes('Artista Principal');
+    return { name, roles: rolesArr.join(' • '), isMain };
+  });
+}
+
+async function fetchArtistConcerts(artist = '') {
+  const cleanName = cleanArtist(artist);
+  if (!cleanName) return [];
+  const slugTarget = normalize(cleanName).replace(/\s+/g, '-');
+  if (!slugTarget) return [];
+
+  try {
+    const ua = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36' };
+    const srRes = await fetch(`https://www.songkick.com/search?type=artists&query=${encodeURIComponent(cleanName)}`, {
+      headers: ua,
+      signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+    });
+    if (!srRes.ok) return [];
+    const srHtml = await srRes.text();
+    const links = Array.from(srHtml.matchAll(/\/artists\/(\d+-[a-z0-9-]+)/gi)).map((m) => m[1]);
+    // Require exact artist slug match (avoids matching Songkick sidebar trending links like Coldplay)
+    const bestSlug = links.find((l) => {
+      const part = l.replace(/^\d+-/, '').toLowerCase();
+      return part === slugTarget || part.startsWith(`${slugTarget}-`);
+    });
+    if (!bestSlug) return [];
+
+    const calRes = await fetch(`https://www.songkick.com/artists/${bestSlug}/calendar`, {
+      headers: ua,
+      signal: AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+    });
+    if (!calRes.ok) return [];
+    const calHtml = await calRes.text();
+    const ldBlocks = Array.from(calHtml.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)).map((m) => m[1]);
+
+    const seen = new Set();
+    const events = [];
+    for (const block of ldBlocks) {
+      if (!block.includes('MusicEvent')) continue;
+      try {
+        const parsed = JSON.parse(block);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        for (const rawEv of list) {
+          if (rawEv?.['@type'] !== 'MusicEvent') continue;
+          const formatted = formatConcertEvent(rawEv, cleanName);
+          if (!formatted || seen.has(formatted.id)) continue;
+          seen.add(formatted.id);
+          events.push(formatted);
+        }
+      } catch {}
+    }
+    events.sort((a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime());
+    return events.slice(0, 20);
+  } catch {
+    return [];
+  }
+}
+
+async function handleTrackInsights(req, res, url) {
+  const artist = (req.query?.artist || url?.searchParams?.get('artist') || '').trim();
+  const title = (req.query?.title || url?.searchParams?.get('title') || '').trim();
+  const trackId = (req.query?.trackId || url?.searchParams?.get('trackId') || '').trim();
+
+  if (!artist && !title) {
+    return res.status(200).json({ credits: [], concerts: [] });
+  }
+
+  const key = `${normalize(artist)}::${normalize(title)}`;
+  const cached = INSIGHTS_CACHE.get(key);
+  if (cached && Date.now() - cached.ts < INSIGHTS_TTL_MS) {
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=21600');
+    return res.status(200).json(cached.data);
+  }
+
+  const [creditsRes, concertsRes] = await Promise.allSettled([
+    fetchRealCredits(trackId, title, artist),
+    fetchArtistConcerts(artist),
+  ]);
+
+  const data = {
+    credits: creditsRes.status === 'fulfilled' ? creditsRes.value : [],
+    concerts: concertsRes.status === 'fulfilled' ? concertsRes.value : [],
+  };
+
+  if (INSIGHTS_CACHE.size > 400) {
+    INSIGHTS_CACHE.delete(INSIGHTS_CACHE.keys().next().value);
+  }
+  INSIGHTS_CACHE.set(key, { ts: Date.now(), data });
+  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=21600');
+  return res.status(200).json(data);
+}
+
 async function handleImageProxy(req, res, url) {
   const targetUrl = req.query?.url || url?.searchParams?.get('url');
   if (!targetUrl) {
@@ -750,6 +1002,7 @@ export default async function handler(req, res) {
   if (action === 'artist-image') return handleArtistImage(req, res);
   if (action === 'motion-cover') return handleMotionCover(req, res);
   if (action === 'discover') return handleDiscover(req, res);
+  if (action === 'track-insights') return handleTrackInsights(req, res, url);
   if (action === 'image-proxy') return handleImageProxy(req, res, url);
   return handleAudioFeatures(req, res);
 }
