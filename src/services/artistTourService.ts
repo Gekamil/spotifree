@@ -278,3 +278,38 @@ export function fetchArtistConcerts(artistName: string): ArtistConcert[] {
 
   return list;
 }
+
+export interface SidebarConcertItem {
+  id: string;
+  dateIso: string;
+  monthShort: string;
+  dayNum: string;
+  weekdayTime: string;
+  city: string;
+  country?: string;
+  venue: string;
+  artistsText: string;
+  url: string;
+}
+
+export function resolveSidebarArtistConcerts(
+  artistName: string,
+  liveConcerts?: SidebarConcertItem[] | null
+): SidebarConcertItem[] {
+  if (Array.isArray(liveConcerts) && liveConcerts.length > 0) {
+    return liveConcerts;
+  }
+  const cleanName = (artistName || '').trim();
+  if (!cleanName) return [];
+  return fetchArtistConcerts(cleanName).map((c) => ({
+    id: c.id,
+    dateIso: c.dateStr,
+    monthShort: c.month.toUpperCase(),
+    dayNum: c.day,
+    weekdayTime: c.details.split('•')[0]?.trim() || c.dateStr,
+    city: c.city,
+    venue: c.venue,
+    artistsText: c.title || cleanName,
+    url: c.ticketUrl || `https://www.songkick.com/search?query=${encodeURIComponent(cleanName)}`,
+  }));
+}

@@ -20,6 +20,7 @@ import { SpotifyImage } from '../common/SpotifyImage';
 import { SpotifyHomeSkeleton } from '../common/SpotifyHomeSkeleton';
 import { isAIDJPlaylist } from '../../utils/djIdentifiers';
 import { fetchArtistTopTracks } from '../../services/artistService';
+import { fetchPlaylistDetails } from '../../services/spotifyApi';
 import { showGlobalToast } from '../../utils/globalToast';
 import { loginAsGuest } from '../../services/spotifreeAuth';
 import { selectDynamicSpotlightPicks, createSpotlightSessionSeed } from '../../utils/spotlightRecommendations';
@@ -313,39 +314,45 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       return;
     }
 
+    const pStore = usePlayerStore.getState();
     const isPlayingThisCard =
       isPlaying &&
-      ((currentTrack as any)?.playlistId === card.id || currentTrack?.id === card.id);
+      (pStore.currentContextId === card.id ||
+        (currentTrack as any)?.playlistId === card.id ||
+        currentTrack?.id === card.id);
 
     if (isPlayingThisCard) {
       togglePlay();
       return;
     }
 
-    const pStore = usePlayerStore.getState();
     const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
+    const unwrapTracks = (rawItems: any[]) =>
+      (Array.isArray(rawItems) ? rawItems : [])
+        .map((x: any) => (x?.track && x.track.id ? x.track : x))
+        .filter((t: any) => t && t.id && t.name)
+        .map((t: any) => ({ ...t, playlistId: card.id }));
+
+    const playResolvedItems = (rawItems: any[], contextNameHint?: string) => {
+      const items = unwrapTracks(rawItems);
+      if (items.length === 0) return false;
+      const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
+      playTrack(start, items, card.id, contextNameHint || card.name);
+      return true;
+    };
 
     const cached = useSpotifyDataStore.getState().playlistDetailsCache[card.id];
-    if (cached?.tracks?.items && cached.tracks.items.length > 0) {
-      const items = cached.tracks.items.map((t: any) => ({ ...t, playlistId: card.id }));
-      const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
-      playTrack(start, items, card.id);
+    if (cached?.tracks?.items?.length && playResolvedItems(cached.tracks.items, cached.name)) {
       return;
     }
 
     const sfMixMatch = useSpotifreeMixes.getState().mixes.find((m) => m.id === card.id);
-    if (sfMixMatch?.tracks?.items && sfMixMatch.tracks.items.length > 0) {
-      const items = sfMixMatch.tracks.items.map((t: any) => ({ ...t, playlistId: card.id }));
-      const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
-      playTrack(start, items, card.id);
+    if (sfMixMatch?.tracks?.items?.length && playResolvedItems(sfMixMatch.tracks.items, sfMixMatch.name)) {
       return;
     }
 
     const cardPlaylist = playlists.find((p) => p.id === card.id);
-    if (cardPlaylist?.tracks?.items && cardPlaylist.tracks.items.length > 0) {
-      const items = cardPlaylist.tracks.items.map((t: any) => ({ ...t, playlistId: card.id }));
-      const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
-      playTrack(start, items, card.id);
+    if (cardPlaylist?.tracks?.items?.length && playResolvedItems(cardPlaylist.tracks.items, cardPlaylist.name)) {
       return;
     }
 
@@ -353,43 +360,23 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       showGlobalToast('Cargando canciones del artista...');
       try {
         const artistTracks = await fetchArtistTopTracks(card.id, (card as any).title || card.name);
-        if (artistTracks && artistTracks.length > 0) {
-          const items = artistTracks.map((t: any) => ({ ...t, playlistId: card.id }));
-          const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
-          playTrack(start, items, card.id);
+        if (artistTracks?.length && playResolvedItems(artistTracks, card.name)) {
           return;
         }
       } catch {}
     }
 
     try {
-      const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
-      const accessToken = typeof window !== 'undefined' ? window.localStorage.getItem('spotify_access_token') || '' : '';
-      const headers: Record<string, string> = {};
-      if (userCookie) headers['x-spotify-cookie'] = userCookie;
-      if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
-
-      const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(card.id)}`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.tracks?.items && data.tracks.items.length > 0) {
-          const items = data.tracks.items.map((t: any) => ({ ...t, playlistId: card.id }));
-          useSpotifyDataStore.getState().cachePlaylistDetails({
-            id: card.id,
-            name: card.name,
-            description: '',
-            images: [{ url: card.image }],
-            owner: { display_name: 'Spotify', id: 'spotify' },
-            tracks: data.tracks,
-          } as any);
-          const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
-          playTrack(start, items, card.id);
+      const details = await fetchPlaylistDetails(card.id);
+      if (details?.tracks?.items?.length) {
+        useSpotifyDataStore.getState().cachePlaylistDetails?.(details);
+        if (playResolvedItems(details.tracks.items, details.name || card.name)) {
           return;
         }
       }
-    } catch (err) {}
+    } catch {}
 
-    // Navigate to playlist so it loads directly with search & items instead of a corrupt dummy song
+    // Navigate to playlist if no track list could be resolved immediately
     onSelectPlaylistById(card.id);
   };
 

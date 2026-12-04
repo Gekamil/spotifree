@@ -36,18 +36,19 @@ test('MobileSpotlightCard renders horizontal cover-tinted Spotify card with samp
   assert.ok(mobileLayout.includes('mobileSpotlightItems'), 'MobileLayout must derive bottom Especialmente para ti picks without duplicates');
 });
 
-test('MiniPlayerWindow in PlayerExtras uses dynamic ambient color, Canvas video option, downward lyrics animation, 60fps progress, hover 3-dots menu, and Shuffle/Repeat', () => {
+test('MiniPlayerWindow in PlayerExtras uses dynamic ambient color, Canvas video option, responsive smooth scrolling lyrics, hover 3-dots menu, full-bleed cover option, and Shuffle/Repeat', () => {
   const extras = fs.readFileSync(path.join(ROOT, 'src', 'components', 'desktop', 'PlayerExtras.tsx'), 'utf8');
 
   assert.ok(extras.includes('extractDominantColorFromImage') && extras.includes('ambientHex'), 'MiniPlayer must use extracted dominant cover color for its background');
   assert.ok(extras.includes('fetchTrackCanvas') && extras.includes('spotifree_pip_bg_mode'), 'MiniPlayer must allow switching between dynamic color and Canvas video background');
-  assert.ok(extras.includes('sfPipLyricDown') && extras.includes('sf-pip-lyric-active'), 'Lyrics in MiniPlayer must animate smoothly downward on line changes');
+  assert.ok(extras.includes('ResizeObserver') && extras.includes('activeLyricPx'), 'MiniPlayer lyrics and cover size must scale dynamically with miniplayer dimensions');
+  assert.ok(extras.includes('sf-pip-lyrics-scroll') && extras.includes("behavior: 'smooth'"), 'Lyrics in MiniPlayer must scroll smoothly downward as playback progresses');
   assert.ok(extras.includes('requestAnimationFrame') && extras.includes('smoothMs'), 'MiniPlayer progress bar must update continuously at 60fps');
   assert.equal(extras.includes('animate-pulse'), false, 'Lyrics in MiniPlayer must not pulse awkwardly in neon green');
   assert.equal(extras.includes('text-[#1ed760] truncate'), false, 'Must replace old green lyric pill with clean crisp white lyrics');
   assert.ok(extras.includes('font-black text-white'), 'Active lyric line must render in crisp white');
-  assert.ok(extras.includes('group-hover/pip:opacity-100') && extras.includes('Opciones del minirreproductor'), 'Controls for lyrics/side/background must sit inside a hover-only 3-dots menu');
-  assert.ok(extras.includes('spotifree_pip_lyrics_mode') && extras.includes('toggleLyricsMode'), 'MiniPlayer must expose persisted Modo Letra toggle');
+  assert.ok(extras.includes('sf-pip-root:hover .sf-pip-menu-btn') && extras.includes('Opciones del minirreproductor'), 'Controls for lyrics/side/background must sit inside a hover-only 3-dots menu');
+  assert.ok(extras.includes('spotifree_pip_lyrics_mode') && extras.includes('toggleLyricsMode'), 'MiniPlayer must expose persisted Modo Letra / full-bleed cover toggle');
   assert.ok(extras.includes('spotifree_pip_art_side') && extras.includes("flex-row-reverse") && extras.includes("flex-row"), 'MiniPlayer must switch between Cover Left / Lyrics Right and Lyrics Left / Cover Right');
   assert.ok(extras.includes('toggleShuffle') && extras.includes('toggleRepeat'), 'MiniPlayer must include Shuffle and Repeat controls');
 });

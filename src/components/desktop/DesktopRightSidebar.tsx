@@ -38,6 +38,9 @@ import { useKaraokeMode } from '../../utils/useKaraokeMode';
 import { KaraokeMicButton } from '../common/KaraokeMicButton';
 import { getTrackCoverUrl, resolveTrackCoversBatch, isPlaylistOrGenericCover } from '../../utils/trackCovers';
 import { handleImageError, DEFAULT_FALLBACK_COVER } from '../../utils/imageFallback';
+import { resolveSidebarArtistConcerts } from '../../services/artistTourService';
+import { useSpotifreeMixes } from '../../services/spotifreeMixes';
+import { MusicVideoCard } from '../common/MusicVideoCard';
 
 interface DesktopRightSidebarProps {
   onSelectPlaylistById?: (id: string, customName?: string, customImage?: string) => void;
@@ -323,12 +326,22 @@ DesktopQueueSidebarView.displayName = 'DesktopQueueSidebarView';
 
 export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSelectPlaylistById }) => {
   const { activeRightSidebar, closeRightSidebar } = useUIStore();
-  const { currentTrack, queue, playTrack, toggleLike, likedTrackIds } = usePlayerStore(
-    useShallow((s) => ({ currentTrack: s.currentTrack, queue: s.queue, playTrack: s.playTrack, toggleLike: s.toggleLike, likedTrackIds: s.likedTrackIds }))
+  const { currentTrack, queue, currentContextId, currentContextName, playTrack, toggleLike, likedTrackIds } = usePlayerStore(
+    useShallow((s) => ({
+      currentTrack: s.currentTrack,
+      queue: s.queue,
+      currentContextId: s.currentContextId,
+      currentContextName: s.currentContextName,
+      playTrack: s.playTrack,
+      toggleLike: s.toggleLike,
+      likedTrackIds: s.likedTrackIds,
+    }))
   );
   // Only subscribe to live audio ticker when viewing lyrics/now-playing to keep queue view rock-solid
   const progressMs = usePlayerStore((s) => (activeRightSidebar === 'lyrics' || activeRightSidebar === 'now-playing' ? s.progressMs : 0));
   const playlists = useSpotifyDataStore((s) => s.playlists);
+  const playlistDetailsCache = useSpotifyDataStore((s) => s.playlistDetailsCache);
+  const sfMixes = useSpotifreeMixes((s) => s.mixes);
   // "Seguir" puts the artist in Tu biblioteca (same as the artist page's button)
   const followArtistId = currentTrack?.artists?.[0]?.id;
   const followArtistName = currentTrack?.artists?.[0]?.name;
@@ -380,7 +393,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     if (!primary && !title) return;
     let cancelled = false;
     setTrackCredits([]);
-    setTrackConcerts([]);
+    setTrackConcerts(resolveSidebarArtistConcerts(primary));
     setInsightsLoading(true);
     const params = new URLSearchParams({
       action: 'track-insights',
@@ -393,7 +406,9 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       .then((data) => {
         if (cancelled || !data) return;
         if (Array.isArray(data.credits)) setTrackCredits(data.credits);
-        if (Array.isArray(data.concerts)) setTrackConcerts(data.concerts);
+        if (Array.isArray(data.concerts) && data.concerts.length > 0) {
+          setTrackConcerts(data.concerts);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -703,11 +718,17 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
 
   const isLiked = currentTrack ? likedTrackIds.includes(currentTrack.id) : false;
 
-  // Find current context playlist name
-  const currentPlaylist = playlists.find(
-    (p) => (currentTrack as any)?.playlistId === p.id || p.tracks?.items?.some((t) => t.id === currentTrack?.id)
-  );
-  const contextTitle = currentPlaylist?.name || currentTrack?.album?.name || primaryArtist || 'Romeo & Prince';
+  // Resolve active context playlist/album/mix dynamically (handles cross-device sync & playlist switches)
+  const resolvedContextId = currentContextId || (currentTrack as any)?.playlistId || null;
+  const currentPlaylist =
+    (resolvedContextId
+      ? playlists.find((p) => p.id === resolvedContextId) ||
+        playlistDetailsCache?.[resolvedContextId] ||
+        sfMixes.find((m) => m.id === resolvedContextId)
+      : undefined) ||
+    playlists.find((p) => (currentTrack as any)?.playlistId === p.id || p.tracks?.items?.some((t) => t.id === currentTrack?.id));
+  const contextTargetId = currentPlaylist?.id || resolvedContextId;
+  const contextTitle = currentPlaylist?.name || currentContextName || currentTrack?.album?.name || primaryArtist || 'Spotifree';
 
   const handleArtistClick = (artistName: string, artistId?: string) => {
     const id = artistId || artistName.toLowerCase().replace(/[\s&]+/g, '-');
@@ -779,7 +800,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </button>
 
               <span
-                onClick={() => currentPlaylist && onSelectPlaylistById?.(currentPlaylist.id, currentPlaylist.name)}
+                onClick={() => contextTargetId && onSelectPlaylistById?.(contextTargetId, contextTitle, currentPlaylist?.images?.[0]?.url)}
                 className="font-bold text-[15px] text-white truncate hover:underline cursor-pointer font-['SpotifyMixUI'] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)] transition-all duration-300"
               >
                 {contextTitle}
@@ -1348,35 +1369,20 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </div>
             )}
 
-            {/* Videoclip Oficial */}
-            <div className="rounded-xl p-4 bg-[#1f1f1f] space-y-3 shadow-lg border border-white/5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <VideoSwitchNativeIcon size={16} className="text-[#1ed760]" />
-                  <h3 className="font-bold text-sm text-white">Videoclip oficial</h3>
-                </div>
-                <span className="text-[10px] font-bold text-white/50 bg-white/10 px-2 py-0.5 rounded uppercase">
-                  Video HD
-                </span>
-              </div>
-
-              <div className="w-full aspect-video rounded-lg overflow-hidden bg-black relative shadow-inner">
-                {officialVideoId || videoId ? (
-                  <iframe
-                    src={`https://www.youtube.com/embed/${officialVideoId || videoId}?enablejsapi=1&origin=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : 'https://spotifreeweb.vercel.app')}&widget_referrer=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : 'https://spotifreeweb.vercel.app')}&rel=0&playsinline=1`}
-                    title={`${currentTrack?.name} - Videoclip`}
-                    className="w-full h-full border-0"
-                    referrerPolicy="strict-origin-when-cross-origin"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xs text-white/40">
-                    Buscando videoclip...
-                  </div>
-                )}
-              </div>
-            </div>
+            {/* Videoclip / Vídeos musicales relacionados (Spotify-style card) */}
+            {currentTrack && (
+              <MusicVideoCard
+                videoId={officialVideoId || videoId}
+                trackName={currentTrack.name}
+                artistName={parseTrackArtists(currentTrack.artists).map((a) => a.name).join(', ') || primaryArtist}
+                fallbackCover={hdCover !== DEFAULT_FALLBACK_COVER ? hdCover : undefined}
+                onMoreOptions={(e) => {
+                  e.stopPropagation();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  useUIStore.getState().openContextMenu(Math.max(8, r.right - 286), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
+                }}
+              />
+            )}
 
             {/* 6. "A continuación en la cola" */}
             {upcomingQueue.length > 0 && (

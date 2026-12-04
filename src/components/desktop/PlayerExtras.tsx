@@ -17,22 +17,31 @@ import { fetchLyricsUnified, parseEnhancedLyrics, getSynchronizedLyricProgress, 
 import { DeviceNativeIcon, MiniplayerNativeIcon } from '../icons/SpotifyNativeIcons';
 import { AUDIO_SINK_KEY, applyOutput, canChooseWebOutput, restoreAudioOutput } from '../../services/audioOutputService';
 import { extractDominantColorFromImage, resolveVibrantColor } from '../../utils/spotifyColor';
-import { fetchTrackCanvas } from '../../services/spotifyApi';
+import { fetchTrackCanvas, searchSpotify } from '../../services/spotifyApi';
 
 const MINI_PIP_STYLES = `
-@keyframes sfPipLyricDown {
-  0% { opacity: 0.12; transform: translateY(-14px); }
-  100% { opacity: 1; transform: translateY(0); }
+.sf-pip-menu-btn {
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 180ms ease, transform 180ms ease, background-color 150ms ease;
 }
-@keyframes sfPipLyricSubDown {
-  0% { opacity: 0; transform: translateY(-10px); }
-  100% { opacity: 0.55; transform: translateY(0); }
+.sf-pip-root:hover .sf-pip-menu-btn,
+.sf-pip-menu-btn:focus-visible,
+.sf-pip-menu-btn[data-open="true"] {
+  opacity: 1;
+  transform: scale(1);
 }
-.sf-pip-lyric-active {
-  animation: sfPipLyricDown 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.sf-pip-lyrics-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-behavior: smooth;
 }
-.sf-pip-lyric-sub {
-  animation: sfPipLyricSubDown 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.sf-pip-lyrics-scroll::-webkit-scrollbar {
+  display: none;
+}
+.sf-pip-lyric-line {
+  transition: opacity 340ms ease, transform 340ms cubic-bezier(0.22, 1, 0.36, 1), color 260ms ease;
+  will-change: transform, opacity;
 }
 `;
 
@@ -219,6 +228,9 @@ const MiniPlayerWindow: React.FC = () => {
   const [smoothMs, setSmoothMs] = useState<number>(progressMs);
   const [canvasUrl, setCanvasUrl] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [pipSize, setPipSize] = useState<{ w: number; h: number }>({ w: 356, h: 375 });
+  const rootContainerRef = useRef<HTMLDivElement>(null);
+  const lyricsViewportRef = useRef<HTMLDivElement>(null);
   const menuBoxRef = useRef<HTMLDivElement>(null);
   const lastSyncRef = useRef<{ baseMs: number; wallMs: number }>({
     baseMs: progressMs,
@@ -289,23 +301,56 @@ const MiniPlayerWindow: React.FC = () => {
   }, [menuOpen]);
 
   useEffect(() => {
+    const el = rootContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setPipSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const vp = lyricsViewportRef.current;
+    if (!vp || activeLineIdx < 0 || !lyricsMode) return;
+    const row = vp.querySelector(`[data-pip-line="${activeLineIdx}"]`) as HTMLElement | null;
+    if (!row) return;
+    const targetTop = Math.max(0, row.offsetTop - vp.clientHeight / 2 + row.offsetHeight / 2);
+    vp.scrollTo({ top: targetTop, behavior: 'smooth' });
+  }, [activeLineIdx, syncedLines.length, pipSize.w, pipSize.h, lyricsMode]);
+
+  useEffect(() => {
     if (!currentTrack || bgMode !== 'canvas') {
       setCanvasUrl(null);
       return;
     }
     let cancelled = false;
     setCanvasUrl(null);
-    fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name || '')
-      .then((url) => {
+    const artistName = currentTrack.artists?.[0]?.name || '';
+    (async () => {
+      try {
+        let url = await fetchTrackCanvas(currentTrack.id, currentTrack.name, artistName);
+        if (!url && currentTrack.name) {
+          const sr = await searchSpotify(`${currentTrack.name} ${artistName}`.trim(), { limit: 3 }).catch(() => null);
+          const candidateId = sr?.tracks?.items?.[0]?.id;
+          if (candidateId && candidateId !== currentTrack.id) {
+            url = await fetchTrackCanvas(candidateId, currentTrack.name, artistName);
+          }
+        }
         if (!cancelled && url) {
           setCanvasUrl(url);
         }
-      })
-      .catch(() => {});
+      } catch {}
+    })();
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.id, bgMode]);
+  }, [currentTrack?.id, currentTrack?.name, bgMode]);
 
   useEffect(() => {
     if (!currentTrack) {
@@ -409,11 +454,12 @@ const MiniPlayerWindow: React.FC = () => {
 
   const liked = likedTrackIds.includes(currentTrack.id);
   const pct = durationMs > 0 ? Math.min(100, (smoothMs / durationMs) * 100) : 0;
-  const prevLine = activeLineIdx > 0 ? syncedLines[activeLineIdx - 1]?.text : '';
-  const currentLine = activeLineIdx >= 0 ? syncedLines[activeLineIdx]?.text : '';
-  const nextLine = activeLineIdx >= 0 && activeLineIdx + 1 < syncedLines.length ? syncedLines[activeLineIdx + 1]?.text : '';
   const showCanvasVideo = bgMode === 'canvas' && Boolean(canvasUrl);
   const isShuffleActive = isShuffle || shuffleMode === 'all' || shuffleMode === 'smart';
+  const activeLyricPx = Math.round(Math.max(13, Math.min(25, pipSize.w * 0.043)));
+  const subLyricPx = Math.round(Math.max(10.5, Math.min(18, pipSize.w * 0.031)));
+  const splitCoverPx = Math.round(Math.max(72, Math.min(164, Math.min(pipSize.w, pipSize.h) * 0.28)));
+  const lyricViewportMaxPx = Math.round(Math.max(108, pipSize.h - 195));
 
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -425,10 +471,11 @@ const MiniPlayerWindow: React.FC = () => {
 
   return (
     <div
-      className="group/pip relative h-full w-full overflow-hidden select-none font-['SpotifyMixUI',sans-serif] text-white flex flex-col justify-between"
+      ref={rootContainerRef}
+      className="sf-pip-root relative h-full w-full overflow-hidden select-none font-['SpotifyMixUI',sans-serif] text-white flex flex-col justify-between"
       style={{
         backgroundColor: ambientHex,
-        backgroundImage: showCanvasVideo
+        backgroundImage: showCanvasVideo || (!lyricsMode && cover)
           ? undefined
           : 'linear-gradient(160deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.56) 56%, rgba(8, 8, 12, 0.90) 100%)',
         transition: 'background-color 0.7s ease',
@@ -436,7 +483,7 @@ const MiniPlayerWindow: React.FC = () => {
     >
       <style>{MINI_PIP_STYLES}</style>
 
-      {showCanvasVideo && canvasUrl && (
+      {showCanvasVideo && canvasUrl ? (
         <>
           <video
             key={canvasUrl}
@@ -449,7 +496,16 @@ const MiniPlayerWindow: React.FC = () => {
           />
           <div className="absolute inset-0 z-0 pointer-events-none bg-gradient-to-b from-black/55 via-black/45 to-black/85" />
         </>
-      )}
+      ) : !lyricsMode && cover ? (
+        <>
+          <img
+            src={cover}
+            alt=""
+            className="absolute inset-0 w-full h-full object-cover z-0 pointer-events-none"
+          />
+          <div className="absolute inset-0 z-0 pointer-events-none bg-gradient-to-b from-black/45 via-black/10 to-black/85" />
+        </>
+      ) : null}
 
       {/* Top Bar: Minimal Spotifree badge + Hover-only 3-dots menu */}
       <div className="relative z-30 px-3.5 pt-2.5 pb-1 flex items-center justify-between gap-2">
@@ -457,27 +513,28 @@ const MiniPlayerWindow: React.FC = () => {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-white/90 shrink-0 drop-shadow">
             <path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424c-.18.295-.563.387-.857.207-2.35-1.435-5.308-1.76-8.793-.963-.335.077-.67-.133-.746-.468-.077-.334.132-.67.467-.746 3.808-.87 7.076-.496 9.722 1.115.294.18.386.563.207.855zm1.226-2.72c-.226.367-.706.482-1.072.257-2.687-1.652-6.785-2.131-9.965-1.166-.413.127-.848-.106-.973-.518-.125-.413.108-.848.52-.973 3.632-1.102 8.147-.568 11.233 1.328.366.226.481.707.257 1.072zm.105-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.494.15-1.018-.13-1.168-.624-.15-.494.13-1.018.624-1.168 3.532-1.073 9.404-.866 13.115 1.337.445.264.59.838.327 1.282-.264.443-.838.59-1.28.327z" />
           </svg>
-          <span className="text-[11px] font-bold tracking-wide text-white/80 truncate drop-shadow">Spotifree</span>
+          <span className="text-[11px] font-bold tracking-wide text-white/85 truncate drop-shadow">Spotifree</span>
         </div>
 
         <div className="relative shrink-0" ref={menuBoxRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
+            data-open={menuOpen ? 'true' : 'false'}
             aria-label="Opciones del minirreproductor"
             aria-expanded={menuOpen}
             title="Opciones"
-            className={`w-7 h-7 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center transition-opacity duration-200 cursor-pointer backdrop-blur-sm ${
-              menuOpen ? 'opacity-100' : 'opacity-0 group-hover/pip:opacity-100 focus:opacity-100'
-            }`}
+            className="sf-pip-menu-btn w-8 h-8 rounded-full bg-black/50 hover:bg-black/80 border border-white/15 text-white flex items-center justify-center cursor-pointer backdrop-blur-md shadow-md"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M3 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m6.5 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M16 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0" />
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="2" />
+              <circle cx="12" cy="12" r="2" />
+              <circle cx="19" cy="12" r="2" />
             </svg>
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-8 w-52 py-1 rounded-lg bg-[#282828] border border-white/10 shadow-[0_14px_30px_rgba(0,0,0,0.65)] text-xs text-white z-40">
+            <div className="absolute right-0 top-9 w-52 py-1 rounded-xl bg-[#242424] border border-white/15 shadow-[0_14px_32px_rgba(0,0,0,0.75)] text-xs text-white z-40">
               <button
                 type="button"
                 onClick={() => {
@@ -487,8 +544,8 @@ const MiniPlayerWindow: React.FC = () => {
                 className="w-full px-3 py-2 flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer text-left"
               >
                 <span className="font-semibold">Modo letra</span>
-                <span className={`font-bold ${lyricsMode ? 'text-[#1ed760]' : 'text-white/50'}`}>
-                  {lyricsMode ? 'Activo' : 'Oculto'}
+                <span className={`font-bold ${lyricsMode ? 'text-[#1ed760]' : 'text-white/60'}`}>
+                  {lyricsMode ? 'Activo' : 'Solo portada'}
                 </span>
               </button>
               {lyricsMode && (
@@ -501,7 +558,7 @@ const MiniPlayerWindow: React.FC = () => {
                   className="w-full px-3 py-2 flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <span className="font-semibold">Portada / Letra</span>
-                  <span className="text-white/70 font-medium">
+                  <span className="text-white/75 font-medium">
                     {artSide === 'left' ? 'Portada izq.' : 'Portada der.'}
                   </span>
                 </button>
@@ -515,8 +572,8 @@ const MiniPlayerWindow: React.FC = () => {
                 className="w-full px-3 py-2 flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer text-left"
               >
                 <span className="font-semibold">Fondo</span>
-                <span className={`font-medium ${bgMode === 'canvas' ? 'text-[#1ed760]' : 'text-white/70'}`}>
-                  {bgMode === 'canvas' ? 'Video Canvas' : 'Color dinámico'}
+                <span className={`font-medium ${bgMode === 'canvas' ? 'text-[#1ed760]' : 'text-white/75'}`}>
+                  {bgMode === 'canvas' ? 'Video Canvas' : lyricsMode ? 'Color dinámico' : 'Portada'}
                 </span>
               </button>
             </div>
@@ -524,32 +581,54 @@ const MiniPlayerWindow: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Content Area: Centered Cover or Split Side-by-Side (Cover <-> Downward Animated White Lyrics) */}
-      <div className="relative z-10 flex-1 flex items-center justify-center px-4 py-1.5 min-h-0">
+      {/* Main Content Area: Full-bleed cover OR Responsive Cover <-> Fluid Scroll Lyrics */}
+      <div className="relative z-10 flex-1 flex items-center justify-center px-4 py-1 min-h-0">
         {lyricsMode ? (
           <div className={`w-full flex items-center gap-3.5 min-w-0 ${artSide === 'right' ? 'flex-row-reverse' : 'flex-row'}`}>
             {cover && (
-              <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/15 shrink-0 group">
+              <div
+                style={{ width: `${splitCoverPx}px`, height: `${splitCoverPx}px` }}
+                className="relative rounded-xl overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/15 shrink-0 group"
+              >
                 <img src={cover} alt="" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
               </div>
             )}
 
-            <div className="flex-1 min-w-0 flex flex-col justify-center overflow-hidden">
-              {currentLine ? (
-                <div key={`${currentTrack.id}-${activeLineIdx}`} className="space-y-1.5">
-                  {prevLine && (
-                    <p className="sf-pip-lyric-sub text-[11px] font-semibold text-white/45 line-clamp-1 leading-snug">
-                      {prevLine}
-                    </p>
-                  )}
-                  <p className="sf-pip-lyric-active text-[14px] sm:text-[15px] font-black text-white leading-snug line-clamp-3 drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
-                    {currentLine}
-                  </p>
-                  {nextLine && (
-                    <p className="sf-pip-lyric-sub text-[11px] font-semibold text-white/50 line-clamp-1 leading-snug">
-                      {nextLine}
-                    </p>
-                  )}
+            <div className="flex-1 min-w-0 flex flex-col justify-center">
+              {syncedLines.length > 0 ? (
+                <div
+                  ref={lyricsViewportRef}
+                  style={{
+                    maxHeight: `${lyricViewportMaxPx}px`,
+                    maskImage: 'linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%)',
+                    WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%)',
+                  }}
+                  className="sf-pip-lyrics-scroll overflow-y-auto py-8 space-y-2"
+                >
+                  {syncedLines.map((line, i) => {
+                    const isActive = i === activeLineIdx;
+                    const dist = Math.abs(i - activeLineIdx);
+                    if (dist > 6 && activeLineIdx >= 0) return null;
+                    return (
+                      <p
+                        key={`${currentTrack.id}-${i}`}
+                        data-pip-line={i}
+                        style={{
+                          fontSize: `${isActive ? activeLyricPx : subLyricPx}px`,
+                          opacity: isActive ? 1 : dist === 1 ? 0.56 : 0.28,
+                          transform: isActive ? 'scale(1)' : 'scale(0.96)',
+                          transformOrigin: artSide === 'right' ? 'right center' : 'left center',
+                        }}
+                        className={`sf-pip-lyric-line leading-snug ${
+                          isActive
+                            ? 'font-black text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]'
+                            : 'font-semibold text-white'
+                        }`}
+                      >
+                        {line.text}
+                      </p>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-xs font-medium text-white/60 leading-snug">
@@ -559,11 +638,7 @@ const MiniPlayerWindow: React.FC = () => {
             </div>
           </div>
         ) : (
-          cover && (
-            <div className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-2xl overflow-hidden shadow-[0_14px_36px_rgba(0,0,0,0.75)] border border-white/15 shrink-0 my-auto group">
-              <img src={cover} alt="" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
-            </div>
-          )
+          <div className="flex-1" aria-hidden="true" />
         )}
       </div>
 

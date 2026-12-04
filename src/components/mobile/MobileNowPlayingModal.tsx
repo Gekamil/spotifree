@@ -53,6 +53,8 @@ import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downlo
 import { parseTrackArtists } from '../../utils/trackArtists';
 import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { openDevicePickerSheet, useAudioOutputStore } from '../../services/audioOutputService';
+import { resolveSidebarArtistConcerts } from '../../services/artistTourService';
+import { MusicVideoCard } from '../common/MusicVideoCard';
 
 interface MobileNowPlayingModalProps {
   isOpen: boolean;
@@ -1159,47 +1161,14 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
           }}
         />
 
-        {/* SECTION: Official Music Video / Videoclip */}
-        <div className="rounded-2xl bg-[#181818] p-4 space-y-3 shadow-xl border border-white/5 overflow-hidden">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <VideoSwitchNativeIcon size={18} className="text-[#1ed760]" />
-              <span className="font-bold text-sm text-white font-['SpotifyMixUITitle']">
-                Videoclip oficial
-              </span>
-            </div>
-            <span className="text-[10px] font-bold text-white/60 bg-white/10 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-              Video HD
-            </span>
-          </div>
-
-          <div className="w-full aspect-video rounded-xl overflow-hidden bg-black relative shadow-inner">
-            {officialVideoId || videoId ? (
-              <iframe
-                src={`https://www.youtube.com/embed/${officialVideoId || videoId}?enablejsapi=1&origin=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : 'https://spotifreeweb.vercel.app')}&widget_referrer=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : 'https://spotifreeweb.vercel.app')}&rel=0&playsinline=1`}
-                title={`${currentTrack.name} - Videoclip oficial`}
-                className="w-full h-full border-0"
-                referrerPolicy="strict-origin-when-cross-origin"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center text-white/40 gap-2">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z" />
-                </svg>
-                <span className="text-xs">Buscando videoclip...</span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between text-xs text-[#b3b3b3] pt-0.5">
-            <span className="truncate max-w-[240px]">
-              {currentTrack.name} — {artistName}
-            </span>
-            <span className="text-[11px] text-white/40 font-medium">YouTube</span>
-          </div>
-        </div>
+        {/* SECTION: Spotify-style Music Video Card */}
+        <MusicVideoCard
+          videoId={officialVideoId || videoId}
+          trackName={currentTrack.name}
+          artistName={artistName}
+          fallbackCover={coverUrl || undefined}
+          onMoreOptions={() => setIsMenuOpen(true)}
+        />
 
         {/* SECTION: About the Artist Card */}
         <div className="rounded-2xl bg-[#181818] p-5 space-y-3 shadow-lg border border-white/5">
@@ -1256,6 +1225,53 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* SECTION: Artist Tour Concerts Card ("De gira") */}
+        {(() => {
+          const mobileConcerts = resolveSidebarArtistConcerts(artistName);
+          if (!mobileConcerts || mobileConcerts.length === 0) return null;
+          return (
+            <div className="rounded-2xl bg-[#181818] p-5 space-y-3.5 shadow-lg border border-white/5">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-sm text-white font-['SpotifyMixUITitle']">
+                  De gira • {artistName}
+                </span>
+                {onSelectPlaylistById && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSelectPlaylistById(`art-${encodeURIComponent(artistName)}`, artistName, artistPicture || coverUrl);
+                    }}
+                    className="text-xs font-semibold text-[#b3b3b3] hover:text-white cursor-pointer"
+                  >
+                    Ver todo
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2.5">
+                {mobileConcerts.slice(0, 3).map((ev) => (
+                  <a
+                    key={ev.id}
+                    href={ev.url || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-xl active:bg-white/10 transition-colors"
+                  >
+                    <div className="w-12 h-12 rounded-lg bg-[#242424] shrink-0 flex flex-col items-center justify-center leading-tight border border-white/5">
+                      <span className="text-[10px] font-bold text-[#b3b3b3]">{ev.monthShort}</span>
+                      <span className="text-[17px] font-black text-white -mt-0.5">{ev.dayNum}</span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white truncate">{ev.city}</p>
+                      <p className="text-xs text-[#b3b3b3] truncate">{ev.weekdayTime}{ev.venue ? ` • ${ev.venue}` : ''}</p>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* SECTION: Credits Card */}
         <div className="rounded-2xl bg-[#181818] p-5 space-y-3 shadow-lg border border-white/5">

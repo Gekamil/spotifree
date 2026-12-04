@@ -340,4 +340,22 @@ describe('v204: Dynamic Recommendation Spotlights, Android Auto Discovery & Upda
     assert.ok(mobileHeader.includes('<CloudSyncSpinnerIndicator'), 'Mobile header must mount CloudSyncSpinnerIndicator in top-right corner');
     assert.ok(spinner.includes('animate-spin') && spinner.includes('2600'), 'Spinner must animate cleanly and auto-hide shortly after sync');
   });
+
+  it('6. Exact playlist shortcut play, synced RightSidebar context header, MusicVideoCard design, and Tour loading in sidebars', () => {
+    const desktopHome = fs.readFileSync(path.resolve('src/components/desktop/DesktopHomeView.tsx'), 'utf8');
+    assert.ok(desktopHome.includes('fetchPlaylistDetails(card.id)'), 'Home shortcut play must resolve full playlist details via fetchPlaylistDetails');
+    assert.ok(desktopHome.includes('playTrack(start, items, card.id, contextNameHint || card.name)'), 'Home quick play must pass exact playlist contextId and contextName');
+
+    const rightSidebar = fs.readFileSync(path.resolve('src/components/desktop/DesktopRightSidebar.tsx'), 'utf8');
+    assert.ok(rightSidebar.includes('currentContextId') && rightSidebar.includes('currentContextName'), 'RightSidebar header must subscribe to active playback context');
+    assert.ok(rightSidebar.includes('resolveSidebarArtistConcerts'), 'RightSidebar must load artist tour concerts reliably');
+    assert.ok(rightSidebar.includes('<MusicVideoCard'), 'RightSidebar must render Spotify-style MusicVideoCard');
+
+    const mobileModal = fs.readFileSync(path.resolve('src/components/mobile/MobileNowPlayingModal.tsx'), 'utf8');
+    assert.ok(mobileModal.includes('<MusicVideoCard'), 'MobileNowPlayingModal must render Spotify-style MusicVideoCard');
+    assert.ok(mobileModal.includes('resolveSidebarArtistConcerts'), 'MobileNowPlayingModal must display artist tour concerts');
+
+    const mvCard = fs.readFileSync(path.resolve('src/components/common/MusicVideoCard.tsx'), 'utf8');
+    assert.ok(mvCard.includes('maxresdefault.jpg') && mvCard.includes('hqdefault.jpg') && mvCard.includes('playingInline'), 'MusicVideoCard must show clean 16:9 thumbnail preview before starting inline video playback');
+  });
 });
