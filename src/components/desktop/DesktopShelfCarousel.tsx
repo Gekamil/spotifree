@@ -35,6 +35,8 @@ interface DesktopShelfCarouselProps {
   subtitle?: string;
   items: FeedCard[];
   onShowAll?: () => void;
+  onRefreshShelf?: () => void;
+  isRefreshingShelf?: boolean;
   onCardClick?: (item: FeedCard) => void;
   onPlayClick?: (item: FeedCard) => void;
 }
@@ -230,6 +232,8 @@ export const DesktopShelfCarousel: React.FC<DesktopShelfCarouselProps> = ({
   subtitle,
   items,
   onShowAll,
+  onRefreshShelf,
+  isRefreshingShelf = false,
   onCardClick,
   onPlayClick,
 }) => {
@@ -296,14 +300,36 @@ export const DesktopShelfCarousel: React.FC<DesktopShelfCarouselProps> = ({
             </p>
           )}
         </div>
-        {onShowAll && (
-          <button
-            onClick={onShowAll}
-            className="text-xs font-bold text-[#b3b3b3] hover:underline cursor-pointer hover:text-white transition-colors"
-          >
-            Mostrar todos
-          </button>
-        )}
+        <div className="flex items-center gap-3 shrink-0">
+          {onRefreshShelf && (
+            <button
+              type="button"
+              onClick={onRefreshShelf}
+              disabled={isRefreshingShelf}
+              className="px-3 py-1 rounded-full border border-white/15 hover:border-white/40 bg-white/5 hover:bg-white/10 text-xs font-bold text-[#d4d4d4] hover:text-white flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 disabled:opacity-60"
+              title="Generar nuevas playlists personalizadas"
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                className={isRefreshingShelf ? 'animate-spin' : ''}
+              >
+                <path d="M13.65 2.35a8 8 0 1 0 1.63 8.65.75.75 0 1 0-1.39-.56A6.5 6.5 0 1 1 12.5 3.5H9.75a.75.75 0 0 0 0 1.5H14a.75.75 0 0 0 .75-.75V0a.75.75 0 0 0-1.5 0v2.35z" />
+              </svg>
+              <span>{isRefreshingShelf ? 'Generando...' : 'Nuevas listas'}</span>
+            </button>
+          )}
+          {onShowAll && (
+            <button
+              onClick={onShowAll}
+              className="text-xs font-bold text-[#b3b3b3] hover:underline cursor-pointer hover:text-white transition-colors"
+            >
+              Mostrar todos
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Relative container holding scroll row + navigation arrows */}

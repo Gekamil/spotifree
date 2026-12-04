@@ -5396,7 +5396,7 @@ class AudioEngine {
     }
     if (typeof window !== 'undefined') {
       try {
-        (window as any).__aiDJVoiceService?.stopSpeaking?.();
+        (window as any).__aiDJVoiceService?.stopSpeaking();
         this.restoreDuckedVolume(0);
       } catch {}
     }

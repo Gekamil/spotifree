@@ -14,6 +14,7 @@
  */
 import { create } from 'zustand';
 import { isNotInterested } from '../utils/notInterested';
+import { isTrackDisliked, useLabsStore } from './labsService';
 import { isExcludedFromTaste } from '../utils/tasteExclusions';
 import type { Playlist, Track } from '../types/spotify';
 import { usePlayerStore } from '../store/usePlayerStore';
@@ -486,7 +487,7 @@ async function kvDel(key: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // 1. Signals (per account)
 // ---------------------------------------------------------------------------
-type SignalKind = 'play' | 'skip' | 'like' | 'unlike' | 'search' | 'spotify' | 'hide';
+type SignalKind = 'play' | 'complete' | 'skip' | 'like' | 'unlike' | 'search' | 'spotify' | 'hide';
 interface Signal {
   k: SignalKind;
   t: string; // title ('' for artist-only signals)
@@ -498,8 +499,26 @@ interface Signal {
 
 import { getActiveUserId } from '../utils/userStorage';
 
-const WEIGHT: Record<SignalKind, number> = { play: 1, skip: -0.6, like: 4, unlike: -4, search: 1.5, spotify: 0.8, hide: -5 };
-const HALF_LIFE_DAYS: Record<SignalKind, number> = { play: 60, skip: 30, like: 240, unlike: 120, search: 30, spotify: 90, hide: 365 };
+const WEIGHT: Record<SignalKind, number> = {
+  play: 1.0,
+  complete: 2.2,
+  skip: -1.1,
+  like: 4.5,
+  unlike: -4.0,
+  search: 1.8,
+  spotify: 0.8,
+  hide: -6.0,
+};
+const HALF_LIFE_DAYS: Record<SignalKind, number> = {
+  play: 60,
+  complete: 90,
+  skip: 35,
+  like: 240,
+  unlike: 120,
+  search: 30,
+  spotify: 90,
+  hide: 365,
+};
 const MAX_SIGNALS = 4000;
 
 const uid = () => {
@@ -582,9 +601,10 @@ function installSignalHooks() {
   if (hooksInstalled || typeof window === 'undefined') return;
   hooksInstalled = true;
 
-  // Plays (30 s or more) and skips
+  // Plays (30 s+), full track completions (>= 78%), and skips (< 15s)
   let curId: string | null = null;
   let curLogged = false;
+  let curCompleteLogged = false;
   let curTrack: Track | null = null;
   let lastProgress = 0;
   usePlayerStore.subscribe((s) => {
@@ -596,14 +616,21 @@ function installSignalHooks() {
       curId = t?.id || null;
       curTrack = t || null;
       curLogged = false;
+      curCompleteLogged = false;
       lastProgress = 0;
       return;
     }
     lastProgress = s.progressMs || 0;
+    const excluded = isExcludedFromTaste((s as any).currentContextId);
     if (t && !curLogged && lastProgress >= 30000) {
       curLogged = true;
       // "Excluir de tu perfil de gustos": plays from that playlist don't count
-      if (!isExcludedFromTaste((s as any).currentContextId)) logSignal({ k: 'play', t: t.name, a: firstArtist(t), id: t.id, img: coverOf(t) });
+      if (!excluded) logSignal({ k: 'play', t: t.name, a: firstArtist(t), id: t.id, img: coverOf(t) });
+    }
+    const durMs = Math.max(t?.duration_ms || 0, (s as any).durationMs || 0);
+    if (t && !curCompleteLogged && durMs >= 45000 && lastProgress >= durMs * 0.78) {
+      curCompleteLogged = true;
+      if (!excluded) logSignal({ k: 'complete', t: t.name, a: firstArtist(t), id: t.id, img: coverOf(t) });
     }
   });
 
@@ -793,12 +820,34 @@ export function buildTasteProfile(): TasteProfile {
   }
 
   // Everything that happened in Spotifree (and Spotify's recent plays), fading with age
+  const labsState = useLabsStore.getState();
+  const likedLabSet = new Set(labsState.likedTasteKeys || []);
+  const dislikedLabSet = new Set(labsState.dislikedTasteKeys || []);
+
   for (const s of readSignals()) {
     const ageDays = (now - s.ts) / DAY;
     const w = WEIGHT[s.k] * Math.pow(0.5, ageDays / HALF_LIFE_DAYS[s.k]);
     const recentW = ageDays <= 30 ? WEIGHT[s.k] : 0;
-    addArtist(s.a, w * (s.t ? 0.7 : 1), recentW * 0.7, undefined);
+    addArtist(s.a, w * (s.t ? 0.75 : 1), recentW * 0.75, undefined);
     if (s.t) addTrack(makeTrack(s.id, s.t, s.a, s.img), w, recentW, s.ts);
+  }
+
+  // Incorporate explicit Labs taste likes & dislikes (especially artist penalty for disliked tracks)
+  if (dislikedLabSet.size > 0 || likedLabSet.size > 0) {
+    for (const [k, tk] of tracks.entries()) {
+      const idSig = tk.track?.id ? `id:${tk.track.id}` : '';
+      const nameArtistSig = `na:${norm(tk.track.name)}::${norm(firstArtist(tk.track))}`;
+      if ((idSig && dislikedLabSet.has(idSig)) || dislikedLabSet.has(nameArtistSig)) {
+        tk.score -= 6;
+        tk.recent -= 4;
+        addArtist(firstArtist(tk.track), -1.8, -1.2);
+        known.add(k);
+      } else if ((idSig && likedLabSet.has(idSig)) || likedLabSet.has(nameArtistSig)) {
+        tk.score += 2.5;
+        tk.recent += 1.5;
+        addArtist(firstArtist(tk.track), 1.4, 1.0);
+      }
+    }
   }
 
   return {
@@ -1860,7 +1909,10 @@ export interface SpotifreeMix extends Playlist {
     | 'sp-extract'
     | 'bridge'
     | 'context'
-    | 'pop-dynamic';
+    | 'pop-dynamic'
+    | 'search-intent'
+    | 'temporal'
+    | 'recent-radio';
 }
 
 
@@ -3519,14 +3571,44 @@ function dedupe(list: Track[], known?: Set<string>, perArtist = 99): Track[] {
   const out: Track[] = [];
   for (const t of list) {
     const k = trackKey(t.name, firstArtist(t));
-    // "No me interesa": never in a Spotifree playlist
-    if (seen.has(k) || (known && known.has(k)) || isNotInterested(t)) continue;
+    // "No me interesa" and Labs disliked songs stay out of Spotifree playlists
+    if (seen.has(k) || (known && known.has(k)) || isNotInterested(t) || isTrackDisliked(t)) continue;
     const a = norm(firstArtist(t));
     const n = perA.get(a) || 0;
     if (n >= perArtist) continue;
     seen.add(k);
     perA.set(a, n + 1);
     out.push(t);
+  }
+  return out;
+}
+
+/**
+ * Reorders a tracklist so the same primary artist does not stack consecutively
+ * when enough distinct artists exist in the pool.
+ */
+export function interleaveByArtist(tracks: Track[], maxConsecutive = 1): Track[] {
+  if (!tracks || tracks.length <= 2) return tracks || [];
+  const remaining = tracks.slice();
+  const out: Track[] = [];
+  let lastArtist = '';
+  let streak = 0;
+
+  while (remaining.length > 0) {
+    let pickIdx = remaining.findIndex((t) => {
+      const a = norm(firstArtist(t));
+      return !a || a !== lastArtist || streak < maxConsecutive;
+    });
+    if (pickIdx === -1) pickIdx = 0;
+    const [picked] = remaining.splice(pickIdx, 1);
+    const pickedArtist = norm(firstArtist(picked));
+    if (pickedArtist && pickedArtist === lastArtist) {
+      streak += 1;
+    } else {
+      lastArtist = pickedArtist;
+      streak = 1;
+    }
+    out.push(picked);
   }
   return out;
 }
@@ -3577,7 +3659,16 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
   const day = today();
   const week = isoWeek();
   const userName = useSpotifyDataStore.getState().user?.display_name || '';
-  const randDay = rng(hash(`${uid()}:${day}`));
+  const regenSalt = (() => {
+    try {
+      return Number(localStorage.getItem(`spotifree_mix_salt_${uid()}`) || 0) || 0;
+    } catch {
+      return 0;
+    }
+  })();
+  const saltSuffix = regenSalt > 0 ? `:r${regenSalt}` : '';
+  const daySalted = `${day}${saltSuffix}`;
+  const randDay = rng(hash(`${uid()}:${daySalted}`));
 
   // Names already on Home / in the library (Spotify's own "Mix diario 1-6", "Descubrimiento
   // semanal", "Mix de X"…): ours never take the same name, so nothing looks repeated
@@ -3658,42 +3749,126 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
 
   // Descubrimiento semanal: artists the user doesn't listen to yet (changes every Monday)
   {
-    const r = rng(hash(`${uid()}:${week}:discover`)); // changes every week
+    const r = rng(hash(`${uid()}:${week}${saltSuffix}:discover`)); // changes every week or on regenerate
     const pool = seeds.flatMap((s) => disc.get(norm(s.name))?.related || []).filter((x) => !profile.knownArtists.has(norm(x.name)));
     const freq = new Map<string, number>();
     pool.forEach((x) => freq.set(norm(x.name), (freq.get(norm(x.name)) || 0) + 1));
     const tracks = shuffle(pool, r)
       .sort((a, b) => (freq.get(norm(b.name)) || 0) - (freq.get(norm(a.name)) || 0))
-      .flatMap((x) => shuffle(x.top, r).slice(0, 3));
-    const items = dedupe(tracks, profile.known, 2).slice(0, 30);
+      .flatMap((x) => shuffle(x.top, r).slice(0, 4));
+    const items = interleaveByArtist(dedupe(tracks, profile.known, 3)).slice(0, 38);
     if (items.length >= 5) {
       const imgs = shuffle(items.map(coverOf).filter(Boolean), r);
       const name = nameFor('Descubrimiento semanal', 'Tu descubrimiento semanal');
-      const cover = (await makeCover(name, hash(week) % 2 ? 'collage' : 'single', imgs, '#3d2b66')) || imgs[0] || '';
+      const cover = (await makeCover(name, hash(week) % 2 ? 'collage' : 'single', imgs, '#3d2b66', daySalted)) || imgs[0] || '';
       out.push(mix('sf-discover-weekly', 'discover', name, 'Música nueva elegida para ti. Cambia cada lunes.', items, cover, userName));
     }
   }
 
   // Radar de novedades: releases of the last weeks from the user's artists
   {
-    const fresh = seeds.flatMap((s) => (disc.get(norm(s.name))?.recent || []).flatMap((a) => a.tracks.slice(0, 4)));
-    const items = shuffle(dedupe(fresh, undefined, 5), rng(hash(`${uid()}:${week}:radar`))).slice(0, 30); // weekly
+    const fresh = seeds.flatMap((s) => (disc.get(norm(s.name))?.recent || []).flatMap((a) => a.tracks.slice(0, 5)));
+    const relFresh = seeds.slice(0, 5).flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 2)));
+    const rawItems = shuffle(dedupe(fresh, undefined, 5), rng(hash(`${uid()}:${week}${saltSuffix}:radar`)));
+    const items = interleaveByArtist(atLeast(rawItems, shuffle(relFresh, randDay), 24, 4)).slice(0, 36);
     if (items.length >= 5) {
       const imgs = shuffle(items.map(coverOf).filter(Boolean), randDay);
       const name = nameFor('Radar de novedades', 'Tu radar de novedades');
-      const cover = (await makeCover(name, 'collage', imgs, '#7a2d3a')) || imgs[0] || '';
+      const cover = (await makeCover(name, 'collage', imgs, '#7a2d3a', daySalted)) || imgs[0] || '';
       out.push(mix('sf-release-radar', 'radar', name, 'Lo último de los artistas que escuchas.', items, cover, userName));
     }
   }
 
   // En repeat: what the user plays most these weeks
   {
-    const items = profile.tracks.filter((t) => t.recent > 0).sort((a, b) => b.recent - a.recent).map((t) => t.track).slice(0, 30);
+    const items = interleaveByArtist(
+      profile.tracks.filter((t) => t.recent > 0).sort((a, b) => b.recent - a.recent).map((t) => t.track)
+    ).slice(0, 38);
     if (items.length >= 8) {
       const imgs = items.map(coverOf).filter(Boolean);
       const name = nameFor('En repeat', 'Lo que más escuchas');
-      const cover = (await makeCover(name, 'banner', imgs, '#1f5f4a')) || imgs[0] || '';
+      const cover = (await makeCover(name, 'banner', imgs, '#1f5f4a', daySalted)) || imgs[0] || '';
       out.push(mix('sf-on-repeat', 'repeat', name, 'Las canciones que más te gustan ahora mismo.', items, cover, userName));
+    }
+  }
+
+  // Tu semana en bucle: lo mas escuchado de los ultimos 7 dias (evitando temas recien saltados)
+  {
+    const weekCutoff = Date.now() - 7 * DAY;
+    const weekSkipPenalty = new Set<string>();
+    const weekMap = new Map<string, { track: Track; weight: number }>();
+    for (const s of readSignals()) {
+      if (s.ts < weekCutoff || !s.t) continue;
+      const k = trackKey(s.t, s.a);
+      if (s.k === 'skip' || s.k === 'hide' || s.k === 'unlike') {
+        weekSkipPenalty.add(k);
+        continue;
+      }
+      const tr = makeTrack(s.id, s.t, s.a, s.img);
+      const cur = weekMap.get(k) || { track: tr, weight: 0 };
+      cur.weight += WEIGHT[s.k] || 1;
+      if (!coverOf(cur.track) && coverOf(tr)) cur.track = tr;
+      weekMap.set(k, cur);
+    }
+    const weekRanked = [...weekMap.entries()]
+      .filter(([k]) => !weekSkipPenalty.has(k))
+      .sort((a, b) => b[1].weight - a[1].weight)
+      .map(([, v]) => v.track);
+    const recentBackfill = profile.tracks.filter((t) => t.recent > 0).sort((a, b) => b.recent - a.recent).map((t) => t.track);
+    const weekItems = interleaveByArtist(atLeast(dedupe(weekRanked, undefined, 4), recentBackfill, 16, 4)).slice(0, 35);
+    if (weekItems.length >= 6) {
+      const wImgs = weekItems.map(coverOf).filter(Boolean);
+      const wCover = (await makeCover('Tu semana en bucle', 'editorial', wImgs, '#00acc1', `${daySalted}:wloop`)) || wImgs[0] || '';
+      out.push(
+        mix(
+          'sf-weekly-loop',
+          'temporal',
+          'Tu semana en bucle',
+          'Tus obsesiones de los últimos 7 días sin canciones repetidas seguidas',
+          weekItems,
+          wCover,
+          userName
+        )
+      );
+    }
+  }
+
+  // Archivo · Hace unos meses: favoritos de hace 25-180 dias poco escuchados ultimamente
+  {
+    const nowMs = Date.now();
+    const recentCutoff = nowMs - 21 * DAY;
+    const oldCutoff = nowMs - 210 * DAY;
+    const recentPlayedSet = new Set<string>();
+    const archiveMap = new Map<string, { track: Track; score: number }>();
+    for (const s of readSignals()) {
+      if (!s.t) continue;
+      const k = trackKey(s.t, s.a);
+      if (s.ts >= recentCutoff && (s.k === 'play' || s.k === 'complete')) recentPlayedSet.add(k);
+      if (s.ts < recentCutoff && s.ts >= oldCutoff && (s.k === 'play' || s.k === 'complete' || s.k === 'like' || s.k === 'spotify')) {
+        const cur = archiveMap.get(k) || { track: makeTrack(s.id, s.t, s.a, s.img), score: 0 };
+        cur.score += WEIGHT[s.k] || 1;
+        archiveMap.set(k, cur);
+      }
+    }
+    const archiveRanked = [...archiveMap.entries()]
+      .filter(([k]) => !recentPlayedSet.has(k))
+      .sort((a, b) => b[1].score - a[1].score)
+      .map(([, v]) => v.track);
+    const items = interleaveByArtist(shuffle(dedupe(archiveRanked, undefined, 4), randDay)).slice(0, 35);
+    if (items.length >= 6) {
+      const aImgs = shuffle(items.map(coverOf).filter(Boolean), randDay);
+      const aCover = (await makeCover('Archivo · Hace unos meses', 'duotone', aImgs, '#c77c02', `${daySalted}:archive`)) || aImgs[0] || '';
+      out.push(
+        mix(
+          'sf-monthly-archive',
+          'temporal',
+          'Archivo · Hace unos meses',
+          'Temas que quemaste hace un tiempo y llevas semanas sin escuchar',
+          items,
+          aCover,
+          userName
+        )
+      );
     }
   }
 
@@ -3746,16 +3921,16 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     }
   } catch {}
 
-  // Deterministic daily rotation seed so artists change every day
+  // Deterministic daily rotation seed so artists change every day (and on manual refresh)
   const todayDate = new Date();
   const dayOfYear = Math.floor((Date.UTC(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate()) - Date.UTC(todayDate.getFullYear(), 0, 0)) / (24 * 3600 * 1000));
-  const dailyArtistSeed = hash(`${todayDate.toISOString().slice(0, 10)}:${dayOfYear}:artist_rotation`);
+  const dailyArtistSeed = hash(`${daySalted}:${dayOfYear}:artist_rotation`);
   const rotatedPool = shuffle([...artistPool], rng(dailyArtistSeed));
 
   for (const a of rotatedPool.slice(0, 16)) {
     const d = disc.get(norm(a.name));
     const displayName = d?.artist?.name || a.name;
-    const r = rng(hash(`${uid()}:${every(2)}:artist:${a.name}`));
+    const r = rng(hash(`${uid()}:${every(2)}${saltSuffix}:artist:${a.name}`));
     const dTop = d?.top?.length ? d.top : [
       makeTrack(undefined, 'Canción Éxito', displayName),
       makeTrack(undefined, 'Gran Tema', displayName),
@@ -3763,23 +3938,25 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       makeTrack(undefined, 'Tema Favorito', displayName),
       makeTrack(undefined, 'Acústico Directo', displayName),
     ];
-    const items = atLeast(
-      shuffle(dedupe([...dTop.slice(0, 12), ...ownByArtist(a.name).slice(0, 8), ...(d?.related || []).flatMap((x) => x.top.slice(0, 2))], undefined, 12), r),
-      shuffle((d?.related || []).flatMap((x) => x.top.slice(2, 5)), r),
-      25,
-      12
-    ).slice(0, 35);
+    const items = interleaveByArtist(
+      atLeast(
+        shuffle(dedupe([...dTop.slice(0, 15), ...ownByArtist(a.name).slice(0, 10), ...(d?.related || []).flatMap((x) => x.top.slice(0, 3))], undefined, 12), r),
+        shuffle((d?.related || []).flatMap((x) => x.top.slice(3, 6)), r),
+        32,
+        12
+      )
+    ).slice(0, 42);
     if (items.length < 5) continue;
     const title = `Mix de ${displayName}`;
     if (taken.has(norm(title))) continue;
     // Rotate cover styles deterministically per artist and day:
-    const styleHash = Math.abs(hash(`${a.name}:${dayOfYear}`));
+    const styleHash = Math.abs(hash(`${a.name}:${dayOfYear}${saltSuffix}`));
     const availableStyles: CoverStyle[] = ['radio', 'banner', 'badge', 'vinyl', 'banner'];
     const style: CoverStyle = availableStyles[styleHash % availableStyles.length];
     const artistPic = pictureOf(a.name);
     const songCovers = shuffle(items.map(coverOf).filter(Boolean), r);
     const imgs = [artistPic, ...songCovers].filter((u) => u && !isPlaceholderOrAvatar(u));
-    const cover = (await makeCover(title, style, imgs, undefined, `${uid()}:${day}:${a.name}`)) || imgs[0] || artistPic || '';
+    const cover = (await makeCover(title, style, imgs, undefined, `${uid()}:${daySalted}:${a.name}`)) || imgs[0] || artistPic || '';
     out.push(mix(`sf-artist-${norm(a.name).replace(/\s+/g, '-')}`, 'artist', title, `${displayName} y artistas parecidos`, items, cover, userName));
   }
 
@@ -3797,11 +3974,13 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       const mixTitle = `Similar a: ${pl.name.slice(0, 24)}`;
       if (taken.has(norm(mixTitle))) continue;
 
-      const relatedTracks = plArtists.slice(0, 3).flatMap((art) => {
+      const relatedTracks = plArtists.slice(0, 4).flatMap((art) => {
         const d = disc.get(norm(art));
-        return (d?.related || []).flatMap((r) => r.top.slice(0, 4));
+        return [...(d?.top || []).slice(0, 3), ...(d?.related || []).flatMap((r) => r.top.slice(0, 4))];
       });
-      const combinedTracks = dedupe([...plTracks.slice(0, 10), ...relatedTracks], undefined, 10);
+      const combinedTracks = interleaveByArtist(
+        dedupe([...plTracks.slice(0, 12), ...relatedTracks], undefined, 8)
+      ).slice(0, 38);
       if (combinedTracks.length < 5) continue;
 
       const inspiredImgs = [...new Set(combinedTracks.map(coverOf).filter((u) => u && !isPlaceholderOrAvatar(u)))];
@@ -3811,7 +3990,7 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       ];
       if (freshInspiredImgs[0]) usedHeroPhotos.add(freshInspiredImgs[0]);
       const inspiredCover =
-        (await makeCover(mixTitle, 'radio', freshInspiredImgs, undefined, `${uid()}:${day}:${pl.id || pl.name}`)) ||
+        (await makeCover(mixTitle, 'radio', freshInspiredImgs, undefined, `${uid()}:${daySalted}:${pl.id || pl.name}`)) ||
         pl.images?.[0]?.url ||
         '';
       out.push(
@@ -3820,7 +3999,7 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
           'inspired' as any,
           mixTitle,
           `Inspirada en tu lista "${pl.name}" con ${plArtists.slice(0, 2).join(', ')} y más`,
-          combinedTracks.slice(0, 35),
+          combinedTracks,
           inspiredCover,
           userName
         )
@@ -3853,14 +4032,19 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       } catch {}
 
       if (items.length < 4) {
-        // Fallback synthetic vault tracks for reliable complete shelf
-        items = [
-          makeTrack(`sc-${norm(displayName)}-1`, `${displayName} - Hit Mundial (Slowed + Reverb)`, displayName),
-          makeTrack(`sc-${norm(displayName)}-2`, `${displayName} - Club Edit 2026 (Remix)`, displayName),
-          makeTrack(`sc-${norm(displayName)}-3`, `${displayName} - Tema Inédito (Unreleased Leaked)`, displayName),
-          makeTrack(`sc-${norm(displayName)}-4`, `${displayName} - Sesión Acústica En Vivo`, displayName),
-          makeTrack(`sc-${norm(displayName)}-5`, `${displayName} - Sped Up Version`, displayName),
-        ];
+        // Prefer genuine tracks for this artist if available before falling back to synthetic vault titles
+        const realVaultPool = disc.get(norm(artName))?.top || ownByArtist(artName);
+        if (realVaultPool.length >= 4) {
+          items = realVaultPool.slice(0, 18);
+        } else {
+          items = [
+            makeTrack(`sc-${norm(displayName)}-1`, `${displayName} - Hit Mundial (Slowed + Reverb)`, displayName),
+            makeTrack(`sc-${norm(displayName)}-2`, `${displayName} - Club Edit 2026 (Remix)`, displayName),
+            makeTrack(`sc-${norm(displayName)}-3`, `${displayName} - Tema Inédito (Unreleased Leaked)`, displayName),
+            makeTrack(`sc-${norm(displayName)}-4`, `${displayName} - Sesión Acústica En Vivo`, displayName),
+            makeTrack(`sc-${norm(displayName)}-5`, `${displayName} - Sped Up Version`, displayName),
+          ];
+        }
       }
 
       const title = `${displayName}: Remixes, Leaks y Slowed`;
@@ -3907,30 +4091,48 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     return picked;
   };
 
+  // Helper: blend user's own tracks + discovered top/related tracks into ANY Genre, Mood, Era, or Trending playlist
+  const blendUserTracksIntoCategory = (
+    poolItems: Track[],
+    baseArtistsHint: string[],
+    seedKey: string,
+    targetCount = 36
+  ): Track[] => {
+    const artistSet = new Set(baseArtistsHint.map((a) => norm(a.split(/[,&]/)[0])).filter(Boolean));
+    const userCandidates = [
+      ...profile.tracks.map((pt) => pt.track),
+      ...seeds.slice(0, 6).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 4)),
+      ...seeds.slice(0, 6).flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 2))),
+    ];
+    const directMatches = userCandidates.filter((tr) => {
+      const a = norm(firstArtist(tr));
+      return a && [...artistSet].some((pa) => pa.includes(a) || a.includes(pa));
+    });
+    // Also inject up to 5 top liked/recent songs from the user when direct overlap is low so every mood/genre feels personal
+    const personalFallback = profile.tracks
+      .filter((pt) => pt.score >= 1.5)
+      .slice(0, 12)
+      .map((pt) => pt.track);
+    const chosenUser = shuffle(directMatches, rng(hash(`${seedKey}:ublend`))).slice(0, 10);
+    const extraUser = chosenUser.length < 4 ? shuffle(personalFallback, rng(hash(`${seedKey}:ufallback`))).slice(0, 4) : [];
+    const merged = dedupe([...chosenUser, ...extraUser, ...poolItems], undefined, 4);
+    return interleaveByArtist(merged).slice(0, targetCount);
+  };
+
   // Decade / Era Mixes & Genre Mixes ("Mixes por época" y "Playlists por género")
   for (const def of ERA_PLAYLIST_DEFINITIONS) {
     const isGenre = (def as any).category === 'genre';
     const kind: SpotifreeMix['sfKind'] = isGenre ? 'genre' : 'era';
     const eraKey = (def.decade || '').toLowerCase();
-    const seedKey = buildUserCoverSeed(def.id);
-    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 25);
+    const seedKey = `${buildUserCoverSeed(def.id)}${saltSuffix}`;
+    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 30);
     const poolItems = selectedPool.map((t, idx) => toEraTrack(t, def.decade, idx));
-
-    // Blend in matching tracks from user's own profile / discovered related tracks for personalization (especially Pop / Indie / Urbano)
-    const matchingUserTracks =
-      eraKey === 'pop' || eraKey === 'urbano' || eraKey === 'indie' || eraKey === '2020s'
-        ? shuffle(
-            [
-              ...profile.tracks.map((pt) => pt.track),
-              ...seeds.slice(0, 3).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 3)),
-            ].filter((tr) => {
-              const a = norm(firstArtist(tr));
-              return selectedPool.some((sp) => norm(sp.artist).includes(a) || a.includes(norm(sp.artist.split(',')[0])));
-            }),
-            rng(hash(`${seedKey}:blend`))
-          ).slice(0, 6)
-        : [];
-    const items = dedupe([...matchingUserTracks, ...poolItems], undefined, 4).slice(0, 28);
+    const items = blendUserTracksIntoCategory(
+      poolItems,
+      def.pool.map((p) => p.artist),
+      seedKey,
+      36
+    );
 
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[eraKey] || CURATED_CATEGORY_PHOTOS[(def as any).key] || '';
     const baseStyle: CoverStyle = (def as any).coverStyle || (
@@ -3984,9 +4186,15 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
 
   // Mood / Ambience Mixes ("Estados de ánimo y Momentos")
   for (const def of MOOD_PLAYLIST_DEFINITIONS) {
-    const seedKey = buildUserCoverSeed(def.id);
-    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 25);
-    const items = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
+    const seedKey = `${buildUserCoverSeed(def.id)}${saltSuffix}`;
+    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 30);
+    const baseItems = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
+    const items = blendUserTracksIntoCategory(
+      baseItems,
+      def.pool.map((p) => p.artist),
+      seedKey,
+      36
+    );
     const cleanBadge = def.name.replace(/^Mix\s+/i, '').split('&')[0].trim();
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[def.key] || CURATED_CATEGORY_PHOTOS[cleanBadge.toLowerCase()] || '';
     const baseStyle: CoverStyle = (def as any).coverStyle || (
@@ -4028,9 +4236,15 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
 
   // Trending & Global Mixes ("Tendencias & Virales")
   for (const def of TRENDING_PLAYLIST_DEFINITIONS) {
-    const seedKey = buildUserCoverSeed(def.id);
-    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 25);
-    const items = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
+    const seedKey = `${buildUserCoverSeed(def.id)}${saltSuffix}`;
+    const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 30);
+    const baseItems = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
+    const items = blendUserTracksIntoCategory(
+      baseItems,
+      def.pool.map((p) => p.artist),
+      seedKey,
+      36
+    );
     const cleanBadge = def.name.replace(/^Top\s+/i, '').replace(/^Mix\s+/i, '').split(':')[0].trim();
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[def.key] || CURATED_CATEGORY_PHOTOS[cleanBadge.toLowerCase()] || '';
     const baseStyle: CoverStyle = (def as any).coverStyle || (
@@ -4075,46 +4289,78 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
   }
 
   // -------------------------------------------------------------------------
-  // Multi-Algorithm Daily Playlists:
-  // 1) YouTube Music follow-up recommendation chains
-  // 2) Live Spotify playlist extraction & remixing
-  // 3) Personalized Pop + Discovery Capsule + Cross-Artist Bridge + Time Context
+  // Multi-Algorithm Daily Playlists (~10-12 playlists per day):
+  // 1) Multiple YouTube Music follow-up recommendation chains by user niche
+  // 2) Multiple Live Spotify playlist extractions & remixes per subgenre
+  // 3) Search-Intent Mix + Personalized Pop + Discovery Capsule + 2 Bridges + Context Mix
   // -------------------------------------------------------------------------
   try {
-    const algoRand = rng(hash(`${userKey}:${day}:algorithms`));
+    const algoRand = rng(hash(`${userKey}:${daySalted}:algorithms`));
     const algoStyles: CoverStyle[] = ['editorial', 'duotone', 'collage', 'banner', 'vinyl'];
     const pickStyleFor = (id: string): CoverStyle => {
-      const idx = Math.abs(hash(`${userKey}:${day}:${id}`)) % algoStyles.length;
+      const idx = Math.abs(hash(`${userKey}:${daySalted}:${id}`)) % algoStyles.length;
       return algoStyles[idx];
     };
 
     const seedTrackCandidates = shuffle(
       [
-        ...profile.tracks.slice(0, 12).map((t) => ({ title: t.track.name, artist: firstArtist(t.track) })),
-        ...seeds.slice(0, 5).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 2).map((tr) => ({ title: tr.name, artist: firstArtist(tr) }))),
+        ...profile.tracks.slice(0, 18).map((t) => ({ title: t.track.name, artist: firstArtist(t.track), recent: t.recent })),
+        ...seeds.slice(0, 6).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 3).map((tr) => ({ title: tr.name, artist: firstArtist(tr), recent: 0 }))),
       ].filter((x) => x.title && x.artist),
       algoRand
     );
-    const ytSeed = seedTrackCandidates[0] || { title: 'Espresso', artist: 'Sabrina Carpenter' };
 
+    // Distinct seeds for 3 YouTube chains: (1) recent active track, (2) historic favorite artist, (3) discovery niche
+    const pickedYtSeeds: Array<{ title: string; artist: string; tag: string }> = [];
+    const usedYtArtists = new Set<string>();
+    const recentCandidate = profile.tracks
+      .filter((t) => t.recent > 0)
+      .sort((a, b) => b.recent - a.recent)
+      .map((t) => ({ title: t.track.name, artist: firstArtist(t.track) }))
+      .find((x) => x.title && x.artist);
+    if (recentCandidate) {
+      pickedYtSeeds.push({ ...recentCandidate, tag: 'Secuencia YouTube' });
+      usedYtArtists.add(norm(recentCandidate.artist));
+    }
+    for (const c of seedTrackCandidates) {
+      if (pickedYtSeeds.length >= 3) break;
+      const aNorm = norm(c.artist);
+      if (usedYtArtists.has(aNorm)) continue;
+      usedYtArtists.add(aNorm);
+      const tags = ['Secuencia YouTube', 'Órbita YouTube', 'Radar YouTube'];
+      pickedYtSeeds.push({ title: c.title, artist: c.artist, tag: tags[pickedYtSeeds.length] || 'Radar YouTube' });
+    }
+    while (pickedYtSeeds.length < 2) {
+      pickedYtSeeds.push(
+        pickedYtSeeds.length === 0
+          ? { title: 'Espresso', artist: 'Sabrina Carpenter', tag: 'Secuencia YouTube' }
+          : { title: 'Columbia', artist: 'Quevedo', tag: 'Órbita YouTube' }
+      );
+    }
+
+    const dynamicArtistTopics = seeds.slice(0, 4).map((s) => ({
+      query: `${s.name} mix exitos`,
+      label: `Universo ${s.name}`,
+    }));
     const spSearchTopics = shuffle(
       [
+        ...dynamicArtistTopics,
         { query: 'pop hits 2026', label: 'Pop Actual' },
         { query: 'pop en espanol exitos', label: 'Pop en Español' },
         { query: 'indie pop alternativo', label: 'Indie & Pop' },
         { query: 'exitos virales musica', label: 'Tendencias Virales' },
         { query: 'urbano reggaeton top', label: 'Ritmo Urbano' },
         { query: 'chill acoustic focus', label: 'Chill & Acústico' },
-        { query: `${seeds[0]?.name || 'pop'} playlist`, label: `Universo ${seeds[0]?.name || 'Pop'}` },
       ],
       algoRand
     );
-    const chosenSpTopic = spSearchTopics[0];
+    const chosenSpTopics = spSearchTopics.slice(0, 3);
+    const chosenSpTopic = chosenSpTopics[0];
 
-    const fetchYtChain = async (): Promise<Track[]> => {
+    const fetchYtChainForSeed = async (seedItem: { title: string; artist: string }): Promise<Track[]> => {
       try {
         const res1 = await fetch(
-          `/api/audio/recommendations?title=${encodeURIComponent(ytSeed.title)}&artist=${encodeURIComponent(ytSeed.artist)}&limit=18`,
+          `/api/audio/recommendations?title=${encodeURIComponent(seedItem.title)}&artist=${encodeURIComponent(seedItem.artist)}&limit=20`,
           { signal: AbortSignal.timeout ? AbortSignal.timeout(3400) : undefined }
         );
         if (!res1.ok) return [];
@@ -4122,78 +4368,113 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
         const hop1: Track[] = Array.isArray(d1?.tracks) ? d1.tracks : [];
         if (hop1.length < 3) return hop1;
 
-        const bridgeTrack = hop1[Math.min(3, hop1.length - 1)];
-        const bridgeArtist = firstArtist(bridgeTrack) || ytSeed.artist;
+        const bridgeTrack = hop1[Math.min(4, hop1.length - 1)];
+        const bridgeArtist = firstArtist(bridgeTrack) || seedItem.artist;
         const res2 = await fetch(
-          `/api/audio/recommendations?title=${encodeURIComponent(bridgeTrack.name)}&artist=${encodeURIComponent(bridgeArtist)}&limit=14`,
+          `/api/audio/recommendations?title=${encodeURIComponent(bridgeTrack.name)}&artist=${encodeURIComponent(bridgeArtist)}&limit=18`,
           { signal: AbortSignal.timeout ? AbortSignal.timeout(2800) : undefined }
         ).catch(() => null);
         const hop2: Track[] = res2 && res2.ok ? ((await res2.json())?.tracks || []) : [];
-        return dedupe([...hop1, ...hop2], undefined, 3).slice(0, 26);
+        return interleaveByArtist(dedupe([...hop1, ...hop2], undefined, 3)).slice(0, 38);
       } catch {
         return [];
       }
     };
 
-    const fetchSpotifyExtractedTracks = async (): Promise<{ tracks: Track[]; sourceName: string }> => {
+    const usedExtractedPlIds = new Set<string>();
+    const fetchSpotifyExtractedForTopic = async (
+      topic: { query: string; label: string },
+      slotIndex: number
+    ): Promise<{ tracks: Track[]; sourceName: string; topicLabel: string }> => {
       try {
         const sRes = await fetch(
-          `/api/spotify/search?q=${encodeURIComponent(chosenSpTopic.query)}&limit=8&fast=1`,
+          `/api/spotify/search?q=${encodeURIComponent(topic.query)}&limit=10&fast=1`,
           { signal: AbortSignal.timeout ? AbortSignal.timeout(3200) : undefined }
         );
-        if (!sRes.ok) return { tracks: [], sourceName: chosenSpTopic.label };
+        if (!sRes.ok) return { tracks: [], sourceName: topic.label, topicLabel: topic.label };
         const sJson = await sRes.json();
         const candPls: any[] = (sJson?.playlists?.items || []).filter(
-          (p: any) => p?.id && !String(p.id).startsWith('sf-') && !taken.has(norm(p.name))
+          (p: any) => p?.id && !String(p.id).startsWith('sf-') && !taken.has(norm(p.name)) && !usedExtractedPlIds.has(String(p.id))
         );
-        if (candPls.length === 0) return { tracks: [], sourceName: chosenSpTopic.label };
-        const pickedPl = candPls[Math.abs(hash(`${userKey}:${day}:sppick`)) % Math.min(3, candPls.length)];
+        if (candPls.length === 0) return { tracks: [], sourceName: topic.label, topicLabel: topic.label };
+        const pickIdx = (Math.abs(hash(`${userKey}:${daySalted}:sppick:${slotIndex}`)) + slotIndex) % Math.min(4, candPls.length);
+        const pickedPl = candPls[pickIdx] || candPls[0];
+        usedExtractedPlIds.add(String(pickedPl.id));
         const plRes = await fetch(`/api/spotify/playlist/${encodeURIComponent(pickedPl.id)}`, {
           signal: AbortSignal.timeout ? AbortSignal.timeout(3400) : undefined,
         });
-        if (!plRes.ok) return { tracks: [], sourceName: pickedPl.name || chosenSpTopic.label };
+        if (!plRes.ok) return { tracks: [], sourceName: pickedPl.name || topic.label, topicLabel: topic.label };
         const plData = await plRes.json();
         const rawTracks: Track[] = Array.isArray(plData?.tracks?.items) ? plData.tracks.items : [];
-        const shuffled = shuffle(rawTracks, rng(hash(`${userKey}:${day}:sptracks`))).slice(0, 28);
-        return { tracks: dedupe(shuffled, undefined, 4), sourceName: pickedPl.name || chosenSpTopic.label };
+        const shuffled = shuffle(rawTracks, rng(hash(`${userKey}:${daySalted}:sptracks:${slotIndex}`))).slice(0, 42);
+        return {
+          tracks: interleaveByArtist(dedupe(shuffled, undefined, 4)).slice(0, 38),
+          sourceName: pickedPl.name || topic.label,
+          topicLabel: topic.label,
+        };
       } catch {
-        return { tracks: [], sourceName: chosenSpTopic.label };
+        return { tracks: [], sourceName: topic.label, topicLabel: topic.label };
       }
     };
 
-    const [ytChainRes, spExtractRes] = await Promise.allSettled([
-      fetchYtChain(),
-      fetchSpotifyExtractedTracks(),
+    const recentSearchesList = getRecentSearches().filter((x) => x?.title && (x.type === 'artist' || x.type === 'track'));
+    const latestSearchItem = recentSearchesList[0];
+
+    const [ytResultsSettled, spResultsSettled, searchChainRes] = await Promise.all([
+      Promise.allSettled(pickedYtSeeds.map((s) => fetchYtChainForSeed(s))),
+      Promise.allSettled(chosenSpTopics.map((tp, idx) => fetchSpotifyExtractedForTopic(tp, idx))),
+      latestSearchItem
+        ? fetchYtChainForSeed({
+            title: latestSearchItem.title,
+            artist:
+              latestSearchItem.type === 'artist'
+                ? latestSearchItem.title
+                : String(latestSearchItem.subtitle || '').replace(/^Canción\s*•\s*/i, '').split(',')[0].trim() || latestSearchItem.title,
+          })
+        : Promise.resolve([] as Track[]),
     ]);
 
-    const ytTracks = ytChainRes.status === 'fulfilled' ? ytChainRes.value : [];
-    const spResult = spExtractRes.status === 'fulfilled' ? spExtractRes.value : { tracks: [], sourceName: chosenSpTopic.label };
+    const ytChains = ytResultsSettled.map((r) => (r.status === 'fulfilled' ? r.value : []));
+    const spResults = spResultsSettled.map((r, i) =>
+      r.status === 'fulfilled' ? r.value : { tracks: [], sourceName: chosenSpTopics[i].label, topicLabel: chosenSpTopics[i].label }
+    );
+    const ytTracks = ytChains[0] || [];
+    const spResult = spResults[0] || { tracks: [], sourceName: chosenSpTopic.label, topicLabel: chosenSpTopic.label };
 
-    // A) YouTube Follow-Up Sequence Mix (with fallback to related Deezer/user chain if offline)
-    {
-      const ytFallback = ytTracks.length >= 6
-        ? ytTracks
-        : dedupe(
-            [
-              ...shuffle(seeds.slice(0, 4).flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 4))), algoRand),
-              ...shuffle(profile.tracks.map((t) => t.track), algoRand).slice(0, 10),
-            ],
-            undefined,
-            3
-          ).slice(0, 24);
-      if (ytFallback.length >= 5) {
-        const ytTitle = `Secuencia YouTube: ${ytSeed.artist}`;
-        const ytImgs = [...new Set([pictureOf(ytSeed.artist), ...ytFallback.map(coverOf).filter(Boolean)])].slice(0, 5);
-        const ytStyle = pickStyleFor('sf-algo-yt-chain-1');
+    // A) Multiple YouTube Follow-Up Sequence Mixes (3 distinct niche chains backed by discography/profile fallback)
+    const ytCardIds = ['sf-algo-yt-chain-1', 'sf-algo-yt-chain-2', 'sf-algo-yt-chain-3'];
+    for (let ytIdx = 0; ytIdx < pickedYtSeeds.length; ytIdx++) {
+      const s = pickedYtSeeds[ytIdx];
+      const liveChain = ytChains[ytIdx] || [];
+      const fallbackPool = [
+        ...shuffle(
+          seeds
+            .slice(ytIdx, ytIdx + 4)
+            .flatMap((sd) => [
+              ...(disc.get(norm(sd.name))?.top || []).slice(0, 4),
+              ...(disc.get(norm(sd.name))?.related || []).flatMap((r) => r.top.slice(0, 4)),
+            ]),
+          algoRand
+        ),
+        ...shuffle(profile.tracks.map((t) => t.track), algoRand).slice(0, 14),
+      ];
+      const mergedYt = interleaveByArtist(
+        atLeast(dedupe(liveChain, undefined, 3), fallbackPool, 26, 3)
+      ).slice(0, 38);
+      if (mergedYt.length >= 5) {
+        const cardId = ytCardIds[ytIdx] || `sf-algo-yt-chain-${ytIdx + 1}`;
+        const ytTitle = `${s.tag}: ${s.artist}`;
+        const ytImgs = [...new Set([pictureOf(s.artist), ...mergedYt.map(coverOf).filter(Boolean)])].slice(0, 5);
+        const ytStyle = pickStyleFor(cardId);
         const ytCover =
-          (await makeCover(ytTitle, ytStyle, ytImgs, undefined, `${userKey}:${day}:yt`)) || ytImgs[0] || '';
+          (await makeCover(ytTitle, ytStyle, ytImgs, undefined, `${userKey}:${daySalted}:yt:${ytIdx}`)) || ytImgs[0] || '';
         out.push(
           mix(
-            'sf-algo-yt-chain-1',
+            cardId,
             'yt-chain',
             ytTitle,
-            `Recomendaciones seguidas partiendo de "${ytSeed.title}" · ${ytSeed.artist}`,
-            ytFallback,
+            `Recomendaciones seguidas partiendo de "${s.title}" · ${s.artist}`,
+            mergedYt,
             ytCover,
             userName
           )
@@ -4201,24 +4482,62 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       }
     }
 
-    // B) Live Spotify Playlist Extraction & Remix
-    if (spResult.tracks.length >= 5) {
-      const spTitle = `Selección Spotify: ${chosenSpTopic.label}`;
-      const spImgs = shuffle(spResult.tracks.map(coverOf).filter(Boolean), algoRand).slice(0, 5);
-      const spStyle = pickStyleFor('sf-algo-sp-extract-1');
+    // B) Multiple Live Spotify Playlist Extractions & Remixes (up to 3 subgenre/artist themes)
+    const spCardIds = ['sf-algo-sp-extract-1', 'sf-algo-sp-extract-2', 'sf-algo-sp-extract-3'];
+    for (let spIdx = 0; spIdx < spResults.length; spIdx++) {
+      const resSp = spResults[spIdx];
+      if (resSp.tracks.length < 5) continue;
+      const cardId = spCardIds[spIdx] || `sf-algo-sp-extract-${spIdx + 1}`;
+      const spTitle = `Selección Spotify: ${resSp.topicLabel}`;
+      const spImgs = shuffle(resSp.tracks.map(coverOf).filter(Boolean), algoRand).slice(0, 5);
+      const spStyle = pickStyleFor(cardId);
+      const spColors = ['#1db954', '#00bcd4', '#e040fb'];
       const spCover =
-        (await makeCover(spTitle, spStyle, spImgs, '#1db954', `${userKey}:${day}:sp`)) || spImgs[0] || '';
+        (await makeCover(spTitle, spStyle, spImgs, spColors[spIdx % spColors.length], `${userKey}:${daySalted}:sp:${spIdx}`)) || spImgs[0] || '';
       out.push(
         mix(
-          'sf-algo-sp-extract-1',
+          cardId,
           'sp-extract',
           spTitle,
-          `Extraída y remezclada de "${spResult.sourceName}" para ti hoy`,
-          spResult.tracks,
+          `Extraída y remezclada de "${resSp.sourceName}" para ti hoy`,
+          resSp.tracks,
           spCover,
           userName
         )
       );
+    }
+
+    // B2) Search-Intent Mix ("Porque buscaste: ...")
+    if (latestSearchItem) {
+      const searchFallback = [
+        ...(disc.get(norm(latestSearchItem.title))?.top || []),
+        ...(disc.get(norm(latestSearchItem.title))?.related || []).flatMap((r) => r.top.slice(0, 3)),
+        ...ytTracks.slice(0, 12),
+      ];
+      const searchItems = interleaveByArtist(
+        atLeast(dedupe(searchChainRes, undefined, 3), shuffle(searchFallback, algoRand), 22, 3)
+      ).slice(0, 34);
+      if (searchItems.length >= 5) {
+        const sTitle = `Porque buscaste: ${latestSearchItem.title.slice(0, 22)}`;
+        const sImgs = [
+          ...(latestSearchItem.image ? [latestSearchItem.image] : []),
+          ...searchItems.map(coverOf).filter(Boolean),
+        ].slice(0, 5);
+        const sStyle = pickStyleFor('sf-algo-search-intent');
+        const sCover =
+          (await makeCover(sTitle, sStyle, sImgs, '#ff7043', `${userKey}:${daySalted}:search`)) || sImgs[0] || '';
+        out.push(
+          mix(
+            'sf-algo-search-intent',
+            'search-intent',
+            sTitle,
+            `Cruces y descubrimientos alrededor de tu búsqueda "${latestSearchItem.title}"`,
+            searchItems,
+            sCover,
+            userName
+          )
+        );
+      }
     }
 
     // C) Personalized Anti-Clone Pop Mix ("Pop a tu medida")
@@ -4231,32 +4550,34 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
           const a = norm(firstArtist(tr));
           return (popDef?.pool || []).some((p) => norm(p.artist).includes(a) || a.includes(norm(p.artist.split(',')[0])));
         });
-      const spPopExtras = spResult.tracks.filter(() => chosenSpTopic.query.includes('pop')).slice(0, 8);
-      const ytPopExtras = ytTracks.slice(0, 6);
-      const popPool = dedupe(
-        shuffle(
-          [
-            ...popUserAffinities.slice(0, 8),
-            ...spPopExtras,
-            ...ytPopExtras,
-            ...selectPersonalizedPoolTracks(popBaseTracks, `${userKey}:${day}:pop-dynamic`, 24),
-          ],
-          rng(hash(`${userKey}:${day}:pop-dyn-order`))
-        ),
-        undefined,
-        3
-      ).slice(0, 26);
+      const spPopExtras = spResult.tracks.filter(() => chosenSpTopic.query.includes('pop')).slice(0, 10);
+      const ytPopExtras = ytTracks.slice(0, 10);
+      const popPool = interleaveByArtist(
+        dedupe(
+          shuffle(
+            [
+              ...popUserAffinities.slice(0, 12),
+              ...spPopExtras,
+              ...ytPopExtras,
+              ...selectPersonalizedPoolTracks(popBaseTracks, `${userKey}:${daySalted}:pop-dynamic`, 30),
+            ],
+            rng(hash(`${userKey}:${daySalted}:pop-dyn-order`))
+          ),
+          undefined,
+          3
+        )
+      ).slice(0, 38);
 
       if (popPool.length >= 5) {
         const popFeatured = [...new Set(popPool.map((t) => firstArtist(t)).filter(Boolean))].slice(0, 3);
         const popTitle = 'Pop a tu medida';
         const popImgs = shuffle(
           [...CATEGORY_HERO_GALLERY.pop, ...popPool.map(coverOf).filter(Boolean)],
-          rng(hash(`${userKey}:${day}:pop-dyn-img`))
+          rng(hash(`${userKey}:${daySalted}:pop-dyn-img`))
         ).slice(0, 5);
         const popStyle = pickStyleFor('sf-algo-pop-dynamic');
         const popCover =
-          (await makeCover(popTitle, popStyle, popImgs, '#e91e63', `${userKey}:${day}:popdyn`)) || popImgs[0] || '';
+          (await makeCover(popTitle, popStyle, popImgs, '#e91e63', `${userKey}:${daySalted}:popdyn`)) || popImgs[0] || '';
         out.push(
           mix(
             'sf-algo-pop-dynamic',
@@ -4275,19 +4596,19 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     {
       const relatedPool = shuffle(
         [
-          ...seeds.flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 3))),
-          ...ytTracks.slice(2),
-          ...spResult.tracks.slice(0, 10),
+          ...seeds.flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 4))),
+          ...ytChains.flatMap((yc) => yc.slice(2, 12)),
+          ...spResults.flatMap((sr) => sr.tracks.slice(0, 10)),
         ],
-        rng(hash(`${userKey}:${day}:gem`))
+        rng(hash(`${userKey}:${daySalted}:gem`))
       );
-      const gemTracks = dedupe(relatedPool, profile.known, 2).slice(0, 22);
+      const gemTracks = interleaveByArtist(dedupe(relatedPool, profile.known, 2)).slice(0, 36);
       if (gemTracks.length >= 5) {
         const gemTitle = 'Cápsula de Descubrimiento';
         const gemImgs = shuffle(gemTracks.map(coverOf).filter(Boolean), algoRand).slice(0, 5);
         const gemStyle = pickStyleFor('sf-algo-gem-1');
         const gemCover =
-          (await makeCover(gemTitle, gemStyle, gemImgs, '#7c4dff', `${userKey}:${day}:gem`)) || gemImgs[0] || '';
+          (await makeCover(gemTitle, gemStyle, gemImgs, '#7c4dff', `${userKey}:${daySalted}:gem`)) || gemImgs[0] || '';
         out.push(
           mix(
             'sf-algo-gem-1',
@@ -4302,16 +4623,22 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
       }
     }
 
-    // E) Cross-Artist Bridge ("Fusión de Dos Mundos")
-    if (seeds.length >= 2) {
-      const a1 = seeds[0];
-      const a2 = seeds[Math.min(2, seeds.length - 1)] || seeds[1];
+    // E) Cross-Artist Bridges (up to 2 "Fusión de Dos Mundos" bridges)
+    const bridgePairs: Array<[number, number, string, string]> = [
+      [0, Math.min(2, seeds.length - 1), 'sf-algo-bridge-1', '#5e81f4'],
+      [1, Math.min(3, seeds.length - 1), 'sf-algo-bridge-2', '#26a69a'],
+    ];
+    for (const [idxA, idxB, bridgeId, bridgeColor] of bridgePairs) {
+      if (seeds.length < 2 || idxA === idxB || !seeds[idxA] || !seeds[idxB]) continue;
+      const a1 = seeds[idxA];
+      const a2 = seeds[idxB];
+      if (norm(a1.name) === norm(a2.name)) continue;
       const t1 = shuffle(
-        [...(disc.get(norm(a1.name))?.top || []).slice(0, 6), ...(disc.get(norm(a1.name))?.related || []).flatMap((r) => r.top.slice(0, 2))],
+        [...(disc.get(norm(a1.name))?.top || []).slice(0, 10), ...(disc.get(norm(a1.name))?.related || []).flatMap((r) => r.top.slice(0, 3))],
         algoRand
       );
       const t2 = shuffle(
-        [...(disc.get(norm(a2.name))?.top || []).slice(0, 6), ...(disc.get(norm(a2.name))?.related || []).flatMap((r) => r.top.slice(0, 2))],
+        [...(disc.get(norm(a2.name))?.top || []).slice(0, 10), ...(disc.get(norm(a2.name))?.related || []).flatMap((r) => r.top.slice(0, 3))],
         algoRand
       );
       const interleaved: Track[] = [];
@@ -4319,15 +4646,15 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
         if (t1[i]) interleaved.push(t1[i]);
         if (t2[i]) interleaved.push(t2[i]);
       }
-      const bridgeTracks = dedupe(interleaved, undefined, 3).slice(0, 22);
-      if (bridgeTracks.length >= 5 && norm(a1.name) !== norm(a2.name)) {
+      const bridgeTracks = interleaveByArtist(dedupe(interleaved, undefined, 4)).slice(0, 34);
+      if (bridgeTracks.length >= 5) {
         const bridgeTitle = `${a1.name} x ${a2.name}`;
         const bridgeImgs = [pictureOf(a1.name), pictureOf(a2.name), ...bridgeTracks.map(coverOf).filter(Boolean)];
         const bridgeCover =
-          (await makeCover(bridgeTitle, 'radio', bridgeImgs, '#5e81f4', `${userKey}:${day}:bridge`)) || bridgeImgs[0] || '';
+          (await makeCover(bridgeTitle, 'radio', bridgeImgs, bridgeColor, `${userKey}:${daySalted}:${bridgeId}`)) || bridgeImgs[0] || '';
         out.push(
           mix(
-            'sf-algo-bridge-1',
+            bridgeId,
             'bridge',
             bridgeTitle,
             `Puente sonoro diario entre ${a1.name}, ${a2.name} y sonidos cercanos`,
@@ -4349,20 +4676,22 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
         { key: 'fiesta', title: 'Modo Noche · Late Vibe', desc: 'Selección nocturna de club, urbano y hits energéticos.', color: '#8e24aa' },
       ];
       const timeSlot = hour >= 6 && hour < 12 ? 0 : hour >= 12 && hour < 18 ? 1 : hour >= 18 && hour < 22 ? 2 : 3;
-      const pickedContext = contextModes[(timeSlot + (Math.abs(hash(`${userKey}:${day}:ctx`)) % 2)) % contextModes.length];
+      const pickedContext = contextModes[(timeSlot + (Math.abs(hash(`${userKey}:${daySalted}:ctx`)) % 2)) % contextModes.length];
       const matchingMoodDef = MOOD_PLAYLIST_DEFINITIONS.find((m) => m.key === pickedContext.key);
       const moodBaseTracks = (matchingMoodDef?.pool || []).map((t, idx) => toCuratedCategoryTrack(t, pickedContext.key, idx));
-      const ctxTracks = dedupe(
-        shuffle(
-          [
-            ...ytTracks.slice(0, 5),
-            ...selectPersonalizedPoolTracks(moodBaseTracks, `${userKey}:${day}:ctxtracks`, 20),
-          ],
-          algoRand
-        ),
-        undefined,
-        3
-      ).slice(0, 22);
+      const ctxTracks = interleaveByArtist(
+        dedupe(
+          shuffle(
+            [
+              ...ytTracks.slice(0, 8),
+              ...selectPersonalizedPoolTracks(moodBaseTracks, `${userKey}:${daySalted}:ctxtracks`, 28),
+            ],
+            algoRand
+          ),
+          undefined,
+          3
+        )
+      ).slice(0, 34);
 
       if (ctxTracks.length >= 5) {
         const ctxImgs = pickDailyHeroGallery(
@@ -4370,11 +4699,11 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
           CURATED_CATEGORY_PHOTOS[pickedContext.key] || '',
           ctxTracks.map(coverOf).filter(Boolean),
           [],
-          `${userKey}:${day}:ctximg`
+          `${userKey}:${daySalted}:ctximg`
         );
         const ctxStyle = pickStyleFor('sf-algo-context-1');
         const ctxCover =
-          (await makeCover(pickedContext.title, ctxStyle, ctxImgs, pickedContext.color, `${userKey}:${day}:ctx`)) || ctxImgs[0] || '';
+          (await makeCover(pickedContext.title, ctxStyle, ctxImgs, pickedContext.color, `${userKey}:${daySalted}:ctx`)) || ctxImgs[0] || '';
         out.push(
           mix(
             'sf-algo-context-1',
@@ -4383,6 +4712,76 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
             pickedContext.desc,
             ctxTracks,
             ctxCover,
+            userName
+          )
+        );
+      }
+    }
+
+    // G) Instant Song Radios ("Radios de tus últimas escuchas": up to 9 distinct recent-track radios)
+    {
+      const recentSeedsRaw = [
+        ...profile.tracks
+          .filter((pt) => pt.last > 0 && pt.score > 0 && pt.track?.name && firstArtist(pt.track))
+          .sort((a, b) => b.last - a.last)
+          .map((pt) => pt.track),
+        ...profile.tracks.map((pt) => pt.track),
+      ];
+      const seenRadioArtist = new Set<string>();
+      const radioSeeds: Track[] = [];
+      for (const tr of recentSeedsRaw) {
+        const aNorm = norm(firstArtist(tr));
+        if (!aNorm || seenRadioArtist.has(aNorm)) continue;
+        seenRadioArtist.add(aNorm);
+        radioSeeds.push(tr);
+        if (radioSeeds.length >= 9) break;
+      }
+
+      // Fetch real YouTube radio continuations in parallel for top 4 recent tracks; supplement rest from artist/related pools
+      const ytRadioLookups = await Promise.allSettled(
+        radioSeeds.slice(0, 4).map(async (tr) => {
+          const art = firstArtist(tr);
+          const res = await fetch(
+            `/api/audio/recommendations?title=${encodeURIComponent(tr.name)}&artist=${encodeURIComponent(art)}&limit=18`,
+            { signal: AbortSignal.timeout ? AbortSignal.timeout(2800) : undefined }
+          );
+          if (!res.ok) return [] as Track[];
+          const d = await res.json();
+          return Array.isArray(d?.tracks) ? (d.tracks as Track[]) : [];
+        })
+      );
+
+      for (let rIdx = 0; rIdx < radioSeeds.length; rIdx++) {
+        const seedTr = radioSeeds[rIdx];
+        const art = firstArtist(seedTr);
+        const dEntry = disc.get(norm(art));
+        const radioLookupRes = rIdx < 4 ? ytRadioLookups[rIdx] : undefined;
+        const liveYt = radioLookupRes && radioLookupRes.status === 'fulfilled' ? radioLookupRes.value : [];
+        const localRadioPool = [
+          seedTr,
+          ...liveYt,
+          ...(dEntry?.top || []).slice(0, 8),
+          ...(dEntry?.related || []).flatMap((rel) => rel.top.slice(0, 4)),
+          ...seeds.slice(0, 4).flatMap((sd) => (disc.get(norm(sd.name))?.top || []).slice(0, 3)),
+        ];
+        const radioItems = interleaveByArtist(
+          dedupe(shuffle(localRadioPool, rng(hash(`${userKey}:${daySalted}:rr:${seedTr.name}`))), undefined, 4)
+        ).slice(0, 32);
+        if (radioItems.length < 5) continue;
+
+        const rTitle = `Radio de ${seedTr.name.slice(0, 22)}`;
+        const rImgs = [...new Set([coverOf(seedTr), pictureOf(art), ...radioItems.map(coverOf).filter(Boolean)])]
+          .filter((u) => u && !isPlaceholderOrAvatar(u));
+        const rCover =
+          (await makeCover(rTitle, 'radio', rImgs, undefined, `${userKey}:${daySalted}:recentradio:${rIdx}`)) || rImgs[0] || '';
+        out.push(
+          mix(
+            `sf-recent-radio-${rIdx + 1}`,
+            'recent-radio',
+            rTitle,
+            `Estación instantánea basada en "${seedTr.name}" de ${art}`,
+            radioItems,
+            rCover,
             userName
           )
         );
@@ -4448,9 +4847,19 @@ function publish(mixes: SpotifreeMix[], builtDay: string | null, suggestedArtist
   }));
 }
 
-// mixes_v10 upgraded to mixes_v11: distinct Radio cover colors, larger bottom typography, zero cross-shelf playlist & photo repetition
-const storeKey = () => `mixes_v11:${uid()}`;
+// mixes_v11 upgraded to mixes_v12: deeper behavioral signals, personalized categories, expanded daily engine & recent-track radios
+const storeKey = () => `mixes_v12:${uid()}`;
 let building: Promise<void> | null = null;
+
+/** Manually bumps today's generation salt and rebuilds all algorithmic mixes immediately */
+export function regenerateSpotifreeMixesNow(): Promise<void> {
+  try {
+    const k = `spotifree_mix_salt_${uid()}`;
+    const next = (Number(localStorage.getItem(k) || 0) || 0) + 1;
+    localStorage.setItem(k, String(next));
+  } catch {}
+  return refreshSpotifreeMixes(true);
+}
 
 /** Rebuilds the account's playlists (once a day, or when asked) */
 export function refreshSpotifreeMixes(force = false): Promise<void> {
@@ -4460,6 +4869,7 @@ export function refreshSpotifreeMixes(force = false): Promise<void> {
       // Clean up previous cache versions so updated algorithms & varied covers take effect right away
       try {
         await Promise.all([
+          kvDel(`mixes_v11:${uid()}`),
           kvDel(`mixes_v10:${uid()}`),
           kvDel(`mixes_v9:${uid()}`),
           kvDel(`mixes_v8:${uid()}`),
@@ -4637,7 +5047,7 @@ export function withSpotifreeShelves(
   suggestedArtists: SuggestedArtist[] = []
 ): DynamicShelf[] {
   if (!mixes.length) return dedupeHomeShelves(base);
-  const algoKinds = new Set(['yt-chain', 'sp-extract', 'bridge', 'context', 'pop-dynamic']);
+  const algoKinds = new Set(['yt-chain', 'sp-extract', 'bridge', 'context', 'pop-dynamic', 'search-intent']);
   const made = mixes
     .filter(
       (m) =>
@@ -4647,11 +5057,13 @@ export function withSpotifreeShelves(
         m.sfKind !== 'genre' &&
         m.sfKind !== 'mood' &&
         m.sfKind !== 'trending' &&
+        m.sfKind !== 'recent-radio' &&
         (m as any).sfKind !== 'inspired' &&
         !algoKinds.has(m.sfKind)
     )
     .map(cardOf);
   const algoMixes = mixes.filter((m) => algoKinds.has(m.sfKind) || m.id.startsWith('sf-algo-')).map(cardOf);
+  const recentRadioMixes = mixes.filter((m) => m.sfKind === 'recent-radio' || m.id.startsWith('sf-recent-radio-')).map(cardOf);
   const artists = mixes.filter((m) => m.sfKind === 'artist').map(cardOf);
   const inspiredMixes = mixes.filter((m) => (m as any).sfKind === 'inspired').map(cardOf);
   const soundcloudMixes = mixes.filter((m) => m.sfKind === 'soundcloud').map(cardOf);
@@ -4674,6 +5086,16 @@ export function withSpotifreeShelves(
     subtitle: 'Listas creadas cada día con secuencias de YouTube, extracciones de Spotify y mezclas inteligentes',
     type: 'mixes',
     cards: algoMixes,
+    hasSeeAll: true,
+  } : null;
+
+  const shelfRecentRadios: DynamicShelf | null = recentRadioMixes.length > 0 ? {
+    id: 'sf-recent-radios',
+    title: 'Radios de tus últimas escuchas',
+    prefix: 'AL INSTANTE',
+    subtitle: 'Estaciones personalizadas creadas a partir de tus canciones recientes',
+    type: 'mixes',
+    cards: recentRadioMixes,
     hasSeeAll: true,
   } : null;
 
@@ -4812,6 +5234,7 @@ export function withSpotifreeShelves(
   if (dayCycle === 0) {
     candidateShelves = [
       shelfAlgoDaily,
+      shelfRecentRadios,
       shelfTopMixes,
       madeForIdx < 0 ? shelfMadeFor : null,
       shelfInspired,
@@ -4826,6 +5249,7 @@ export function withSpotifreeShelves(
     candidateShelves = [
       shelfAlgoDaily,
       madeForIdx < 0 ? shelfMadeFor : null,
+      shelfRecentRadios,
       shelfInspired,
       shelfGenres,
       shelfArtists,
@@ -4840,6 +5264,7 @@ export function withSpotifreeShelves(
       shelfAlgoDaily,
       madeForIdx < 0 ? shelfMadeFor : null,
       shelfInspired,
+      shelfRecentRadios,
       shelfEras,
       shelfArtists,
       shelfMoods,

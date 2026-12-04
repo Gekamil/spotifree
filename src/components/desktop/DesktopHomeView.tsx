@@ -4,7 +4,7 @@ import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useSpotifyDataStore, buildDynamicShelves, getDeletedPlaylistIds } from '../../store/useSpotifyDataStore';
 import { useStatsStore } from '../../store/useStatsStore';
-import { useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
+import { regenerateSpotifreeMixesNow, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
 import { useUIStore } from '../../store/useUIStore';
 import { DesktopShelfCarousel } from './DesktopShelfCarousel';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
@@ -164,6 +164,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
   } = useSpotifyDataStore();
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
+  const sfBuilding = useSpotifreeMixes((s) => s.building);
 
   const currentShortcuts = useMemo(() => {
     if (!isAuthenticated) return [];
@@ -760,6 +761,14 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
               // A row shows the first 12, like Spotify; "Mostrar todos" opens the whole section
               items={block.shelf.cards.slice(0, 12)}
               onShowAll={block.shelf.hasSeeAll || block.shelf.cards.length > 6 ? () => setExpandedShelf(block.shelf) : undefined}
+              onRefreshShelf={
+                block.shelf.id === 'sf-algo-daily'
+                  ? () => {
+                      void regenerateSpotifreeMixesNow();
+                    }
+                  : undefined
+              }
+              isRefreshingShelf={sfBuilding}
               onCardClick={(card) => {
                 onSelectPlaylistById(card.id);
               }}

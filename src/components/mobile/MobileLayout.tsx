@@ -8,7 +8,7 @@ import { MobileSheet, SheetHeader, SheetItem, SheetList } from './MobileSheet';
 import { LocalFilesCover, LocalFilesView } from '../common/LocalFilesView';
 import { LOCAL_FILES_EVENT, LOCAL_FILES_PLAYLIST_ID, listLocalTracks } from '../../utils/localFiles';
 import { deviceTracks, scanDeviceMusic } from '../../utils/nativeLocalMusic';
-import { dedupeHomeShelves, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
+import { dedupeHomeShelves, regenerateSpotifreeMixesNow, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
 import { resolveArtistName } from '../../services/artistService';
 import { MobileMiniPlayer } from './MobileMiniPlayer';
 import { MobileNowPlayingModal } from './MobileNowPlayingModal';
@@ -415,6 +415,7 @@ export const MobileLayout: React.FC = () => {
   const { isAuthenticated, isGuest, user, playlists, dynamicShelves, quickAccessCards, featuredMessage, isLoading } = useSpotifyDataStore();
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
+  const sfBuilding = useSpotifreeMixes((s) => s.building);
   const autoCoverVersion = useAutoCovers((s) => s.version); // playlist collages ready → repaint
   // "Mostrar todo" of a Home section (a grid page; closes when leaving Home)
   const [seeAllShelf, setSeeAllShelf] = useState<{ title: string; prefix?: string; cards: Array<{ id: string; title: string; subtitle: string; image: string }> } | null>(null);
@@ -1003,19 +1004,43 @@ export const MobileLayout: React.FC = () => {
                               {shelf.title}
                             </h3>
                           </div>
-                          {shelf.cards.length > 8 && (
-                            <button
-                              onClick={() => {
-                                setSeeAllShelf({ title: shelf.title, prefix: shelf.prefix, cards: shelf.cards });
-                                try {
-                                  document.querySelector('[data-mobile-scroll]')?.scrollTo({ top: 0 });
-                                } catch {}
-                              }}
-                              className="text-[13px] font-bold text-[#b3b3b3] active:text-white shrink-0 pb-0.5 cursor-pointer"
-                            >
-                              Mostrar todo
-                            </button>
-                          )}
+                          <div className="flex items-center gap-2 shrink-0 pb-0.5">
+                            {shelf.id === 'sf-algo-daily' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void regenerateSpotifreeMixesNow();
+                                }}
+                                disabled={sfBuilding}
+                                className="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-bold text-[#d4d4d4] active:text-white flex items-center gap-1 active:scale-95 disabled:opacity-60 cursor-pointer"
+                                title="Generar nuevas playlists"
+                              >
+                                <svg
+                                  width="10"
+                                  height="10"
+                                  viewBox="0 0 16 16"
+                                  fill="currentColor"
+                                  className={sfBuilding ? 'animate-spin' : ''}
+                                >
+                                  <path d="M13.65 2.35a8 8 0 1 0 1.63 8.65.75.75 0 1 0-1.39-.56A6.5 6.5 0 1 1 12.5 3.5H9.75a.75.75 0 0 0 0 1.5H14a.75.75 0 0 0 .75-.75V0a.75.75 0 0 0-1.5 0v2.35z" />
+                                </svg>
+                                <span>{sfBuilding ? 'Generando' : 'Nuevas'}</span>
+                              </button>
+                            )}
+                            {shelf.cards.length > 8 && (
+                              <button
+                                onClick={() => {
+                                  setSeeAllShelf({ title: shelf.title, prefix: shelf.prefix, cards: shelf.cards });
+                                  try {
+                                    document.querySelector('[data-mobile-scroll]')?.scrollTo({ top: 0 });
+                                  } catch {}
+                                }}
+                                className="text-[13px] font-bold text-[#b3b3b3] active:text-white shrink-0 cursor-pointer"
+                              >
+                                Mostrar todo
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         {/* Multi-Card Horizontal Carousel with exact 152px Spotify cards */}
