@@ -691,53 +691,12 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       {/* 1. NOW PLAYING VIEW (NPV) MODE */}
       {activeRightSidebar === 'now-playing' && (
         <div className="flex flex-col h-full overflow-hidden">
-          {/* Header bar */}
-          <div className="px-4 py-3 flex items-center justify-between border-b border-white/5 bg-[#121212] shrink-0 z-10">
-            <div className="flex items-center gap-2 min-w-0">
-              {/* Official Spotify Collapse Button [>|] */}
-              <button
-                onClick={closeRightSidebar}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
-                aria-label="Ocultar la vista Sonando"
-                title="Ocultar la vista Sonando"
-              >
-                <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
-                  <path d="M5.03 10.53a.75.75 0 1 1-1.06-1.06L5.44 8 3.97 6.53a.75.75 0 0 1 1.06-1.06l2 2a.75.75 0 0 1 0 1.06z" />
-                  <path d="M1 0a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V1a1 1 0 0 0-1-1zm.5 1.5h8v13h-8zm13 13H11v-13h3.5z" />
-                </svg>
-              </button>
-
-              <span
-                onClick={() => currentPlaylist && onSelectPlaylistById?.(currentPlaylist.id, currentPlaylist.name)}
-                className="font-bold text-sm text-white truncate hover:underline cursor-pointer font-['SpotifyMixUI']"
-              >
-                {contextTitle}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                onClick={(e) => {
-                  if (!currentTrack) return;
-                  const r = e.currentTarget.getBoundingClientRect();
-                  useUIStore.getState().openContextMenu(Math.max(8, r.right - 260), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
-                }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                title="Más opciones"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m15 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m-7.5 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3" />
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          {/* Scrollable Content Body */}
-          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4 font-['SpotifyMixUI']">
-            {/* 1. Expanded High-Definition Album Artwork or Spotify Canvas with smooth gradient bleed */}
-            <div className="w-full aspect-[4/5] min-h-[340px] max-h-[48vh] rounded-[10px] overflow-hidden shadow-2xl bg-[#181818] relative group">
+          {/* Scrollable Content Body with Full-Bleed Edge-to-Edge Hero */}
+          <div className="flex-1 overflow-y-auto pb-4 space-y-4 font-['SpotifyMixUI']">
+            {/* 1. Full-Bleed Edge-to-Edge Album Artwork / Canvas with Hover Illumination & Controls */}
+            <div className="w-full min-h-[450px] h-[62vh] max-h-[600px] overflow-hidden bg-[#181818] relative group/npv">
               {/* Canvas video with smooth fade */}
-              <div className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+              <div className={`absolute inset-0 transition-all duration-700 ease-in-out group-hover/npv:brightness-110 ${
                 isCanvasMode && canvasUrl ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
               }`}>
                 {canvasUrl && (
@@ -753,89 +712,179 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                 )}
               </div>
 
-              {/* Cover Image with smooth fade and subtle hover zoom */}
+              {/* Cover Image with smooth fade, subtle hover zoom & illumination */}
               <MotionCover
                 track={currentTrack}
                 src={hdCover}
                 alt={currentTrack?.name || 'Portada'}
                 onImgError={handleImageError}
-                className={`w-full h-full transition-all duration-700 ease-in-out group-hover:scale-103 ${
+                className={`w-full h-full transition-all duration-700 ease-in-out group-hover/npv:scale-[1.03] group-hover/npv:brightness-110 ${
                   isCanvasMode && canvasUrl ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
                 }`}
               />
 
-              {/* Bottom Gradient Fade: Bleeds artwork smoothly downwards into the sidebar background */}
-              <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-[#121212] via-[#121212]/60 to-transparent pointer-events-none z-20" />
+              {/* Subtle Top Scrim + Hover Illumination Sheen */}
+              <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 via-black/25 to-transparent pointer-events-none z-20 transition-opacity duration-300" />
+              <div className="absolute inset-0 bg-white/[0.06] opacity-0 group-hover/npv:opacity-100 transition-opacity duration-500 pointer-events-none z-20" />
 
-              {/* Floating Canvas / Cover Switch Pill Button over gradient bleed */}
-              {canvasUrl && (
-                <div className="absolute bottom-3 left-3 z-30">
+              {/* Floating Top Overlay Header (slides/fades in [>|], ..., and Expand on hover) */}
+              <div className="absolute inset-x-0 top-0 z-30 px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">
+                <div className="flex items-center min-w-0">
+                  {/* Collapse Sidebar Button [>|] — smoothly slides in on hover */}
                   <button
-                    onClick={() => setIsCanvasMode(!isCanvasMode)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md text-xs font-bold text-white transition-all active:scale-95 cursor-pointer border border-white/15 shadow-lg"
+                    onClick={closeRightSidebar}
+                    className="w-7 h-7 -ml-8 opacity-0 -translate-x-2 pointer-events-none group-hover/npv:ml-0 group-hover/npv:mr-2 group-hover/npv:opacity-100 group-hover/npv:translate-x-0 group-hover/npv:pointer-events-auto rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-all duration-300 ease-out shrink-0 cursor-pointer"
+                    aria-label="Ocultar la vista Sonando"
+                    title="Ocultar la vista Sonando"
                   >
-                    {isCanvasMode ? (
-                      <>
-                        <AudioSwitchNativeIcon size={14} className="text-[#1ed760]" />
-                        <span>Cambiar a carátula</span>
-                      </>
-                    ) : (
-                      <>
-                        <VideoSwitchNativeIcon size={14} className="text-white" />
-                        <span>Cambiar a Canvas</span>
-                      </>
-                    )}
+                    <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
+                      <path d="M5.03 10.53a.75.75 0 1 1-1.06-1.06L5.44 8 3.97 6.53a.75.75 0 0 1 1.06-1.06l2 2a.75.75 0 0 1 0 1.06z" />
+                      <path d="M1 0a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V1a1 1 0 0 0-1-1zm.5 1.5h8v13h-8zm13 13H11v-13h3.5z" />
+                    </svg>
                   </button>
-                </div>
-              )}
-            </div>
 
-            {/* 2. Track Title + Checked Icon + Artists (Clickable) */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <h2 className="text-[22px] font-black text-white leading-tight font-['SpotifyMixUITitle'] truncate hover:underline cursor-pointer">
-                  {currentTrack?.name || 'Selecciona una canción'}
-                </h2>
-                <div className="text-[14px] text-[#b3b3b3] mt-1 truncate">
-                  {(() => {
-                    const parsed = parseTrackArtists(currentTrack?.artists);
-                    return parsed.map((artist, idx) => (
-                      <span
-                        key={artist.id || idx}
-                        onClick={() => handleArtistClick(artist.name, artist.id)}
-                        className="hover:underline hover:text-white cursor-pointer"
-                      >
-                        {artist.name}
-                        {idx < parsed.length - 1 ? ', ' : ''}
-                      </span>
-                    ));
-                  })()}
+                  <span
+                    onClick={() => currentPlaylist && onSelectPlaylistById?.(currentPlaylist.id, currentPlaylist.name)}
+                    className="font-bold text-[15px] text-white truncate hover:underline cursor-pointer font-['SpotifyMixUI'] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)] transition-all duration-300"
+                  >
+                    {contextTitle}
+                  </span>
+                </div>
+
+                {/* Top-Right Hover Actions: (...) More options & Expand */}
+                <div className="flex items-center gap-1 shrink-0 opacity-0 translate-y-1 pointer-events-none group-hover/npv:opacity-100 group-hover/npv:translate-y-0 group-hover/npv:pointer-events-auto transition-all duration-300 ease-out">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!currentTrack) return;
+                      const r = e.currentTarget.getBoundingClientRect();
+                      useUIStore.getState().openContextMenu(Math.max(8, r.right - 260), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
+                    title="Más opciones"
+                    aria-label="Más opciones"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m15 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m-7.5 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3" />
+                    </svg>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!document.fullscreenElement) {
+                        document.documentElement.requestFullscreen?.().catch(() => {
+                          useUIStore.getState().toggleRightSidebar('lyrics');
+                        });
+                      } else {
+                        document.exitFullscreen?.().catch(() => {});
+                      }
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
+                    title="Pantalla completa"
+                    aria-label="Pantalla completa"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+                      <path d="M6.53 9.47a.75.75 0 0 1 0 1.06l-2.72 2.72h1.018a.75.75 0 0 1 0 1.5H1.25v-3.579a.75.75 0 0 1 1.5 0v1.018l2.72-2.72a.75.75 0 0 1 1.06 0zm2.94-2.94a.75.75 0 0 1 0-1.06l2.72-2.72h-1.018a.75.75 0 1 1 0-1.5h3.578v3.579a.75.75 0 0 1-1.5 0V3.81l-2.72 2.72a.75.75 0 0 1-1.06 0z" />
+                    </svg>
+                  </button>
                 </div>
               </div>
 
-              {currentTrack && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!isLiked) {
-                      toggleLike(currentTrack.id, currentTrack);
-                    }
-                    useUIStore.getState().openAddToPlaylistModal(currentTrack);
-                  }}
-                  className={`p-1.5 transition-transform active:scale-90 shrink-0 ${
-                    isLiked ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
-                  }`}
-                  title={isLiked ? 'Añadida a tus playlists' : 'Añadir a playlist'}
-                >
-                  {isLiked ? (
-                    <CheckTrackNativeIcon size={22} className="text-[#1ed760]" />
-                  ) : (
-                    <AddTrackNativeIcon size={22} />
+              {/* Bottom Rich Gradient Bleed + Floating Switch Pill + Track Title / Artists / Hover Share + Like */}
+              <div className="absolute inset-x-0 bottom-0 z-30 pt-24 pb-4 px-4 bg-gradient-to-t from-[#121212] via-[#121212]/80 to-transparent flex flex-col gap-3">
+                {canvasUrl && (
+                  <div className="flex items-center">
+                    <button
+                      onClick={() => setIsCanvasMode(!isCanvasMode)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181818]/85 hover:bg-[#282828] backdrop-blur-md text-xs font-bold text-white transition-all active:scale-95 cursor-pointer border border-white/15 shadow-lg"
+                    >
+                      {isCanvasMode ? (
+                        <>
+                          <AudioSwitchNativeIcon size={14} className="text-[#1ed760]" />
+                          <span>Cambiar a carátula</span>
+                        </>
+                      ) : (
+                        <>
+                          <VideoSwitchNativeIcon size={14} className="text-white" />
+                          <span>Cambiar a vídeo</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {/* Track Title + Clickable Artists + Hover Share + Add/Checked Button */}
+                <div className="flex items-end justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-[22px] font-black text-white leading-tight font-['SpotifyMixUITitle'] truncate hover:underline cursor-pointer drop-shadow-sm">
+                      {currentTrack?.name || 'Selecciona una canción'}
+                    </h2>
+                    <div className="text-[14px] text-[#b3b3b3] mt-0.5 truncate">
+                      {(() => {
+                        const parsed = parseTrackArtists(currentTrack?.artists);
+                        return parsed.map((artist, idx) => (
+                          <span
+                            key={artist.id || idx}
+                            onClick={() => handleArtistClick(artist.name, artist.id)}
+                            className="hover:underline hover:text-white cursor-pointer"
+                          >
+                            {artist.name}
+                            {idx < parsed.length - 1 ? ', ' : ''}
+                          </span>
+                        ));
+                      })()}
+                    </div>
+                  </div>
+
+                  {currentTrack && (
+                    <div className="flex items-center gap-1 shrink-0 pb-0.5">
+                      {/* Copy Link / Share button — animates in left of (+) on hover */}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const cleanId = currentTrack.id.replace(/^(track-|sp-)/, '');
+                          const shareUrl = (currentTrack as any).external_urls?.spotify || `https://open.spotify.com/track/${encodeURIComponent(cleanId)}`;
+                          navigator.clipboard?.writeText(shareUrl).catch(() => {});
+                          showGlobalToast('Enlace copiado al portapapeles');
+                        }}
+                        className="p-1.5 text-white/80 hover:text-white hover:scale-105 opacity-0 translate-x-2 pointer-events-none group-hover/npv:opacity-100 group-hover/npv:translate-x-0 group-hover/npv:pointer-events-auto transition-all duration-300 ease-out cursor-pointer"
+                        title="Copiar enlace de la canción"
+                        aria-label="Copiar enlace de la canción"
+                      >
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                          <polyline points="16 6 12 2 8 6" />
+                          <line x1="12" y1="2" x2="12" y2="15" />
+                        </svg>
+                      </button>
+
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!isLiked) {
+                            toggleLike(currentTrack.id, currentTrack);
+                          }
+                          useUIStore.getState().openAddToPlaylistModal(currentTrack);
+                        }}
+                        className={`p-1.5 transition-transform active:scale-90 shrink-0 cursor-pointer ${
+                          isLiked ? 'text-[#1ed760]' : 'text-[#b3b3b3] hover:text-white'
+                        }`}
+                        title={isLiked ? 'Añadida a tus playlists' : 'Añadir a playlist'}
+                      >
+                        {isLiked ? (
+                          <CheckTrackNativeIcon size={22} className="text-[#1ed760]" />
+                        ) : (
+                          <AddTrackNativeIcon size={22} />
+                        )}
+                      </button>
+                    </div>
                   )}
-                </button>
-              )}
+                </div>
+              </div>
             </div>
 
+            {/* Inner Padded Cards Section */}
+            <div className="px-4 space-y-4">
             {/* 3. Real Synced Lyrics Preview (Dynamically updating with playback and matching artwork color) */}
             <div
               style={{
@@ -909,12 +958,14 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                 )}
               </div>
 
-              <button
-                onClick={() => useUIStore.getState().toggleRightSidebar('lyrics')}
-                className="mt-2 text-xs font-semibold text-white/80 hover:text-white hover:underline transition-colors block cursor-pointer"
-              >
-                Mostrar más
-              </button>
+              <div className="flex justify-end pt-1">
+                <button
+                  onClick={() => useUIStore.getState().toggleRightSidebar('lyrics')}
+                  className="px-4 py-1.5 rounded-full bg-white text-black text-xs font-bold hover:scale-105 hover:bg-[#f0f0f0] active:scale-95 transition-all shadow-md cursor-pointer"
+                >
+                  Mostrar más
+                </button>
+              </div>
             </div>
 
             {/* 4. "Información sobre el artista" (Clickable to open Artist profile) */}
@@ -1084,6 +1135,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

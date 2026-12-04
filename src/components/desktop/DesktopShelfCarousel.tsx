@@ -105,10 +105,10 @@ const CarouselCard: React.FC<{
   return (
     <div
       onClick={onClick}
-      className="w-[180px] shrink-0 bg-[#181818] hover:bg-[#282828] p-3 rounded-md transition-all duration-300 cursor-pointer flex flex-col relative group select-none shadow-sm hover:shadow-xl card-contain"
+      className="w-[168px] shrink-0 bg-[#181818] hover:bg-[#282828] p-2.5 rounded-md transition-all duration-300 cursor-pointer flex flex-col relative group select-none shadow-sm hover:shadow-xl card-contain"
     >
       {/* Artwork Container with skeleton loader */}
-      <div className={`relative aspect-square w-full ${isArtist ? 'rounded-full' : 'rounded-[4px]'} overflow-hidden mb-3 shadow-md bg-[#242424]`}>
+      <div className={`relative aspect-square w-full ${isArtist ? 'rounded-full' : 'rounded-[6px]'} overflow-hidden mb-2.5 shadow-md bg-[#242424]`}>
         {/* Placeholder if no image, error or loading */}
         {!imageLoaded && hasValidImage && !imageError ? (
           <div className="absolute inset-0 spf-skeleton z-10" />
@@ -288,7 +288,7 @@ export const DesktopShelfCarousel: React.FC<DesktopShelfCarouselProps> = ({
           )}
           <h2
             onClick={onShowAll}
-            className={`text-2xl font-black text-white tracking-tight font-['SpotifyMixUITitle'] ${
+            className={`text-[22px] font-black text-white tracking-tight font-['SpotifyMixUITitle'] ${
               onShowAll ? 'hover:underline cursor-pointer' : ''
             }`}
           >

@@ -600,7 +600,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       </div>
 
       {/* Main Home Content with Smooth Transition */}
-      <div key={activeTab} className="px-6 space-y-8 mt-2 animate-cascade-down">
+      <div key={activeTab} className="px-6 space-y-6 mt-2 animate-cascade-down">
         {/* Quick Access Shortcuts Grid */}
         {currentShortcuts && currentShortcuts.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
@@ -616,9 +616,9 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
                   key={item.id}
                   onClick={() => onSelectPlaylistById(item.id)}
                   onMouseEnter={() => setActiveBg(extractedColors[item.id] || item.color)}
-                  className="group h-[56px] flex items-center bg-white/[0.08] hover:bg-white/[0.2] rounded-[4px] overflow-hidden cursor-pointer transition-all duration-200 relative pr-3 shadow-sm"
+                  className="group h-[48px] flex items-center bg-white/[0.08] hover:bg-white/[0.2] rounded-[4px] overflow-hidden cursor-pointer transition-all duration-200 relative pr-3 shadow-sm"
                 >
-                  <div className="w-[56px] h-[56px] shrink-0 bg-[#282828] shadow overflow-hidden">
+                  <div className="w-[48px] h-[48px] shrink-0 bg-[#282828] shadow overflow-hidden">
                     <SpotifyImage
                       src={toHDImage(item.image)}
                       alt={item.name}
@@ -627,7 +627,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
                     />
                   </div>
 
-                  <span className={`text-[14px] font-bold px-3 truncate flex-1 font-['SpotifyMixUI'] ${isPlayingThis ? 'text-[#1ed760]' : 'text-white'}`}>
+                  <span className={`text-[13px] font-bold px-3 truncate flex-1 font-['SpotifyMixUI'] ${isPlayingThis ? 'text-[#1ed760]' : 'text-white'}`}>
                     {item.name}
                   </span>
 
@@ -679,7 +679,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
                   onSelectPlaylistById('spotify-dj');
                 }
               }}
-              className="relative w-full rounded-2xl p-4 md:p-5 overflow-hidden cursor-pointer shadow-xl hover:shadow-2xl transition-all duration-300 group active:scale-[0.99] flex flex-col justify-between min-h-[128px] md:min-h-[136px] select-none"
+              className="relative w-full rounded-2xl p-4 md:p-5 overflow-hidden cursor-pointer shadow-xl hover:shadow-2xl transition-all duration-300 group active:scale-[0.99] flex flex-col justify-between min-h-[116px] md:min-h-[124px] select-none"
               style={{
                 touchAction: 'manipulation',
                 backgroundColor: djThemeColor || '#0a52cc',
