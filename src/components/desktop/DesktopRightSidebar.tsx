@@ -489,6 +489,15 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     };
   }, [currentTrack?.id, hdCover]);
 
+  useEffect(() => {
+    const onCanvasVisibilityChanged = (e: Event) => {
+      const hidden = Boolean((e as CustomEvent)?.detail?.hidden);
+      setIsCanvasMode(!hidden && Boolean(canvasUrl));
+    };
+    window.addEventListener('spotifree:canvas-visibility-changed', onCanvasVisibilityChanged);
+    return () => window.removeEventListener('spotifree:canvas-visibility-changed', onCanvasVisibilityChanged);
+  }, [canvasUrl]);
+
   // Resolve videoId & canvas
   useEffect(() => {
     if (activeRightSidebar !== 'now-playing') return;
@@ -503,8 +512,9 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name).then((cUrl) => {
         if (!cancelled) {
           if (cUrl) {
+            const prefHidden = typeof window !== 'undefined' && window.localStorage.getItem('spotifree_hide_canvas') === 'true';
             setCanvasUrl(cUrl);
-            setIsCanvasMode(true);
+            setIsCanvasMode(!prefHidden);
           } else {
             setCanvasUrl(null);
             setIsCanvasMode(false);
@@ -758,7 +768,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                       e.stopPropagation();
                       if (!currentTrack) return;
                       const r = e.currentTarget.getBoundingClientRect();
-                      useUIStore.getState().openContextMenu(Math.max(8, r.right - 260), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
+                      useUIStore.getState().openContextMenu(Math.max(8, r.right - 286), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
                     }}
                     className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
                     title="Más opciones"

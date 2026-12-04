@@ -12,6 +12,7 @@ import { openAudioSourceSheet } from '../../utils/audioSourceSheet';
 import { openStoryCard } from '../../utils/storyCard';
 import { isTrackDownloaded, isPlaylistDownloaded, downloadPlaylist, deleteDownloadedPlaylist } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
+import { fetchPlaylistRecommendations } from '../../services/spotifyApi';
 import { useLabsStore, openSpeedControlSheet, isTasteRatingActive } from '../../services/labsService';
 import { isNotInterested, markNotInterested, undoNotInterested } from '../../utils/notInterested';
 import { PinIcon } from '../icons/SpotifyIcons';
@@ -28,6 +29,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
   );
   const { playlists, deletePlaylist, user } = useSpotifyDataStore();
   const menuRef = useRef<HTMLDivElement>(null);
+  const [creditsTrack, setCreditsTrack] = useState<any | null>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -38,17 +40,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         closeContextMenu();
+        setCreditsTrack(null);
       }
     };
-    if (contextMenu.isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
+    if (contextMenu.isOpen || creditsTrack) {
+      if (contextMenu.isOpen) document.addEventListener('mousedown', handleClickOutside);
       document.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [contextMenu.isOpen, closeContextMenu]);
+  }, [contextMenu.isOpen, creditsTrack, closeContextMenu]);
 
   const targetPlaylist = React.useMemo(() => {
     if (!contextMenu.isOpen || !contextMenu.playlistId) return null;
@@ -114,8 +117,27 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
 
 
   const [showPlaylistSubmenu, setShowPlaylistSubmenu] = useState(false);
+  const [showShareSubmenu, setShowShareSubmenu] = useState(false);
   const [isTrackOffline, setIsTrackOffline] = useState(false);
   const [isDownloadingTrack, setIsDownloadingTrack] = useState(false);
+  const [isCanvasHidden, setIsCanvasHidden] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('spotifree_hide_canvas') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (!contextMenu.isOpen) {
+      setShowPlaylistSubmenu(false);
+      setShowShareSubmenu(false);
+    } else {
+      try {
+        setIsCanvasHidden(window.localStorage.getItem('spotifree_hide_canvas') === 'true');
+      } catch {}
+    }
+  }, [contextMenu.isOpen]);
 
   useEffect(() => {
     if (contextMenu.trackId) {
@@ -199,7 +221,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     closeContextMenu();
   };
 
-  if (!contextMenu.isOpen) return null;
+  if (!contextMenu.isOpen && !creditsTrack) return null;
+
+  const menuOpen = contextMenu.isOpen;
 
   const isTrackMenu = !!contextMenu.trackId;
   const isLikedPlaylist =
@@ -305,13 +329,74 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     closeContextMenu();
   };
 
+  const trackTasteTargetId = (targetTrack as any)?.playlistId || targetTrack?.id || contextMenu.trackId || '';
+  const isTrackTasteExcluded = Boolean(trackTasteTargetId && isExcludedFromTaste(trackTasteTargetId));
+  const openFlyoutOnLeft = typeof window !== 'undefined' ? contextMenu.x + 286 + 225 > window.innerWidth : true;
+
+  const menuRowClass =
+    'w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] transition-colors text-left flex items-center justify-between gap-3 text-[13px] font-medium text-white/95 hover:text-white cursor-pointer';
+
+  const copyTrackLink = async () => {
+    if (!targetTrack) {
+      navigator.clipboard?.writeText(window.location.href).catch(() => {});
+      closeContextMenu();
+      return;
+    }
+    const cleanId = targetTrack.id.replace(/^(track-|sp-)/, '');
+    const shareUrl =
+      (targetTrack as any).external_urls?.spotify ||
+      `https://open.spotify.com/track/${encodeURIComponent(cleanId)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showGlobalToast('Enlace copiado al portapapeles');
+    } catch {
+      showGlobalToast('Enlace copiado');
+    }
+    closeContextMenu();
+  };
+
+  const handleOpenTrackRadio = () => {
+    if (!targetTrack) {
+      closeContextMenu();
+      return;
+    }
+    const radioId = `radio-track-${encodeURIComponent(targetTrack.id.replace(/[^a-zA-Z0-9_-]/g, '-'))}`;
+    const mainArtist = targetTrack.artists?.[0]?.name || 'Artista';
+    const radioName = `Radio de ${targetTrack.name}`;
+    const initialPlaylist: any = {
+      id: radioId,
+      name: radioName,
+      description: `Basada en ${targetTrack.name} · ${mainArtist}`,
+      images: targetTrack.album?.images?.length ? targetTrack.album.images : [],
+      owner: { display_name: 'Spotify', id: 'spotify' },
+      tracks: { total: 1, items: [targetTrack] },
+    };
+    useSpotifyDataStore.getState().cachePlaylistDetails(initialPlaylist);
+    if (onSelectPlaylistById) {
+      onSelectPlaylistById(radioId, radioName);
+    }
+    closeContextMenu();
+    showGlobalToast(`Creando radio de ${targetTrack.name}...`);
+    void fetchPlaylistRecommendations(radioId, radioName, [targetTrack], 20)
+      .then((recs) => {
+        if (!recs || recs.length === 0) return;
+        const merged = [targetTrack, ...recs.filter((r) => r.id !== targetTrack.id)];
+        const updated = { ...initialPlaylist, tracks: { total: merged.length, items: merged } };
+        useSpotifyDataStore.getState().cachePlaylistDetails(updated);
+        window.dispatchEvent(new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: radioId, data: updated } }));
+      })
+      .catch(() => {});
+  };
+
   return (
+    <>
+    {menuOpen && (
     <div
       ref={menuRef}
-      className="fixed bg-[#282828] rounded-[4px] shadow-[0_16px_24px_rgba(0,0,0,0.6),0_6px_8px_rgba(0,0,0,0.4)] p-1 z-50 text-white select-none border border-white/5 w-[250px] text-xs font-semibold animate-in fade-in zoom-in-95 duration-100"
+      className="fixed bg-[#282828] rounded-[6px] shadow-[0_16px_28px_rgba(0,0,0,0.65),0_6px_10px_rgba(0,0,0,0.45)] p-1 z-50 text-white select-none border border-white/[0.08] w-[286px] text-[13px] font-['SpotifyMixUI'] animate-in fade-in zoom-in-95 duration-100"
       style={{
-        top: Math.min(contextMenu.y, window.innerHeight - 380),
-        left: Math.min(contextMenu.x, window.innerWidth - 270),
+        top: Math.max(12, Math.min(contextMenu.y, window.innerHeight - (isTrackMenu ? 545 : 380))),
+        left: Math.max(12, Math.min(contextMenu.x, window.innerWidth - 300)),
       }}
     >
       {!isTrackMenu ? (
@@ -732,26 +817,58 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
       ) : (
         /* Track Context Menu (Spotify 1:1 Parity) */
         <div className="space-y-0.5">
-          {/* Añadir a la cola */}
-          <button
-            onClick={() => {
-              if (targetTrack) {
-                usePlayerStore.getState().addToQueue(targetTrack);
-              } else if (contextMenu.trackId) {
-                const tr = usePlayerStore.getState().queue.find((t) => t.id === contextMenu.trackId);
-                if (tr) usePlayerStore.getState().addToQueue(tr);
-              }
-              closeContextMenu();
+          {/* 1. Añadir a lista (con submenú lateral interactivo) */}
+          <div
+            className="relative"
+            onMouseEnter={() => {
+              setShowPlaylistSubmenu(true);
+              setShowShareSubmenu(false);
             }}
-            className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+            onMouseLeave={() => setShowPlaylistSubmenu(false)}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-              <path d="M16 15H2v-1.5h14zm0-4.5H2V9h14zm-8.034-6A5.5 5.5 0 0 1 7.187 6H13.5a2.5 2.5 0 0 0 0-5H7.966c.159.474.255.978.278 1.5H13.5a1 1 0 1 1 0 2zM2 2V0h1.5v2h2v1.5h-2v2H2v-2H0V2z" />
-            </svg>
-            <span>Añadir a la cola</span>
-          </button>
+            <button
+              onClick={() => setShowPlaylistSubmenu((v) => !v)}
+              className={menuRowClass}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                  <path d="M15.25 8a.75.75 0 0 1-.75.75H8.75v5.75a.75.75 0 0 1-1.5 0V8.75H1.5a.75.75 0 0 1 0-1.5h5.75V1.5a.75.75 0 0 1 1.5 0v5.75h5.75a.75.75 0 0 1 .75.75" />
+                </svg>
+                <span className="truncate whitespace-nowrap">Añadir a lista</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 text-[#a7a7a7]">
+                <span className="text-[11px] font-normal">P</span>
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M6 3.5 10.5 8 6 12.5" />
+                </svg>
+              </div>
+            </button>
 
-          {/* Guardar / Eliminar de tus canciones que te gustan */}
+            {showPlaylistSubmenu && (
+              <div
+                className={`absolute top-0 ${
+                  openFlyoutOnLeft ? 'right-full mr-1' : 'left-full ml-1'
+                } w-[225px] bg-[#282828] rounded-[6px] shadow-[0_16px_28px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1 max-h-64 overflow-y-auto z-50 animate-in fade-in duration-100`}
+              >
+                {userPlaylistsForAdd.length > 0 ? (
+                  userPlaylistsForAdd.map((pl) => (
+                    <button
+                      key={pl.id}
+                      onClick={() => handleAddTrackToSpecificPlaylist(pl.id)}
+                      className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] text-left text-[13px] text-white/90 hover:text-white truncate flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <span className="text-[#b3b3b3] text-sm">+</span>
+                      <span className="truncate">{pl.name}</span>
+                    </button>
+                  ))
+                ) : (
+                  <p className="text-xs text-[#a7a7a7] px-3 py-2">No hay listas creadas</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Añadir a / Quitar de Canciones que te gustan */}
           <button
             onClick={() => {
               if (contextMenu.trackId) {
@@ -763,90 +880,247 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
               }
               closeContextMenu();
             }}
-            className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+            className={menuRowClass}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className={isLiked ? "text-[#1ed760] shrink-0" : "text-[#a7a7a7] shrink-0"}>
-              <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m11.748-1.97a.75.75 0 0 0-1.06-1.06l-4.47 4.47-1.405-1.406a.75.75 0 1 0-1.061 1.06l2.466 2.467 5.53-5.53z" />
-            </svg>
-            <span>{isLiked ? 'Eliminar de tus canciones que te gustan' : 'Guardar en tus canciones que te gustan'}</span>
+            <div className="flex items-center gap-3 min-w-0">
+              {isLiked ? (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#1ed760] shrink-0">
+                  <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m11.748-1.97a.75.75 0 0 0-1.06-1.06l-4.47 4.47-1.405-1.406a.75.75 0 1 0-1.061 1.06l2.466 2.467 5.53-5.53z" />
+                </svg>
+              ) : (
+                <span className="w-4 h-4 rounded-[2px] bg-gradient-to-br from-[#450af5] to-[#c4efd9] flex items-center justify-center shrink-0">
+                  <svg width="9" height="9" viewBox="0 0 16 16" fill="white">
+                    <path d="M15.724 4.22A4.313 4.313 0 0 0 12.192.814a4.269 4.269 0 0 0-3.622 1.13.837.837 0 0 1-1.14 0 4.272 4.272 0 0 0-6.21 5.855l5.916 7.05a1.128 1.128 0 0 0 1.727 0l5.916-7.05a4.228 4.228 0 0 0 .945-3.577z" />
+                  </svg>
+                </span>
+              )}
+              <span className="truncate whitespace-nowrap">
+                {isLiked ? 'Quitar de Canciones que te gustan' : 'Añadir a Canciones que te gustan'}
+              </span>
+            </div>
+            <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">L</span>
           </button>
 
-          {/* Añadir a lista de reproducción (con selector interactivo) */}
-          <div className="relative">
-            <button
-              onClick={() => setShowPlaylistSubmenu(!showPlaylistSubmenu)}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center justify-between text-[13px] text-white"
-            >
-              <div className="flex items-center gap-3 truncate">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-                  <path d="M15.25 8a.75.75 0 0 1-.75.75H8.75v5.75a.75.75 0 0 1-1.5 0V8.75H1.5a.75.75 0 0 1 0-1.5h5.75V1.5a.75.75 0 0 1 1.5 0v5.75h5.75a.75.75 0 0 1 .75.75" />
-                </svg>
-                <span>Añadir a lista de reproducción</span>
-              </div>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" className={`text-[#a7a7a7] transition-transform ${showPlaylistSubmenu ? 'rotate-90' : ''}`}>
-                <path d="M6 3.5 10.5 8 6 12.5" />
+          {/* 3. Añadir a la cola */}
+          <button
+            onClick={() => {
+              if (targetTrack) {
+                usePlayerStore.getState().addToQueue(targetTrack);
+                showGlobalToast('Añadida a la cola');
+              } else if (contextMenu.trackId) {
+                const tr = usePlayerStore.getState().queue.find((t) => t.id === contextMenu.trackId);
+                if (tr) {
+                  usePlayerStore.getState().addToQueue(tr);
+                  showGlobalToast('Añadida a la cola');
+                }
+              }
+              closeContextMenu();
+            }}
+            className={menuRowClass}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                <path d="M16 15H2v-1.5h14zm0-4.5H2V9h14zm-8.034-6A5.5 5.5 0 0 1 7.187 6H13.5a2.5 2.5 0 0 0 0-5H7.966c.159.474.255.978.278 1.5H13.5a1 1 0 1 1 0 2zM2 2V0h1.5v2h2v1.5h-2v2H2v-2H0V2z" />
               </svg>
-            </button>
+              <span className="truncate whitespace-nowrap">Añadir a la cola</span>
+            </div>
+            <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">Q</span>
+          </button>
 
-            {showPlaylistSubmenu && (
-              <div className="mt-1 ml-4 border-l border-white/10 pl-2 space-y-1 max-h-40 overflow-y-auto">
-                {userPlaylistsForAdd.length > 0 ? (
-                  userPlaylistsForAdd.map((pl) => (
-                    <button
-                      key={pl.id}
-                      onClick={() => handleAddTrackToSpecificPlaylist(pl.id)}
-                      className="w-full px-2 py-1.5 rounded hover:bg-[#3e3e3e] text-left text-xs text-[#b3b3b3] hover:text-white truncate flex items-center gap-2"
-                    >
-                      <span>+</span>
-                      <span className="truncate">{pl.name}</span>
-                    </button>
-                  ))
-                ) : (
-                  <p className="text-[11px] text-[#727272] px-2 py-1">No hay listas creadas</p>
-                )}
-              </div>
-            )}
-          </div>
+          {/* 4. Excluir de tu perfil de gustos */}
+          <button
+            onClick={() => {
+              if (trackTasteTargetId) {
+                const now = toggleExcludedFromTaste(trackTasteTargetId);
+                showGlobalToast(now ? 'Excluida de tu perfil de gustos' : 'Incluida en tu perfil de gustos');
+              }
+              closeContextMenu();
+            }}
+            className={menuRowClass}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-4 h-4 shrink-0" />
+              <span className="truncate whitespace-nowrap">
+                {isTrackTasteExcluded ? 'Incluir en tu perfil de gustos' : 'Excluir de tu perfil de gustos'}
+              </span>
+            </div>
+          </button>
 
-          {/* Eliminar de esta lista (Solo si la lista es creada/modificable por el usuario) */}
+          {/* Eliminar de esta lista (Solo si es lista editable del usuario) */}
           {isCurrentPlaylistCustom && (
             <button
               onClick={handleRemoveTrackFromCurrentPlaylist}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-[#ff5c5c]"
+              className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] transition-colors text-left flex items-center gap-3 text-[13px] font-semibold text-[#ff5c5c] cursor-pointer"
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="shrink-0">
                 <path fillRule="evenodd" clipRule="evenodd" d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zm10.854-2.854a.5.5 0 0 0-.708-.708L8 6.586 5.854 4.438a.5.5 0 1 0-.708.708L7.293 7.293l-2.147 2.147a.5.5 0 0 0 .708.708L8 8.001l2.146 2.147a.5.5 0 0 0 .708-.708L8.707 7.293l2.147-2.147z" />
               </svg>
-              <span className="font-bold">Eliminar de esta lista</span>
+              <span className="truncate whitespace-nowrap">Eliminar de esta lista</span>
             </button>
           )}
 
-          {/* Ver artista */}
+          <div className="h-px bg-white/10 my-1 mx-1.5" />
+
+          {/* 5. Ir a radio de la canción */}
+          <button onClick={handleOpenTrackRadio} className={menuRowClass}>
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-4 h-4 shrink-0" />
+              <span className="truncate whitespace-nowrap">Ir a radio de la canción</span>
+            </div>
+            <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">R</span>
+          </button>
+
+          {/* 6. Ir al artista */}
           {targetTrack?.artists?.[0] && (
             <button
               onClick={() => {
-                const artistName = targetTrack.artists[0].name;
+                const aName = targetTrack.artists[0].name;
                 if (onSelectPlaylistById) {
-                  onSelectPlaylistById('art-' + artistName.toLowerCase().replace(/\s+/g, '-'), artistName);
+                  onSelectPlaylistById('art-' + aName.toLowerCase().replace(/\s+/g, '-'), aName);
                 } else {
                   setActiveMainTab('search');
                 }
                 closeContextMenu();
               }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+              className={menuRowClass}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-                <path d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0M1.5 8a6.5 6.5 0 1 1 11.395 4.277 3.5 3.5 0 0 0-1.163-1.088l-1.523-.88a.285.285 0 0 1-.076-.428l.086-.104v-.001c.549-.654.962-1.449 1.02-2.422.03-.526-.055-1.074-.165-1.395a3.2 3.2 0 0 0-.671-1.154 3.26 3.26 0 0 0-4.806 0 3.2 3.2 0 0 0-.672 1.154c-.109.32-.195.87-.163 1.395.057.973.47 1.768 1.018 2.422l.087.105a.285.285 0 0 1-.076.428l-1.523.88a3.5 3.5 0 0 0-1.163 1.088A6.48 6.48 0 0 1 1.5 8" />
-              </svg>
-              <span>Ver artista ({targetTrack.artists[0].name})</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-4 h-4 shrink-0" />
+                <span className="truncate whitespace-nowrap">Ir al artista</span>
+              </div>
+              <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">Alt A</span>
             </button>
           )}
 
-          {/* Descargar para escuchar sin conexión (Modo avión) */}
+          {/* 7. Ir al álbum */}
+          {targetTrack && (
+            <button
+              onClick={() => {
+                const albName = targetTrack.album?.name || targetTrack.name;
+                const rawAlbId = targetTrack.album?.id || (targetTrack as any).playlistId || `alb-name-${encodeURIComponent(albName)}`;
+                const albId = rawAlbId.startsWith('alb-') || rawAlbId.startsWith('album-') ? rawAlbId : `alb-${rawAlbId}`;
+                const cover = targetTrack.album?.images?.[0]?.url;
+                onSelectPlaylistById?.(albId, albName);
+                void cover;
+                closeContextMenu();
+              }}
+              className={menuRowClass}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-4 h-4 shrink-0" />
+                <span className="truncate whitespace-nowrap">Ir al álbum</span>
+              </div>
+              <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">A</span>
+            </button>
+          )}
+
+          {/* 8. Ver créditos */}
+          {targetTrack && (
+            <button
+              onClick={() => {
+                setCreditsTrack(targetTrack);
+                closeContextMenu();
+              }}
+              className={menuRowClass}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-4 h-4 shrink-0" />
+                <span className="truncate whitespace-nowrap">Ver créditos</span>
+              </div>
+            </button>
+          )}
+
+          {/* 9. Ocultar / Mostrar Canvas */}
+          <button
+            onClick={() => {
+              const nextHidden = !isCanvasHidden;
+              setIsCanvasHidden(nextHidden);
+              try {
+                window.localStorage.setItem('spotifree_hide_canvas', String(nextHidden));
+              } catch {}
+              window.dispatchEvent(new CustomEvent('spotifree:canvas-visibility-changed', { detail: { hidden: nextHidden } }));
+              showGlobalToast(nextHidden ? 'Canvas oculto' : 'Canvas visible');
+              closeContextMenu();
+            }}
+            className={menuRowClass}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                <path d="M2.5 2A1.5 1.5 0 0 0 1 3.5v9A1.5 1.5 0 0 0 2.5 14h11a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 13.5 2zm0 1.5h11v9h-11zm4 2.25v4.5L10.75 8z" />
+              </svg>
+              <span className="truncate whitespace-nowrap">{isCanvasHidden ? 'Mostrar Canvas' : 'Ocultar Canvas'}</span>
+            </div>
+          </button>
+
+          <div className="h-px bg-white/10 my-1 mx-1.5" />
+
+          {/* 10. Compartir (con submenú de copiar enlace + stories) */}
+          <div
+            className="relative"
+            onMouseEnter={() => {
+              setShowShareSubmenu(true);
+              setShowPlaylistSubmenu(false);
+            }}
+            onMouseLeave={() => setShowShareSubmenu(false)}
+          >
+            <button onClick={() => setShowShareSubmenu((v) => !v)} className={menuRowClass}>
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                  <path d="M1 5.75A.75.75 0 0 1 1.75 5H4v1.5H2.5v8h11v-8H12V5h2.25a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-.75.75H1.75a.75.75 0 0 1-.75-.75z" />
+                  <path d="M8 9.576a.75.75 0 0 0 .75-.75V2.903l1.454 1.454a.75.75 0 0 0 1.06-1.06L8 .03 4.735 3.296a.75.75 0 0 0 1.06 1.061L7.25 2.903v5.923c0 .414.336.75.75.75" />
+                </svg>
+                <span className="truncate whitespace-nowrap">Compartir</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 text-[#a7a7a7]">
+                <span className="text-[11px] font-normal">S</span>
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M6 3.5 10.5 8 6 12.5" />
+                </svg>
+              </div>
+            </button>
+
+            {showShareSubmenu && (
+              <div
+                className={`absolute top-0 ${
+                  openFlyoutOnLeft ? 'right-full mr-1' : 'left-full ml-1'
+                } w-[220px] bg-[#282828] rounded-[6px] shadow-[0_16px_28px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1 z-50 animate-in fade-in duration-100`}
+              >
+                <button
+                  onClick={copyTrackLink}
+                  className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] text-left text-[13px] text-white/95 hover:text-white flex items-center gap-2.5 cursor-pointer"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#b3b3b3] shrink-0">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                  </svg>
+                  <span className="whitespace-nowrap">Copiar enlace</span>
+                </button>
+                {targetTrack && (
+                  <button
+                    onClick={() => {
+                      openStoryCard(targetTrack);
+                      closeContextMenu();
+                    }}
+                    className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] text-left text-[13px] text-white/95 hover:text-white flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#b3b3b3] shrink-0">
+                      <rect x="6" y="2" width="12" height="20" rx="3" />
+                      <path d="M9.5 15h5M9.5 18h3" />
+                      <rect x="9" y="5.5" width="6" height="6" rx="1" />
+                    </svg>
+                    <span className="whitespace-nowrap">Compartir en stories</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="h-px bg-white/10 my-1 mx-1.5" />
+
+          {/* Spotifree extra utilities (Descargar + Fuente de audio + Labs/Dislike) */}
           {targetTrack && (
             <button
               onClick={async () => {
-                // One option: kept in the app for airplane mode + saved as a file on the device
                 if (isTrackOffline) {
                   await removeTrackDownload(targetTrack);
                   setIsTrackOffline(false);
@@ -858,94 +1132,78 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
                 }
                 closeContextMenu();
               }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+              className={menuRowClass}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className={isTrackOffline ? "text-[#1ed760] shrink-0" : "text-[#a7a7a7] shrink-0"}>
-                {isTrackOffline ? (
-                  <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m11.748-1.97a.75.75 0 0 0-1.06-1.06l-4.47 4.47-1.405-1.406a.75.75 0 1 0-1.061 1.06l2.466 2.467 5.53-5.53z" />
-                ) : (
-                  <path d="M8 1.5a.75.75 0 0 1 .75.75v7.19l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 1 1 1.06-1.06l2.72 2.72V2.25A.75.75 0 0 1 8 1.5M2 13a1 1 0 0 1 1-1h10a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1" />
-                )}
-              </svg>
-              <span>{isTrackOffline ? 'Eliminar descarga' : isDownloadingTrack ? 'Descargando…' : 'Descargar'}</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className={isTrackOffline ? 'text-[#1ed760] shrink-0' : 'text-[#b3b3b3] shrink-0'}>
+                  {isTrackOffline ? (
+                    <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m11.748-1.97a.75.75 0 0 0-1.06-1.06l-4.47 4.47-1.405-1.406a.75.75 0 1 0-1.061 1.06l2.466 2.467 5.53-5.53z" />
+                  ) : (
+                    <path d="M8 1.5a.75.75 0 0 1 .75.75v7.19l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 1 1 1.06-1.06l2.72 2.72V2.25A.75.75 0 0 1 8 1.5M2 13a1 1 0 0 1 1-1h10a1 1 0 1 1 0 2H3a1 1 0 0 1-1-1" />
+                  )}
+                </svg>
+                <span className="truncate whitespace-nowrap">
+                  {isTrackOffline ? 'Eliminar descarga' : isDownloadingTrack ? 'Descargando...' : 'Descargar'}
+                </span>
+              </div>
             </button>
           )}
 
-          {/* Mover a carpeta (si está descargada o es archivo local) */}
           {targetTrack && isTrackOffline && (
             <button
               onClick={() => {
                 window.dispatchEvent(new CustomEvent('spotifree:open-move-folder', { detail: { track: targetTrack } }));
                 closeContextMenu();
               }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+              className={menuRowClass}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-                <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
-              </svg>
-              <span>Mover a subcarpeta</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                  <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                </svg>
+                <span className="truncate whitespace-nowrap">Mover a subcarpeta</span>
+              </div>
             </button>
           )}
 
-          <div className="h-px bg-white/10 my-1 mx-1" />
-
-          {/* Fuente de audio (elegir otra subida de la canción) */}
           {targetTrack && (
             <button
               onClick={() => {
                 openAudioSourceSheet(targetTrack);
                 closeContextMenu();
               }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+              className={menuRowClass}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-                <path d="M3.5 2.5a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-1.5 0v-9.5a.75.75 0 0 1 .75-.75m3 2a.75.75 0 0 1 .75.75v5.5a.75.75 0 0 1-1.5 0v-5.5a.75.75 0 0 1 .75-.75m3-3a.75.75 0 0 1 .75.75v11.5a.75.75 0 0 1-1.5 0V2.25a.75.75 0 0 1 .75-.75m3 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5a.75.75 0 0 1 .75-.75" />
-              </svg>
-              <span>Cambiar fuente de audio</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                  <path d="M3.5 2.5a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-1.5 0v-9.5a.75.75 0 0 1 .75-.75m3 2a.75.75 0 0 1 .75.75v5.5a.75.75 0 0 1-1.5 0v-5.5a.75.75 0 0 1 .75-.75m3-3a.75.75 0 0 1 .75.75v11.5a.75.75 0 0 1-1.5 0V2.25a.75.75 0 0 1 .75-.75m3 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5a.75.75 0 0 1 .75-.75" />
+                </svg>
+                <span className="truncate whitespace-nowrap">Cambiar fuente de audio</span>
+              </div>
             </button>
           )}
 
-          {/* Tarjeta para stories (portada + letra) */}
-          {targetTrack && (
-            <button
-              onClick={() => {
-                openStoryCard(targetTrack);
-                closeContextMenu();
-              }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#a7a7a7] shrink-0">
-                <rect x="6" y="2" width="12" height="20" rx="3" />
-                <path d="M9.5 15h5M9.5 18h3" />
-                <rect x="9" y="5.5" width="6" height="6" rx="1" />
-              </svg>
-              <span>Compartir en stories</span>
-            </button>
-          )}
-
-          {/* Labs: Velocidad de reproducción */}
           {useLabsStore.getState().labsEnabled && useLabsStore.getState().speedControlEnabled && (
             <button
               onClick={() => {
                 openSpeedControlSheet();
                 closeContextMenu();
               }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center justify-between text-[13px] text-white"
+              className={menuRowClass}
             >
-              <div className="flex items-center gap-3">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#a7a7a7] shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#b3b3b3] shrink-0">
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 16 14" />
                 </svg>
-                <span>Velocidad de reproducción</span>
+                <span className="truncate whitespace-nowrap">Velocidad de reproducción</span>
               </div>
-              <span className="text-[11px] font-medium text-[#b3b3b3] bg-white/10 px-2 py-0.5 rounded-full">
+              <span className="text-[11px] font-medium text-[#b3b3b3] bg-white/10 px-2 py-0.5 rounded-full shrink-0">
                 {useLabsStore.getState().playbackSpeed === 1 ? '1x' : `${useLabsStore.getState().playbackSpeed.toFixed(2)}x`}
               </span>
             </button>
           )}
 
-          {/* No me gusta (solo si está activado el modo) */}
           {isTasteRatingActive() && targetTrack && (
             <button
               onClick={() => {
@@ -963,37 +1221,85 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
                 }
                 closeContextMenu();
               }}
-              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white hover:text-[#ff5c5c] cursor-pointer"
+              className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] transition-colors text-left flex items-center gap-3 text-[13px] font-medium text-white/95 hover:text-[#ff5c5c] cursor-pointer"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[#a7a7a7]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[#b3b3b3]">
                 <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
               </svg>
-              <span>{isNotInterested(targetTrack) ? 'Ya no te disgusta' : 'No me gusta esta canción'}</span>
+              <span className="truncate whitespace-nowrap">
+                {isNotInterested(targetTrack) ? 'Ya no te disgusta' : 'No me gusta esta canción'}
+              </span>
             </button>
           )}
-
-          {/* Compartir */}
-          <button
-            onClick={() => {
-              const text = targetTrack ?`${targetTrack.name} - ${targetTrack.artists[0]?.name || ''}` : window.location.href;
-              navigator.clipboard?.writeText(text).catch(() => {});
-              closeContextMenu();
-            }}
-            className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center justify-between text-[13px] text-white"
-          >
-            <div className="flex items-center gap-3">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-                <path d="M1 5.75A.75.75 0 0 1 1.75 5H4v1.5H2.5v8h11v-8H12V5h2.25a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-.75.75H1.75a.75.75 0 0 1-.75-.75z" />
-                <path d="M8 9.576a.75.75 0 0 0 .75-.75V2.903l1.454 1.454a.75.75 0 0 0 1.06-1.06L8 .03 4.735 3.296a.75.75 0 0 0 1.06 1.061L7.25 2.903v5.923c0 .414.336.75.75.75" />
-              </svg>
-              <span>Compartir</span>
-            </div>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7]">
-              <path d="M6 3.5 10.5 8 6 12.5" />
-            </svg>
-          </button>
         </div>
       )}
     </div>
+    )}
+
+    {/* Credits Modal */}
+    {creditsTrack && (
+      <div
+        className="fixed inset-0 z-[200] flex items-center justify-center p-6 bg-black/70 font-['SpotifyMixUI'] animate-in fade-in duration-150"
+        onClick={() => setCreditsTrack(null)}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Créditos"
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-[420px] rounded-xl bg-[#282828] p-6 text-white shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-white/10"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-[20px] font-bold font-['SpotifyMixUITitle']">Créditos</h2>
+            <button
+              onClick={() => setCreditsTrack(null)}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[#b3b3b3] hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Cerrar"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M2.47 2.47a.75.75 0 0 1 1.06 0L8 6.94l4.47-4.47a.75.75 0 1 1 1.06 1.06L9.06 8l4.47 4.47a.75.75 0 1 1-1.06 1.06L8 9.06l-4.47 4.47a.75.75 0 0 1-1.06-1.06L6.94 8 2.47 3.53a.75.75 0 0 1 0-1.06" />
+              </svg>
+            </button>
+          </div>
+          <div className="space-y-3 text-sm">
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-[#a7a7a7] font-semibold">Canción</p>
+              <p className="text-white font-bold mt-0.5">{creditsTrack.name}</p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-[#a7a7a7] font-semibold">Interpretada por</p>
+              <p className="text-white mt-0.5">
+                {Array.isArray(creditsTrack.artists) && creditsTrack.artists.length > 0
+                  ? creditsTrack.artists.map((a: any) => a.name).join(', ')
+                  : 'Desconocido'}
+              </p>
+            </div>
+            {creditsTrack.album?.name && (
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#a7a7a7] font-semibold">Álbum</p>
+                <p className="text-white mt-0.5">{creditsTrack.album.name}</p>
+              </div>
+            )}
+            {typeof creditsTrack.duration_ms === 'number' && creditsTrack.duration_ms > 0 && (
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#a7a7a7] font-semibold">Duración</p>
+                <p className="text-[#b3b3b3] mt-0.5">
+                  {Math.floor(creditsTrack.duration_ms / 60000)}:{String(Math.floor((creditsTrack.duration_ms % 60000) / 1000)).padStart(2, '0')}
+                </p>
+              </div>
+            )}
+          </div>
+          <div className="mt-6 flex justify-end">
+            <button
+              onClick={() => setCreditsTrack(null)}
+              className="px-5 py-2 rounded-full bg-white text-black text-sm font-bold hover:scale-104 active:scale-95 transition-transform cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };
