@@ -32,9 +32,11 @@ test('DesktopRightSidebar Now Playing renders full-bleed edge-to-edge hero with 
   assert.ok(npvBlock.includes('group-hover/npv:brightness-110'), 'Must illuminate media subtly on hover');
   assert.ok(npvBlock.includes('bg-gradient-to-t from-[#121212]'), 'Must apply smooth bottom gradient bleed');
 
-  // Floating overlay header controls sliding/fading on hover
+  // Floating overlay header controls sliding/fading on hover & pinned black bar on scroll
   assert.ok(npvBlock.includes('Ocultar la vista Sonando'), 'Collapse sidebar button must be present');
   assert.ok(npvBlock.includes('group-hover/npv:opacity-100'), 'Top actions must animate in on hover');
+  assert.ok(npvBlock.includes('headerBackdropOpacity'), 'Pinned header must dissolve from transparent vignette to solid dark bar on scroll');
+  assert.ok(npvBlock.includes('isNpvHeaderPinned'), 'Pinned header must expose controls when scrolled past artwork');
   assert.ok(npvBlock.includes('Pantalla completa'), 'Fullscreen expand button must be present on hover');
 
   // Bottom overlay actions: video toggle, copy link on hover, and white "Mostrar mas" pill

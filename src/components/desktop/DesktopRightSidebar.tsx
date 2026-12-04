@@ -360,9 +360,15 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
   const [trackConcerts, setTrackConcerts] = useState<Array<{ id: string; dateIso: string; monthShort: string; dayNum: string; weekdayTime: string; city: string; country?: string; venue: string; artistsText: string; url: string }>>([]);
   const [insightsModal, setInsightsModal] = useState<'none' | 'credits' | 'concerts'>('none');
 
+  // Scroll state for NPV floating header (diffused vignette at top -> solid dark bar on scroll)
+  const [npvScrollTop, setNpvScrollTop] = useState(0);
+  const npvScrollRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     setSyncPanelOpen(false);
     setInsightsModal('none');
+    setNpvScrollTop(0);
+    if (npvScrollRef.current) npvScrollRef.current.scrollTop = 0;
   }, [currentTrack?.id, activeRightSidebar]);
 
   useEffect(() => {
@@ -732,12 +738,101 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
         </div>
       )}
       {/* 1. NOW PLAYING VIEW (NPV) MODE */}
-      {activeRightSidebar === 'now-playing' && (
-        <div className="flex flex-col h-full overflow-hidden">
+      {activeRightSidebar === 'now-playing' && (() => {
+        const headerBackdropOpacity = Math.min(1, Math.max(0, (npvScrollTop - 12) / 60));
+        const isNpvHeaderPinned = npvScrollTop > 24;
+        return (
+        <div className="flex flex-col h-full overflow-hidden relative group/npv">
+          {/* Pinned Floating Top Header: diffused scrim at top -> solid dark #121212 bar on scroll */}
+          <div
+            style={{
+              backgroundColor: `rgba(18, 18, 18, ${headerBackdropOpacity})`,
+            }}
+            className={`absolute inset-x-0 top-0 z-40 h-[52px] px-4 flex items-center justify-between gap-2 transition-[background-color,box-shadow,border-color] duration-300 ${
+              isNpvHeaderPinned
+                ? 'border-b border-white/[0.06] shadow-[0_6px_18px_rgba(0,0,0,0.45)]'
+                : 'bg-gradient-to-b from-black/60 via-black/20 to-transparent'
+            }`}
+          >
+            <div className="flex items-center min-w-0">
+              {/* Collapse Sidebar Button [>|] — visible on hover or when pinned over black bar */}
+              <button
+                onClick={closeRightSidebar}
+                className={`w-7 h-7 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-all duration-300 ease-out shrink-0 cursor-pointer ${
+                  isNpvHeaderPinned
+                    ? 'ml-0 mr-2 opacity-100 translate-x-0 pointer-events-auto'
+                    : '-ml-8 opacity-0 -translate-x-2 pointer-events-none group-hover/npv:ml-0 group-hover/npv:mr-2 group-hover/npv:opacity-100 group-hover/npv:translate-x-0 group-hover/npv:pointer-events-auto'
+                }`}
+                aria-label="Ocultar la vista Sonando"
+                title="Ocultar la vista Sonando"
+              >
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
+                  <path d="M5.03 10.53a.75.75 0 1 1-1.06-1.06L5.44 8 3.97 6.53a.75.75 0 0 1 1.06-1.06l2 2a.75.75 0 0 1 0 1.06z" />
+                  <path d="M1 0a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V1a1 1 0 0 0-1-1zm.5 1.5h8v13h-8zm13 13H11v-13h3.5z" />
+                </svg>
+              </button>
+
+              <span
+                onClick={() => currentPlaylist && onSelectPlaylistById?.(currentPlaylist.id, currentPlaylist.name)}
+                className="font-bold text-[15px] text-white truncate hover:underline cursor-pointer font-['SpotifyMixUI'] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)] transition-all duration-300"
+              >
+                {contextTitle}
+              </span>
+            </div>
+
+            {/* Top-Right Actions: (...) More options & Expand — visible on hover or when pinned */}
+            <div
+              className={`flex items-center gap-1 shrink-0 transition-all duration-300 ease-out ${
+                isNpvHeaderPinned
+                  ? 'opacity-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 translate-y-1 pointer-events-none group-hover/npv:opacity-100 group-hover/npv:translate-y-0 group-hover/npv:pointer-events-auto'
+              }`}
+            >
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!currentTrack) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  useUIStore.getState().openContextMenu(Math.max(8, r.right - 286), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
+                }}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
+                title="Más opciones"
+                aria-label="Más opciones"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m15 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m-7.5 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3" />
+                </svg>
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen?.().catch(() => {
+                      useUIStore.getState().toggleRightSidebar('lyrics');
+                    });
+                  } else {
+                    document.exitFullscreen?.().catch(() => {});
+                  }
+                }}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
+                title="Pantalla completa"
+                aria-label="Pantalla completa"
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M6.53 9.47a.75.75 0 0 1 0 1.06l-2.72 2.72h1.018a.75.75 0 0 1 0 1.5H1.25v-3.579a.75.75 0 0 1 1.5 0v1.018l2.72-2.72a.75.75 0 0 1 1.06 0zm2.94-2.94a.75.75 0 0 1 0-1.06l2.72-2.72h-1.018a.75.75 0 1 1 0-1.5h3.578v3.579a.75.75 0 0 1-1.5 0V3.81l-2.72 2.72a.75.75 0 0 1-1.06 0z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
           {/* Scrollable Content Body with Full-Bleed Edge-to-Edge Hero */}
-          <div className="flex-1 overflow-y-auto pb-4 space-y-4 font-['SpotifyMixUI']">
+          <div
+            ref={npvScrollRef}
+            onScroll={(e) => setNpvScrollTop(e.currentTarget.scrollTop)}
+            className="flex-1 overflow-y-auto pb-4 space-y-4 font-['SpotifyMixUI']"
+          >
             {/* 1. Full-Bleed Edge-to-Edge Album Artwork / Canvas with Hover Illumination & Controls */}
-            <div className="w-full min-h-[450px] h-[62vh] max-h-[600px] overflow-hidden bg-[#181818] relative group/npv">
+            <div className="w-full min-h-[450px] h-[62vh] max-h-[600px] overflow-hidden bg-[#181818] relative">
               {/* Canvas video with smooth fade */}
               <div className={`absolute inset-0 transition-all duration-700 ease-in-out group-hover/npv:brightness-110 ${
                 isCanvasMode && canvasUrl ? 'opacity-100 z-10' : 'opacity-0 pointer-events-none z-0'
@@ -767,71 +862,8 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               />
 
               {/* Subtle Top Scrim + Hover Illumination Sheen */}
-              <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 via-black/25 to-transparent pointer-events-none z-20 transition-opacity duration-300" />
+              <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/55 via-black/15 to-transparent pointer-events-none z-20 transition-opacity duration-300" />
               <div className="absolute inset-0 bg-white/[0.06] opacity-0 group-hover/npv:opacity-100 transition-opacity duration-500 pointer-events-none z-20" />
-
-              {/* Floating Top Overlay Header (slides/fades in [>|], ..., and Expand on hover) */}
-              <div className="absolute inset-x-0 top-0 z-30 px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">
-                <div className="flex items-center min-w-0">
-                  {/* Collapse Sidebar Button [>|] — smoothly slides in on hover */}
-                  <button
-                    onClick={closeRightSidebar}
-                    className="w-7 h-7 -ml-8 opacity-0 -translate-x-2 pointer-events-none group-hover/npv:ml-0 group-hover/npv:mr-2 group-hover/npv:opacity-100 group-hover/npv:translate-x-0 group-hover/npv:pointer-events-auto rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-all duration-300 ease-out shrink-0 cursor-pointer"
-                    aria-label="Ocultar la vista Sonando"
-                    title="Ocultar la vista Sonando"
-                  >
-                    <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
-                      <path d="M5.03 10.53a.75.75 0 1 1-1.06-1.06L5.44 8 3.97 6.53a.75.75 0 0 1 1.06-1.06l2 2a.75.75 0 0 1 0 1.06z" />
-                      <path d="M1 0a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V1a1 1 0 0 0-1-1zm.5 1.5h8v13h-8zm13 13H11v-13h3.5z" />
-                    </svg>
-                  </button>
-
-                  <span
-                    onClick={() => currentPlaylist && onSelectPlaylistById?.(currentPlaylist.id, currentPlaylist.name)}
-                    className="font-bold text-[15px] text-white truncate hover:underline cursor-pointer font-['SpotifyMixUI'] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)] transition-all duration-300"
-                  >
-                    {contextTitle}
-                  </span>
-                </div>
-
-                {/* Top-Right Hover Actions: (...) More options & Expand */}
-                <div className="flex items-center gap-1 shrink-0 opacity-0 translate-y-1 pointer-events-none group-hover/npv:opacity-100 group-hover/npv:translate-y-0 group-hover/npv:pointer-events-auto transition-all duration-300 ease-out">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!currentTrack) return;
-                      const r = e.currentTarget.getBoundingClientRect();
-                      useUIStore.getState().openContextMenu(Math.max(8, r.right - 286), r.bottom + 6, currentTrack.id, (currentTrack as any).playlistId);
-                    }}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
-                    title="Más opciones"
-                    aria-label="Más opciones"
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m15 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3m-7.5 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3" />
-                    </svg>
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!document.fullscreenElement) {
-                        document.documentElement.requestFullscreen?.().catch(() => {
-                          useUIStore.getState().toggleRightSidebar('lyrics');
-                        });
-                      } else {
-                        document.exitFullscreen?.().catch(() => {});
-                      }
-                    }}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
-                    title="Pantalla completa"
-                    aria-label="Pantalla completa"
-                  >
-                    <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
-                      <path d="M6.53 9.47a.75.75 0 0 1 0 1.06l-2.72 2.72h1.018a.75.75 0 0 1 0 1.5H1.25v-3.579a.75.75 0 0 1 1.5 0v1.018l2.72-2.72a.75.75 0 0 1 1.06 0zm2.94-2.94a.75.75 0 0 1 0-1.06l2.72-2.72h-1.018a.75.75 0 1 1 0-1.5h3.578v3.579a.75.75 0 0 1-1.5 0V3.81l-2.72 2.72a.75.75 0 0 1-1.06 0z" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
 
               {/* Bottom Rich Gradient Bleed + Floating Switch Pill + Track Title / Artists / Hover Share + Like */}
               <div className="absolute inset-x-0 bottom-0 z-30 pt-24 pb-4 px-4 bg-gradient-to-t from-[#121212] via-[#121212]/80 to-transparent flex flex-col gap-3">
@@ -1335,7 +1367,8 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 2. QUEUE MODE (with stable scroll retention & isolated re-renders) */}
       {activeRightSidebar === 'queue' && (
