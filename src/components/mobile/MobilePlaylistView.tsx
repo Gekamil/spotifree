@@ -41,6 +41,13 @@ import {
 import { handleImageError } from '../../utils/imageFallback';
 import { PlaylistClipsMiniPlayer } from '../playlist/PlaylistClipsMiniPlayer';
 import {
+  isSpotifreeGeneratedPlaylist,
+  isSpotifreeRadioPlaylistId,
+  isCustomLocalPlaylist,
+  isRemoteSyncableSpotifyPlaylist,
+  buildPreservedSyncPlaylist,
+} from '../../utils/syntheticPlaylist';
+import {
   downloadPlaylist,
   deleteDownloadedPlaylist,
   isPlaylistDownloaded,
@@ -670,8 +677,12 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       useSpotifyDataStore.getState().playlistDetailsCache[playlist.id];
     if (cached?.tracks?.items && cached.tracks.items.length > 0) {
       setTracks(mergeWithCustom(cached.tracks.items));
-      // SWR: Revalidate in background so songs added on Spotify appear without delay
-      if (typeof navigator !== 'undefined' && navigator.onLine && !cleanId.startsWith('sf-')) {
+      // SWR: Revalidate in background only for real remote Spotify playlists
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        isRemoteSyncableSpotifyPlaylist(cleanId, cached)
+      ) {
         fetchTracks().catch(() => {});
       }
       return;
@@ -681,7 +692,11 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     const storePl = useSpotifyDataStore.getState().playlists.find((p) => p.id === cleanId || p.id === playlist.id);
     if (storePl?.tracks?.items && storePl.tracks.items.length > 0) {
       setTracks(mergeWithCustom(storePl.tracks.items));
-      if (typeof navigator !== 'undefined' && navigator.onLine && !cleanId.startsWith('sf-')) {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        isRemoteSyncableSpotifyPlaylist(cleanId, storePl)
+      ) {
         fetchTracks().catch(() => {});
       }
       return;
@@ -732,7 +747,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           if (cancelled) return;
           const fresh = useSpotifreeMixes.getState().mixes.find((m) => m.id === cleanId || m.id === playlist.id);
           if (fresh?.tracks?.items && fresh.tracks.items.length > 0) {
-            const merged = mergeWithCustom(fresh.tracks.items);
+            const merged = fresh.tracks.items;
             setTracks(merged);
             setActivePlaylist((prev) => ({
               ...prev,
@@ -748,17 +763,50 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       return;
     }
 
+    // 5d. Handle Spotifree-generated radio / synthetic playlists locally without overwrites from /api/spotify/playlist
+    if (isSpotifreeGeneratedPlaylist(cleanId, playlist)) {
+      const seedTracks = (playlist.tracks?.items || []) as Track[];
+      if (seedTracks.length > 0) {
+        setTracks(mergeWithCustom(seedTracks));
+      }
+      if (seedTracks.length <= 1 && isSpotifreeRadioPlaylistId(cleanId)) {
+        setLoading(seedTracks.length === 0);
+        fetchPlaylistRecommendations(cleanId, playlist.name, seedTracks, 20)
+          .then((recs) => {
+            if (cancelled || recs.length === 0) return;
+            const latestCached = useSpotifyDataStore.getState().playlistDetailsCache[cleanId] || useSpotifyDataStore.getState().playlistDetailsCache[playlist.id];
+            const base = (latestCached?.tracks?.items && latestCached.tracks.items.length > seedTracks.length)
+              ? latestCached.tracks.items
+              : seedTracks;
+            const existingIds = new Set(base.map((t) => t.id));
+            const merged = deduplicateTracks([...base, ...recs.filter((r) => !existingIds.has(r.id))]);
+            setTracks(mergeWithCustom(merged));
+            const updatedRadio: Playlist = {
+              ...playlist,
+              ...(latestCached || {}),
+              id: playlist.id,
+              name: latestCached?.name || playlist.name,
+              images: latestCached?.images?.length ? latestCached.images : playlist.images,
+              tracks: { total: merged.length, items: merged },
+            };
+            setActivePlaylist(updatedRadio);
+            useSpotifyDataStore.getState().cachePlaylistDetails(updatedRadio);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (!cancelled) setLoading(false);
+          });
+      }
+      return;
+    }
+
     // 6. Fetch from backend endpoint with Spotify session / cookies
     async function fetchTracks() {
       const isImportedSpotify = /^imported-sp-/i.test(cleanId);
       const isNonRemoteCustom =
         !isLikedPlaylist &&
         !isImportedSpotify &&
-        (cleanId.startsWith('custom-') ||
-          cleanId.startsWith('pl-custom-') ||
-          cleanId.startsWith('local-') ||
-          cleanId.startsWith('imported-') ||
-          Boolean((playlist as any).is_custom));
+        isCustomLocalPlaylist(cleanId, playlist);
       if (isNonRemoteCustom) {
         const scPlId = (playlist as any).scPlaylistId as string | undefined;
         const sourceUrl = (playlist as any).sourceUrl as string | undefined;
@@ -842,25 +890,11 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         if (res.ok) {
           setNetworkError(false);
           const data = await res.json();
-          if (!cancelled && data.tracks?.items && data.tracks.items.length > 0) {
+          if (!cancelled && Array.isArray(data.tracks?.items) && data.tracks.items.length > 0) {
             const merged = isLikedPlaylist
               ? deduplicateTracks([...getCustomLikedSongs(user?.id), ...data.tracks.items])
               : mergeWithCustom(data.tracks.items);
-            const hasInitialHd = playlist.images && playlist.images.length > 0 && playlist.images[0].url && !playlist.images[0].url.includes('liked-songs');
-            const hasScrapedImg = data.images?.length > 0 && data.images[0].url && !data.images[0].url.includes('liked-songs');
-            const isSlugName = data.name && data.name.toLowerCase() === playlist.id.replace(/[-_]/g, ' ').toLowerCase();
-            const updatedActive: Playlist = {
-              ...playlist,
-              ...data,
-              id: playlist.id,
-              name: (data.name && data.name !== 'Tu biblioteca' && data.name !== 'Playlist' && !isSlugName) ? data.name : playlist.name,
-              description: data.description || playlist.description,
-              images: hasInitialHd ? playlist.images : (hasScrapedImg ? data.images : playlist.images),
-              color: data.color || playlist.color,
-              owner: data.owner || playlist.owner,
-              ...(isImportedSpotify || (playlist as any).is_custom ? { is_custom: true } : {}),
-              tracks: { total: Math.max(data.tracks?.total || 0, merged.length), items: merged },
-            };
+            const updatedActive = buildPreservedSyncPlaylist(playlist, data, merged, isImportedSpotify);
             setTracks(merged);
             setActivePlaylist(updatedActive);
             if (typeof window !== 'undefined') {
@@ -1387,12 +1421,43 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
   const handleSyncPlaylistSongs = async () => {
     if (isRefreshingTracks) return;
+    const plId = activePlaylist.id || playlist.id;
+    const cleanPl = plId.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+    const isImportedSpotify = /^imported-sp-/i.test(cleanPl);
+
+    if (!isRemoteSyncableSpotifyPlaylist(plId, activePlaylist)) {
+      if (cleanPl.startsWith('sf-')) {
+        setIsRefreshingTracks(true);
+        try {
+          await refreshSpotifreeMixes(true);
+          const fresh = useSpotifreeMixes.getState().mixes.find((m) => m.id === cleanPl || m.id === plId);
+          if (fresh?.tracks?.items && fresh.tracks.items.length > 0) {
+            const merged = fresh.tracks.items;
+            setTracks(merged);
+            setActivePlaylist((prev) => ({ ...prev, tracks: { total: merged.length, items: merged } }));
+            setToastMessage(`Mix actualizado (${merged.length} canciones)`);
+            setTimeout(() => setToastMessage(null), 3000);
+            return;
+          }
+        } catch {}
+        finally {
+          setIsRefreshingTracks(false);
+        }
+      }
+      setToastMessage('Lista propia de Spotifree');
+      setTimeout(() => setToastMessage(null), 3000);
+      return;
+    }
+
     setIsRefreshingTracks(true);
     setToastMessage('Sincronizando canciones...');
     try {
-      const plId = activePlaylist.id || playlist.id;
       const isLiked = isLikedPlaylist;
-      const fetchId = isLiked ? 'collection-tracks' : plId;
+      const fetchId = isLiked
+        ? 'collection-tracks'
+        : isImportedSpotify
+        ? cleanPl.replace(/^imported-sp-/i, '')
+        : plId;
       const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
       const accessToken = typeof window !== 'undefined' ? window.localStorage.getItem('spotify_access_token') || '' : '';
       const headers: Record<string, string> = {};
@@ -1402,15 +1467,21 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, { headers });
       if (res.ok) {
         const data = await res.json();
-        if (data?.tracks?.items) {
-          useSpotifyDataStore.getState().cachePlaylistDetails(data);
+        if (Array.isArray(data?.tracks?.items) && data.tracks.items.length > 0) {
+          const preservedData = buildPreservedSyncPlaylist(
+            activePlaylist || playlist,
+            data,
+            data.tracks.items,
+            isImportedSpotify
+          );
+          useSpotifyDataStore.getState().cachePlaylistDetails(preservedData);
           useSpotifyDataStore.getState().updatePlaylist(plId, {
-            tracks: data.tracks,
+            tracks: preservedData.tracks,
           });
           window.dispatchEvent(
-            new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: plId, data } })
+            new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: plId, data: preservedData } })
           );
-          setToastMessage(`Lista actualizada (${data.tracks.items.length} canciones)`);
+          setToastMessage(`Lista actualizada (${preservedData.tracks?.items?.length || data.tracks.items.length} canciones)`);
           return;
         }
       }
@@ -2739,7 +2810,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     />
                   )}
 
-                  {!isArtist && (
+                  {!isArtist && isRemoteSyncableSpotifyPlaylist(cleanId, activePlaylist) && (
                     <SheetItem
                       icon={
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={isRefreshingTracks ? 'animate-spin text-[#1ed760]' : 'text-white'}>

@@ -13,6 +13,10 @@ import { openStoryCard } from '../../utils/storyCard';
 import { isTrackDownloaded, isPlaylistDownloaded, downloadPlaylist, deleteDownloadedPlaylist } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
 import { fetchPlaylistRecommendations } from '../../services/spotifyApi';
+import {
+  isRemoteSyncableSpotifyPlaylist,
+  buildPreservedSyncPlaylist,
+} from '../../utils/syntheticPlaylist';
 import { useLabsStore, openSpeedControlSheet, isTasteRatingActive } from '../../services/labsService';
 import { isNotInterested, markNotInterested, undoNotInterested } from '../../utils/notInterested';
 import { PinIcon } from '../icons/SpotifyIcons';
@@ -368,7 +372,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
       name: radioName,
       description: `Basada en ${targetTrack.name} · ${mainArtist}`,
       images: targetTrack.album?.images?.length ? targetTrack.album.images : [],
-      owner: { display_name: 'Spotify', id: 'spotify' },
+      owner: { display_name: 'Spotifree', id: 'spotifree' },
       tracks: { total: 1, items: [targetTrack] },
     };
     useSpotifyDataStore.getState().cachePlaylistDetails(initialPlaylist);
@@ -643,21 +647,27 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
             </button>
           )}
 
-          {/* Sincronizar / Actualizar canciones desde Spotify */}
-          {!isFolder && (
+          {/* Sincronizar / Actualizar canciones desde Spotify (solo listas remotas de Spotify) */}
+          {!isFolder && isRemoteSyncableSpotifyPlaylist(targetPlaylist?.id || contextMenu.playlistId, targetPlaylist) && (
             <button
               onClick={async () => {
                 const plId = targetPlaylist?.id || contextMenu.playlistId;
                 closeContextMenu();
-                if (!plId) return;
+                if (!plId || !isRemoteSyncableSpotifyPlaylist(plId, targetPlaylist)) return;
                 showGlobalToast('Sincronizando canciones...');
                 try {
+                  const cleanPl = plId.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+                  const isImportedSpotify = /^imported-sp-/i.test(cleanPl);
                   const isLiked =
                     plId === 'liked-songs' ||
                     plId === 'tracks' ||
                     plId.includes('collection:tracks') ||
                     plId.includes('collection-tracks');
-                  const fetchId = isLiked ? 'collection-tracks' : plId;
+                  const fetchId = isLiked
+                    ? 'collection-tracks'
+                    : isImportedSpotify
+                    ? cleanPl.replace(/^imported-sp-/i, '')
+                    : plId;
                   const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
                   const accessToken = typeof window !== 'undefined' ? window.localStorage.getItem('spotify_access_token') || '' : '';
                   const headers: Record<string, string> = {};
@@ -667,15 +677,21 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
                   const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, { headers });
                   if (res.ok) {
                     const data = await res.json();
-                    if (data?.tracks?.items) {
-                      useSpotifyDataStore.getState().cachePlaylistDetails(data);
+                    if (Array.isArray(data?.tracks?.items) && data.tracks.items.length > 0) {
+                      const preservedData = buildPreservedSyncPlaylist(
+                        targetPlaylist || { id: plId },
+                        data,
+                        data.tracks.items,
+                        isImportedSpotify
+                      );
+                      useSpotifyDataStore.getState().cachePlaylistDetails(preservedData);
                       useSpotifyDataStore.getState().updatePlaylist(plId, {
-                        tracks: data.tracks,
+                        tracks: preservedData.tracks,
                       });
                       window.dispatchEvent(
-                        new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: plId, data } })
+                        new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: plId, data: preservedData } })
                       );
-                      showGlobalToast(`Lista actualizada (${data.tracks.items.length} canciones)`);
+                      showGlobalToast(`Lista actualizada (${preservedData.tracks?.items?.length || data.tracks.items.length} canciones)`);
                       return;
                     }
                   }
