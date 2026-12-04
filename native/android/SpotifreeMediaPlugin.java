@@ -2,6 +2,7 @@ package com.spotifree.music;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -20,6 +21,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.Iterator;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Bridge between the web player and SpotifreeMediaService (Android Auto, notification, lock
@@ -30,8 +32,11 @@ import java.util.Iterator;
 @CapacitorPlugin(name = "SpotifreeMedia")
 public class SpotifreeMediaPlugin extends Plugin {
 
+    private static final String PLAYBACK_BACKUP_PREFS = "spotifree_playback_backup";
+    private static final int MAX_PENDING_COMMANDS = 12;
+
     private static SpotifreeMediaPlugin instance;
-    private static JSObject pending;
+    private static final ConcurrentLinkedQueue<JSObject> pendingQueue = new ConcurrentLinkedQueue<>();
 
     @Override
     public void load() {
@@ -72,17 +77,33 @@ public class SpotifreeMediaPlugin extends Plugin {
     }
 
     static void setPending(String action, JSONObject data) {
-        pending = toEvent(action, data);
+        pendingQueue.add(toEvent(action, data));
+        while (pendingQueue.size() > MAX_PENDING_COMMANDS) {
+            pendingQueue.poll();
+        }
     }
 
     /** A command that arrived from the car while the app was closed */
     @PluginMethod
     public void takePendingCommand(PluginCall call) {
         JSObject ret = new JSObject();
-        if (pending != null) {
-            ret.put("command", pending);
-            pending = null;
+        JSObject next = pendingQueue.poll();
+        if (next != null) {
+            ret.put("command", next);
         }
+        call.resolve(ret);
+    }
+
+    /** All queued commands that arrived from the car while the app was closed */
+    @PluginMethod
+    public void takePendingCommands(PluginCall call) {
+        JSArray arr = new JSArray();
+        JSObject next;
+        while ((next = pendingQueue.poll()) != null) {
+            arr.put(next);
+        }
+        JSObject ret = new JSObject();
+        ret.put("commands", arr);
         call.resolve(ret);
     }
 
@@ -92,7 +113,7 @@ public class SpotifreeMediaPlugin extends Plugin {
         try {
             if (SpotifreeMediaService.current != null) {
                 SpotifreeMediaService.current.refresh();
-            } else if (foreground) {
+            } else if (foreground && SpotifreeMediaService.title != null && !SpotifreeMediaService.title.isEmpty()) {
                 ContextCompat.startForegroundService(ctx, i);
             } else {
                 ctx.startService(i);
@@ -120,6 +141,7 @@ public class SpotifreeMediaPlugin extends Plugin {
         JSONArray explore = arr(call, "explore");
         if (explore != null) SpotifreeMediaService.explore = explore;
         SpotifreeMediaService.loggedIn = Boolean.TRUE.equals(call.getBoolean("loggedIn", true));
+        SpotifreeMediaService.language = call.getString("language", "es");
         SpotifreeMediaService.saveLibrary(getContext(), playlists != null ? playlists : new JSONArray(), home, recent, recentTracks);
         if (SpotifreeMediaService.current != null) {
             SpotifreeMediaService.current.notifyLibraryChanged();
@@ -156,6 +178,7 @@ public class SpotifreeMediaPlugin extends Plugin {
         String id = call.getString("id", "");
         JSONArray tracks = arr(call, "tracks");
         if (id != null && !id.isEmpty() && tracks != null) {
+            SpotifreeMediaService.savePlaylistTracksSnapshot(getContext(), id, tracks);
             if (SpotifreeMediaService.current != null) SpotifreeMediaService.current.onPlaylistTracks(id, tracks);
             else SpotifreeMediaService.playlistTracks.put(id, tracks);
         }
@@ -192,6 +215,7 @@ public class SpotifreeMediaPlugin extends Plugin {
 
     @PluginMethod
     public void updateNowPlaying(PluginCall call) {
+        SpotifreeMediaService.restoredOnly = false;
         SpotifreeMediaService.trackId = call.getString("trackId", "");
         SpotifreeMediaService.title = call.getString("title", "");
         SpotifreeMediaService.artist = call.getString("artist", "");
@@ -232,9 +256,60 @@ public class SpotifreeMediaPlugin extends Plugin {
         JSONArray q = arr(call, "queue");
         if (q != null) {
             SpotifreeMediaService.queue = q;
+            SpotifreeMediaService.saveLastPlaybackState(getContext(), q);
             if (SpotifreeMediaService.current != null) SpotifreeMediaService.current.refreshQueue();
+        } else {
+            SpotifreeMediaService.saveLastPlaybackState(getContext(), null);
         }
         kickService(playing);
+        call.resolve();
+    }
+
+    /** Native SharedPreferences backup of the user's playback queue so APK updates never erase custom queues */
+    @PluginMethod
+    public void savePlaybackBackup(PluginCall call) {
+        String key = call.getString("key", "default");
+        String payload = call.getString("payload", "");
+        if (key == null || key.isEmpty()) key = "default";
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(PLAYBACK_BACKUP_PREFS, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = prefs.edit();
+            if (payload == null || payload.isEmpty()) {
+                ed.remove(key);
+            } else {
+                ed.putString(key, payload);
+            }
+            ed.apply();
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("save backup failed");
+        }
+    }
+
+    @PluginMethod
+    public void getPlaybackBackup(PluginCall call) {
+        String key = call.getString("key", "default");
+        if (key == null || key.isEmpty()) key = "default";
+        JSObject ret = new JSObject();
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(PLAYBACK_BACKUP_PREFS, Context.MODE_PRIVATE);
+            String payload = prefs.getString(key, null);
+            if (payload != null) ret.put("payload", payload);
+        } catch (Exception ignored) {}
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearPlaybackBackup(PluginCall call) {
+        String key = call.getString("key", "");
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(PLAYBACK_BACKUP_PREFS, Context.MODE_PRIVATE);
+            if (key == null || key.isEmpty()) {
+                prefs.edit().clear().apply();
+            } else {
+                prefs.edit().remove(key).apply();
+            }
+        } catch (Exception ignored) {}
         call.resolve();
     }
 

@@ -8,7 +8,7 @@ import { MobileSheet, SheetHeader, SheetItem, SheetList } from './MobileSheet';
 import { LocalFilesCover, LocalFilesView } from '../common/LocalFilesView';
 import { LOCAL_FILES_EVENT, LOCAL_FILES_PLAYLIST_ID, listLocalTracks } from '../../utils/localFiles';
 import { deviceTracks, scanDeviceMusic } from '../../utils/nativeLocalMusic';
-import { dedupeHomeShelves, regenerateSpotifreeMixesNow, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
+import { dedupeHomeShelves, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
 import { resolveArtistName } from '../../services/artistService';
 import { MobileMiniPlayer } from './MobileMiniPlayer';
 import { MobileNowPlayingModal } from './MobileNowPlayingModal';
@@ -19,6 +19,7 @@ import { useSharedSessionStore } from '../../services/sharedSessionService';
 import { MobilePlaylistView } from './MobilePlaylistView';
 import { MobileSearchView } from './MobileSearchView';
 import { MobileSpotlightCard, type MobileSpotlightCardData } from './MobileSpotlightCard';
+import { selectDynamicSpotlightPicks, createSpotlightSessionSeed } from '../../utils/spotlightRecommendations';
 import { buildPlaylistShareUrl } from '../../utils/shareLinks';
 import { MobileCreateSheet } from './MobileCreateSheet';
 import { MobileProfileView } from './MobileProfileView';
@@ -418,7 +419,6 @@ export const MobileLayout: React.FC = () => {
   const { isAuthenticated, isGuest, user, playlists, dynamicShelves, quickAccessCards, featuredMessage, isLoading } = useSpotifyDataStore();
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
-  const sfBuilding = useSpotifreeMixes((s) => s.building);
   const autoCoverVersion = useAutoCovers((s) => s.version); // playlist collages ready → repaint
   // "Mostrar todo" of a Home section (a grid page; closes when leaving Home)
   const [seeAllShelf, setSeeAllShelf] = useState<{ title: string; prefix?: string; cards: Array<{ id: string; title: string; subtitle: string; image: string }> } | null>(null);
@@ -560,27 +560,22 @@ export const MobileLayout: React.FC = () => {
   }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, sfMixes, sfArtists, shortcuts, autoCoverVersion, isAuthenticated]);
 
   const { visibleMobileShelves, mobileSpotlightItems } = useMemo(() => {
-    const cloned = shelves.map((s) => ({ ...s, cards: [...s.cards] }));
-    const picks: Array<{ sectionTitle: string; card: MobileSpotlightCardData }> = [];
+    const { picks, updatedShelves } = selectDynamicSpotlightPicks(shelves, {
+      maxPicks: 2,
+      minCarouselRemainder: 4,
+      sessionSeed: createSpotlightSessionSeed(),
+      defaultLabel: 'Especialmente para ti',
+      primaryLabel: 'Especialmente para ti',
+      skipArtistShelves: true,
+    });
 
-    for (let i = cloned.length - 1; i >= 1 && picks.length < 2; i--) {
-      const sh = cloned[i];
-      if (!sh || sh.id.includes('artist')) continue;
-      if (sh.cards.length >= 5) {
-        const picked = sh.cards.shift();
-        if (picked) {
-          picks.unshift({ sectionTitle: 'Especialmente para ti', card: picked });
-        }
-      } else if (sh.cards.length >= 1 && sh.cards.length <= 2) {
-        const picked = sh.cards[0];
-        cloned.splice(i, 1);
-        if (picked) {
-          picks.unshift({ sectionTitle: 'Especialmente para ti', card: picked });
-        }
-      }
-    }
-
-    return { visibleMobileShelves: cloned, mobileSpotlightItems: picks };
+    return {
+      visibleMobileShelves: updatedShelves,
+      mobileSpotlightItems: picks.map((p) => ({
+        sectionTitle: p.label || 'Especialmente para ti',
+        card: p.card as MobileSpotlightCardData,
+      })),
+    };
   }, [shelves]);
 
   const [, setRecentPlTick] = useState(0);
@@ -1040,28 +1035,6 @@ export const MobileLayout: React.FC = () => {
                             </h3>
                           </div>
                           <div className="flex items-center gap-2 shrink-0 pb-0.5">
-                            {shelf.id === 'sf-algo-daily' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void regenerateSpotifreeMixesNow();
-                                }}
-                                disabled={sfBuilding}
-                                className="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 text-[11px] font-bold text-[#d4d4d4] active:text-white flex items-center gap-1 active:scale-95 disabled:opacity-60 cursor-pointer"
-                                title="Generar nuevas playlists"
-                              >
-                                <svg
-                                  width="10"
-                                  height="10"
-                                  viewBox="0 0 16 16"
-                                  fill="currentColor"
-                                  className={sfBuilding ? 'animate-spin' : ''}
-                                >
-                                  <path d="M13.65 2.35a8 8 0 1 0 1.63 8.65.75.75 0 1 0-1.39-.56A6.5 6.5 0 1 1 12.5 3.5H9.75a.75.75 0 0 0 0 1.5H14a.75.75 0 0 0 .75-.75V0a.75.75 0 0 0-1.5 0v2.35z" />
-                                </svg>
-                                <span>{sfBuilding ? 'Generando' : 'Nuevas'}</span>
-                              </button>
-                            )}
                             {shelf.cards.length > 8 && (
                               <button
                                 onClick={() => {

@@ -327,7 +327,7 @@ function updateMediaSessionTrack(track: Track, positionSec: number = 0, isPlayin
 let lastMediaSessionPositionUpdate = 0;
 
 export interface HydratedPlaybackSession {
-  currentTrack: Track;
+  currentTrack: Track | null;
   progressMs?: number;
   durationMs?: number;
   queue?: Track[];
@@ -461,6 +461,7 @@ const store = create<PlayerState>((set, get) => ({
       queue: deduplicateTracks([...s.queue, ...list]),
       originalQueue: deduplicateTracks([...s.originalQueue.filter((t: any) => !isSmartOrInjectedTrack(t)), ...cleanList]),
     }));
+    if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
   },
 
   setQueue: (tracks: Track[]) => {
@@ -470,6 +471,7 @@ const store = create<PlayerState>((set, get) => ({
       queue: deduped,
       originalQueue: cleanOriginal.length > 0 ? cleanOriginal : deduped,
     });
+    if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
   },
 
   reorderQueue: (fromIndex: number, toIndex: number) => {
@@ -485,6 +487,7 @@ const store = create<PlayerState>((set, get) => ({
     current.splice(toIndex, 0, moved);
     // In shuffle the original order is kept (turning shuffle off brings it back)
     set(get().isShuffle ? { queue: current } : { queue: current, originalQueue: current });
+    if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
   },
 
   playTrack: (
@@ -647,16 +650,22 @@ const store = create<PlayerState>((set, get) => ({
   },
 
   hydratePlaybackSession: (session: HydratedPlaybackSession) => {
-    if (!session?.currentTrack?.id) return;
-    const safeCurrent = hydrateTrackCoverSync(sanitizeTrack(session.currentTrack));
-    const rawQueue = Array.isArray(session.queue) && session.queue.length > 0
-      ? deduplicateTracks(session.queue.map(hydrateTrackCoverSync))
-      : [safeCurrent];
-    const hasCurrentInQueue = rawQueue.some((t) => matchTrackId(t.id, safeCurrent.id));
-    const finalQueue = hasCurrentInQueue ? rawQueue : [safeCurrent, ...rawQueue];
+    const hasCurrent = Boolean(session?.currentTrack?.id);
+    const incomingQueue = Array.isArray(session?.queue) ? session.queue.filter((t) => t && t.id) : [];
+    const incomingOrig = Array.isArray(session?.originalQueue) ? session.originalQueue.filter((t) => t && t.id) : [];
+    if (!hasCurrent && incomingQueue.length === 0 && incomingOrig.length === 0) return;
 
-    const rawOrig = Array.isArray(session.originalQueue) && session.originalQueue.length > 0
-      ? deduplicateTracks(session.originalQueue.map(hydrateTrackCoverSync))
+    const safeCurrent = hasCurrent && session.currentTrack
+      ? hydrateTrackCoverSync(sanitizeTrack(session.currentTrack))
+      : null;
+    const rawQueue = incomingQueue.length > 0
+      ? deduplicateTracks(incomingQueue.map(hydrateTrackCoverSync))
+      : (safeCurrent ? [safeCurrent] : []);
+    const hasCurrentInQueue = safeCurrent ? rawQueue.some((t) => matchTrackId(t.id, safeCurrent.id)) : true;
+    const finalQueue = safeCurrent && !hasCurrentInQueue ? [safeCurrent, ...rawQueue] : rawQueue;
+
+    const rawOrig = incomingOrig.length > 0
+      ? deduplicateTracks(incomingOrig.map(hydrateTrackCoverSync))
       : finalQueue;
 
     const shuffleMode: 'off' | 'all' | 'smart' =
@@ -669,8 +678,8 @@ const store = create<PlayerState>((set, get) => ({
     const repeatMode: 'off' | 'all' | 'one' =
       session.repeatMode === 'one' || session.repeatMode === 'all' ? session.repeatMode : 'off';
 
-    const durationMs = Math.max(0, Number(session.durationMs) || safeCurrent.duration_ms || 180000);
-    const progressMs = Math.max(0, Math.min(Number(session.progressMs) || 0, durationMs));
+    const durationMs = Math.max(0, Number(session.durationMs) || safeCurrent?.duration_ms || (safeCurrent ? 180000 : 0));
+    const progressMs = safeCurrent ? Math.max(0, Math.min(Number(session.progressMs) || 0, durationMs)) : 0;
 
     statCarryMs = 0;
     statLastMs = -1;
@@ -686,8 +695,8 @@ const store = create<PlayerState>((set, get) => ({
       isShuffle,
       shuffleVersion: s.shuffleVersion + 1,
       repeatMode,
-      currentContextId: session.currentContextId !== undefined ? session.currentContextId : (safeCurrent.album?.id || null),
-      currentContextName: session.currentContextName !== undefined ? session.currentContextName : (safeCurrent.album?.name || null),
+      currentContextId: session.currentContextId !== undefined ? session.currentContextId : (safeCurrent?.album?.id || null),
+      currentContextName: session.currentContextName !== undefined ? session.currentContextName : (safeCurrent?.album?.name || null),
       playedInShuffle: Array.isArray(session.playedInShuffle) ? session.playedInShuffle : [],
       preselectedNextTrackId: session.preselectedNextTrackId ?? null,
     }));
@@ -701,13 +710,17 @@ const store = create<PlayerState>((set, get) => ({
       }
     }
 
-    updateMediaSessionTrack(safeCurrent, progressMs / 1000, false);
+    if (safeCurrent) {
+      updateMediaSessionTrack(safeCurrent, progressMs / 1000, false);
 
-    const curIdx = finalQueue.findIndex((t) => matchTrackId(t.id, safeCurrent.id));
-    const upcomingSlice = curIdx >= 0
-      ? finalQueue.slice(curIdx + 1, curIdx + 7)
-      : finalQueue.slice(0, 6);
-    hydrateCoversAndSyncStores([safeCurrent, ...upcomingSlice], set, get);
+      const curIdx = finalQueue.findIndex((t) => matchTrackId(t.id, safeCurrent.id));
+      const upcomingSlice = curIdx >= 0
+        ? finalQueue.slice(curIdx + 1, curIdx + 7)
+        : finalQueue.slice(0, 6);
+      hydrateCoversAndSyncStores([safeCurrent, ...upcomingSlice], set, get);
+    } else if (finalQueue.length > 0) {
+      hydrateCoversAndSyncStores(finalQueue.slice(0, 6), set, get);
+    }
   },
 
   togglePlay: () => {

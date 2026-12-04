@@ -4,6 +4,7 @@ import type { Track } from '../types/spotify';
 import { usePlayerStore, sanitizeTrack, hydrateTrackCoverSync } from '../store/usePlayerStore';
 import { saveLastPlaybackToFirestore, slimPlaybackSnapshotForCloud } from './firebase';
 import { getActiveUserId } from '../utils/userStorage';
+import { saveNativePlaybackBackup, getNativePlaybackBackup, isNativeMediaAvailable } from './nativeMedia';
 
 export interface SyncedDJState {
   isDJModeActive: boolean;
@@ -27,13 +28,14 @@ export interface SyncedPlaybackSnapshot {
   repeatMode: 'off' | 'all' | 'one';
   playedInShuffle: string[];
   preselectedNextTrackId: string | null;
-  currentTrack: Track;
+  currentTrack: Track | null;
   queue: Track[];
   originalQueue: Track[];
   djState: SyncedDJState | null;
 }
 
 const LOCAL_PLAYBACK_PREFIX = 'spotifree_last_playback_';
+const DURABLE_QUEUE_PREFIX = 'spotifree_durable_queue_v1_';
 const DEVICE_ID_KEY = 'spotifree_device_id';
 const BROADCAST_CHANNEL = 'spotifree_playback_sync';
 
@@ -107,50 +109,109 @@ function getLocalStorageKey(uid?: string): string {
   return `${LOCAL_PLAYBACK_PREFIX}${scope}`;
 }
 
+function getDurableQueueKey(uid?: string): string {
+  const activeUid = (uid || getActiveAccountIdentity()?.uid || '').trim();
+  const scope = activeUid && activeUid !== 'guest' ? activeUid : 'guest';
+  return `${DURABLE_QUEUE_PREFIX}${scope}`;
+}
+
+function isValidSnapshot(parsed: any, expectedUid?: string): parsed is SyncedPlaybackSnapshot {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const hasTrack = Boolean(parsed?.currentTrack?.id);
+  const hasQueue = Array.isArray(parsed?.queue) && parsed.queue.length > 0;
+  if (!hasTrack && !hasQueue) return false;
+  if (expectedUid && parsed.uid && parsed.uid !== expectedUid) return false;
+  return true;
+}
+
+function pickBestSnapshot(
+  candidates: Array<SyncedPlaybackSnapshot | null | undefined>
+): SyncedPlaybackSnapshot | null {
+  let best: SyncedPlaybackSnapshot | null = null;
+  for (const cand of candidates) {
+    if (!cand) continue;
+    if (!best) {
+      best = cand;
+      continue;
+    }
+    const candTs = Number(cand.updatedAt) || 0;
+    const bestTs = Number(best.updatedAt) || 0;
+    // Within a tight sync window (e.g. 15s), prefer the fuller untruncated local queue
+    if (Math.abs(candTs - bestTs) <= 15000) {
+      const candLen = Array.isArray(cand.queue) ? cand.queue.length : 0;
+      const bestLen = Array.isArray(best.queue) ? best.queue.length : 0;
+      if (candLen > bestLen || (candLen === bestLen && candTs > bestTs)) {
+        best = cand;
+      }
+    } else if (candTs > bestTs) {
+      best = cand;
+    }
+  }
+  return best;
+}
+
 function readLocalPlaybackSnapshot(uid?: string): SyncedPlaybackSnapshot | null {
   if (typeof window === 'undefined') return null;
-  const key = getLocalStorageKey(uid);
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed?.currentTrack?.id) {
-      const expectedUid = uid || getActiveAccountIdentity()?.uid;
-      if (expectedUid && parsed.uid && parsed.uid !== expectedUid) {
-        return null;
+  const expectedUid = uid || getActiveAccountIdentity()?.uid;
+  const keys = Array.from(
+    new Set([
+      getLocalStorageKey(uid),
+      getDurableQueueKey(uid),
+      ...(!expectedUid || expectedUid === 'guest'
+        ? [`${LOCAL_PLAYBACK_PREFIX}guest`, `${DURABLE_QUEUE_PREFIX}guest`]
+        : []),
+    ])
+  );
+  const candidates: SyncedPlaybackSnapshot[] = [];
+  for (const key of keys) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (isValidSnapshot(parsed, expectedUid)) {
+        candidates.push(parsed);
       }
-      return parsed as SyncedPlaybackSnapshot;
-    }
-  } catch {}
-  return null;
+    } catch {}
+  }
+  return pickBestSnapshot(candidates);
 }
 
 function writeLocalPlaybackSnapshot(snapshot: SyncedPlaybackSnapshot, uid?: string): void {
   if (typeof window === 'undefined') return;
   try {
     const targetUid = uid || getActiveAccountIdentity()?.uid;
-    if (targetUid) {
-      snapshot.uid = targetUid;
-    }
-    const json = JSON.stringify(snapshot);
+    const scopedSnapshot: SyncedPlaybackSnapshot = {
+      ...snapshot,
+      ...(targetUid ? { uid: targetUid } : {}),
+    };
+    const scope = targetUid && targetUid !== 'guest' ? targetUid : 'guest';
+    const json = JSON.stringify(scopedSnapshot);
     window.localStorage.setItem(getLocalStorageKey(targetUid), json);
-    if (!targetUid || targetUid === 'guest') {
+    window.localStorage.setItem(getDurableQueueKey(targetUid), json);
+    if (scope === 'guest') {
       window.localStorage.setItem(`${LOCAL_PLAYBACK_PREFIX}guest`, json);
+      window.localStorage.setItem(`${DURABLE_QUEUE_PREFIX}guest`, json);
     }
     const rawAcc = window.localStorage.getItem('spotifree_current_cloud_account');
     if (rawAcc) {
       const acc = JSON.parse(rawAcc);
       if (acc && (!targetUid || acc.uid === targetUid)) {
-        acc.stats = { ...(acc.stats || {}), lastPlayback: snapshot };
+        acc.stats = { ...(acc.stats || {}), lastPlayback: slimPlaybackSnapshotForCloud(scopedSnapshot) || scopedSnapshot };
         window.localStorage.setItem('spotifree_current_cloud_account', JSON.stringify(acc));
       }
+    }
+    if (isNativeMediaAvailable()) {
+      void saveNativePlaybackBackup(scope, json);
     }
   } catch {}
 }
 
 export function capturePlaybackSnapshot(overrides?: Partial<SyncedPlaybackSnapshot>): SyncedPlaybackSnapshot | null {
   const ps = usePlayerStore.getState();
-  if (!ps.currentTrack?.id) return null;
+  const hasCurrent = Boolean(ps.currentTrack?.id);
+  const queueList = Array.isArray(ps.queue) ? ps.queue.filter((t) => t && t.id) : [];
+  const origList = Array.isArray(ps.originalQueue) ? ps.originalQueue.filter((t) => t && t.id) : [];
+  if (!hasCurrent && queueList.length === 0 && origList.length === 0) return null;
 
   let djState: SyncedDJState | null = null;
   if (typeof window !== 'undefined') {
@@ -161,19 +222,20 @@ export function capturePlaybackSnapshot(overrides?: Partial<SyncedPlaybackSnapsh
           isDJModeActive: true,
           currentSetTitle: String(dj.currentSetTitle || ''),
           activeSegmentId: dj.activeSegmentId || null,
-          djTracks: Array.isArray(dj.djTracks) ? dj.djTracks : [],
+          djTracks: Array.isArray(dj.djTracks) ? dj.djTracks.map(sanitizeTrack) : [],
         };
       }
     } catch {}
   }
 
+  const safeCurrent = ps.currentTrack?.id ? sanitizeTrack(ps.currentTrack) : null;
   const raw: SyncedPlaybackSnapshot = {
     version: 1,
     updatedAt: overrides?.updatedAt ?? Date.now(),
     deviceId: overrides?.deviceId ?? getPlaybackDeviceId(),
     wasPlaying: overrides?.wasPlaying ?? Boolean(ps.isPlaying),
     progressMs: Math.max(0, Math.round(Number(ps.progressMs) || 0)),
-    durationMs: Math.max(0, Math.round(Number(ps.durationMs) || ps.currentTrack.duration_ms || 0)),
+    durationMs: Math.max(0, Math.round(Number(ps.durationMs) || safeCurrent?.duration_ms || 0)),
     currentContextId: ps.currentContextId ?? null,
     currentContextName: ps.currentContextName ?? null,
     shuffleMode: ps.shuffleMode || (ps.isShuffle ? 'all' : 'off'),
@@ -181,13 +243,22 @@ export function capturePlaybackSnapshot(overrides?: Partial<SyncedPlaybackSnapsh
     repeatMode: ps.repeatMode || 'off',
     playedInShuffle: Array.isArray(ps.playedInShuffle) ? [...ps.playedInShuffle] : [],
     preselectedNextTrackId: ps.preselectedNextTrackId ?? null,
-    currentTrack: ps.currentTrack,
-    queue: Array.isArray(ps.queue) ? ps.queue : [],
-    originalQueue: Array.isArray(ps.originalQueue) ? ps.originalQueue : [],
+    currentTrack: safeCurrent,
+    queue: queueList.map(sanitizeTrack),
+    originalQueue: origList.map(sanitizeTrack),
     djState,
   };
 
-  return slimPlaybackSnapshotForCloud(raw) as SyncedPlaybackSnapshot | null;
+  return raw;
+}
+
+export function flushLocalPlaybackSnapshotSync(): void {
+  if (isApplyingRemote) return;
+  const snapshot = capturePlaybackSnapshot();
+  if (!snapshot) return;
+  const acc = getActiveAccountIdentity();
+  writeLocalPlaybackSnapshot(snapshot, acc?.uid);
+  lastLocalSaveAt = Date.now();
 }
 
 export function shouldApplyRemotePlayback(params: {
@@ -207,13 +278,13 @@ export function shouldApplyRemotePlayback(params: {
     lastAppliedRemoteAt: appliedAt,
   } = params;
 
-  if (!remote || !remote.currentTrack?.id) return false;
+  if (!remote || (!remote.currentTrack?.id && (!Array.isArray(remote.queue) || remote.queue.length === 0))) return false;
   const remoteUpdatedAt = Number(remote.updatedAt) || 0;
   if (remoteUpdatedAt <= 0) return false;
   if (remoteUpdatedAt <= appliedAt) return false;
   if (isLocallyPlaying) return false;
 
-  // Same-device echo while this tab/app already has a track loaded must not overwrite local session
+  // Same-device echo while this tab/app already has a track or queue loaded must not overwrite local session
   if (hasLocalCurrentTrack && remote.deviceId && remote.deviceId === localDeviceId) {
     return false;
   }
@@ -227,19 +298,22 @@ export function shouldApplyRemotePlayback(params: {
 }
 
 export function applyRemotePlayback(remote?: SyncedPlaybackSnapshot | null, forceOnColdStart = false): boolean {
-  if (!remote || !remote.currentTrack?.id) return false;
+  const hasRemoteTrack = Boolean(remote?.currentTrack?.id);
+  const hasRemoteQueue = Boolean(Array.isArray(remote?.queue) && remote!.queue.length > 0);
+  if (!remote || (!hasRemoteTrack && !hasRemoteQueue)) return false;
   const activeUid = getActiveAccountIdentity()?.uid;
   if (remote.uid && activeUid && remote.uid !== activeUid) {
     return false;
   }
   const ps = usePlayerStore.getState();
   const localDeviceId = getPlaybackDeviceId();
+  const hasLocalSession = Boolean(ps.currentTrack?.id) || (Array.isArray(ps.queue) && ps.queue.length > 0);
 
   const allowed = shouldApplyRemotePlayback({
     remote,
     localDeviceId,
     isLocallyPlaying: ps.isPlaying,
-    hasLocalCurrentTrack: Boolean(ps.currentTrack?.id) && !forceOnColdStart,
+    hasLocalCurrentTrack: hasLocalSession && !forceOnColdStart,
     lastLocalInteractionAt,
     lastAppliedRemoteAt,
   });
@@ -315,8 +389,10 @@ export async function flushPlaybackSync(immediateCloud = true): Promise<void> {
   if (!uid) return;
   if (!immediateCloud && Date.now() - lastCloudPushAt < 12000) return;
 
+  const cloudSnapshot = slimPlaybackSnapshotForCloud(snapshot);
+  if (!cloudSnapshot) return;
   lastCloudPushAt = Date.now();
-  const ok = await saveLastPlaybackToFirestore(uid, snapshot);
+  const ok = await saveLastPlaybackToFirestore(uid, cloudSnapshot);
   if (ok) {
     lastAppliedRemoteAt = Math.max(lastAppliedRemoteAt, snapshot.updatedAt);
   }
@@ -331,37 +407,54 @@ function schedulePlaybackFlush(delayMs: number, immediateCloud = true): void {
   }, delayMs);
 }
 
-function buildQueueSignature(queue: Track[], currentTrackId?: string | null): string {
-  if (!Array.isArray(queue) || queue.length === 0) return '0';
-  let smartCount = 0;
+function buildQueueSignature(queue: Track[], currentTrackId?: string | null, originalQueueLength = 0): string {
+  if (!Array.isArray(queue) || queue.length === 0) return `0|${originalQueueLength}`;
   let curIdx = -1;
+  const parts: string[] = [];
   for (let i = 0; i < queue.length; i++) {
-    if ((queue[i] as any)?.isSmartRecommendation) smartCount++;
-    if (curIdx === -1 && currentTrackId && queue[i]?.id === currentTrackId) curIdx = i;
+    const t = queue[i] as any;
+    if (!t) continue;
+    if (curIdx === -1 && currentTrackId && t.id === currentTrackId) curIdx = i;
+    parts.push(`${t.id || i}:${t.isSmartRecommendation ? 1 : 0}`);
   }
-  const start = Math.max(0, curIdx >= 0 ? curIdx - 2 : 0);
-  const windowSlice = queue.slice(start, start + 14).map((t) => `${t.id}:${(t as any)?.isSmartRecommendation ? 1 : 0}`).join(',');
-  const tail = queue.slice(-4).map((t) => t.id).join(',');
-  return `${queue.length}|${smartCount}|${curIdx}|${windowSlice}|${tail}`;
+  return `${queue.length}|${originalQueueLength}|${curIdx}|${parts.join(',')}`;
 }
 
 export function initPlaybackSync(): () => void {
   if (initialized) return () => {};
   initialized = true;
 
+  if (typeof window !== 'undefined') {
+    (window as any).__spotifreeFlushLocalQueue = flushLocalPlaybackSnapshotSync;
+  }
+
   // 1. Cold start local restoration (before network responds)
   const acc = getActiveAccountIdentity();
   if (acc?.uid) cachedAccountSnapshot = { uid: acc.uid };
   const localSaved = readLocalPlaybackSnapshot(acc?.uid);
   const accLast = (acc as any)?.stats?.lastPlayback as SyncedPlaybackSnapshot | undefined;
-  const bestInitial =
-    accLast && (!localSaved || (accLast.updatedAt || 0) > (localSaved.updatedAt || 0))
-      ? accLast
-      : localSaved;
+  const validAccLast = isValidSnapshot(accLast, acc?.uid) ? accLast : null;
+  const bestInitial = pickBestSnapshot([localSaved, validAccLast]);
 
-  if (bestInitial && !usePlayerStore.getState().currentTrack) {
+  const initialPs = usePlayerStore.getState();
+  if (bestInitial && !initialPs.currentTrack && initialPs.queue.length === 0) {
     applyRemotePlayback(bestInitial, true);
     lastLocalInteractionAt = Number(bestInitial.updatedAt) || 0;
+  } else if (typeof window !== 'undefined' && isNativeMediaAvailable() && !initialPs.currentTrack && initialPs.queue.length === 0) {
+    // Async APK fallback: if WebView storage was reset on an APK update, restore from native SharedPreferences
+    const scope = acc?.uid && acc.uid !== 'guest' ? acc.uid : 'guest';
+    void getNativePlaybackBackup(scope).then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (!isValidSnapshot(parsed, acc?.uid)) return;
+        const cur = usePlayerStore.getState();
+        if (!cur.currentTrack && cur.queue.length === 0 && !cur.isPlaying) {
+          applyRemotePlayback(parsed, true);
+          lastLocalInteractionAt = Number(parsed.updatedAt) || 0;
+        }
+      } catch {}
+    });
   }
 
   // 2. Instant cross-tab sync within the same browser
@@ -382,17 +475,18 @@ export function initPlaybackSync(): () => void {
   }
 
   const initPs = usePlayerStore.getState();
-  let prevQueueSig = buildQueueSignature(initPs.queue, initPs.currentTrack?.id);
+  let prevQueueSig = buildQueueSignature(initPs.queue, initPs.currentTrack?.id, initPs.originalQueue.length);
 
-  // 3. Subscribe to meaningful player changes (paused/stopped, track change, seek, shuffle/repeat, smart queue additions)
+  // 3. Subscribe to meaningful player changes (paused/stopped, track change, seek, shuffle/repeat, smart & custom queue additions)
   const unsubPlayer = usePlayerStore.subscribe((state, prev) => {
     if (isApplyingRemote) {
-      prevQueueSig = buildQueueSignature(state.queue, state.currentTrack?.id);
+      prevQueueSig = buildQueueSignature(state.queue, state.currentTrack?.id, state.originalQueue.length);
       return;
     }
-    if (!state.currentTrack?.id) return;
+    const hasActiveData = Boolean(state.currentTrack?.id) || state.queue.length > 0 || state.originalQueue.length > 0;
+    if (!hasActiveData) return;
 
-    const trackChanged = state.currentTrack.id !== prev.currentTrack?.id;
+    const trackChanged = state.currentTrack?.id !== prev.currentTrack?.id;
     const playToggled = state.isPlaying !== prev.isPlaying;
     const pausedNow = prev.isPlaying && !state.isPlaying;
     const shuffleChanged = state.shuffleMode !== prev.shuffleMode || state.isShuffle !== prev.isShuffle;
@@ -401,12 +495,17 @@ export function initPlaybackSync(): () => void {
     const progressDelta = Math.abs((state.progressMs || 0) - (prev.progressMs || 0));
     const userSeek = progressDelta >= 3500 && !trackChanged;
 
-    const nextQueueSig = buildQueueSignature(state.queue, state.currentTrack?.id);
+    const nextQueueSig = buildQueueSignature(state.queue, state.currentTrack?.id, state.originalQueue.length);
     const queueChanged = nextQueueSig !== prevQueueSig;
     prevQueueSig = nextQueueSig;
 
     if (trackChanged || playToggled || shuffleChanged || repeatChanged || contextChanged || queueChanged || userSeek) {
       lastLocalInteractionAt = Date.now();
+    }
+
+    // Any structural queue change or track change persists synchronously in 0ms to localStorage + durable backup
+    if (queueChanged || trackChanged || shuffleChanged || repeatChanged) {
+      flushLocalPlaybackSnapshotSync();
     }
 
     if (pausedNow) {
@@ -420,10 +519,12 @@ export function initPlaybackSync(): () => void {
     }
   });
 
-  // 4. Lifecycle flush handlers (backgrounding, closing tab, locking screen, switching away in car/mobile)
+  // 4. Lifecycle flush handlers (backgrounding, closing tab, locking screen, switching away in car/mobile, auto-update reloads)
   const onHiddenOrLeave = () => {
-    if (usePlayerStore.getState().currentTrack?.id) {
+    const cur = usePlayerStore.getState();
+    if (cur.currentTrack?.id || cur.queue.length > 0 || cur.originalQueue.length > 0) {
       lastLocalInteractionAt = Date.now();
+      flushLocalPlaybackSnapshotSync();
       void flushPlaybackSync(true);
     }
   };

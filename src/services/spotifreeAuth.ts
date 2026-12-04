@@ -28,10 +28,11 @@ import { useStatsStore } from '../store/useStatsStore';
 import { useLabsStore } from './labsService';
 import { useAIDJStore } from './aiDJService';
 import { audioEngine } from './audioEngine';
-import { getRemovedTrackIdsForPlaylist, getSharedPlaylistById, setActiveUserId, clearActiveUserId } from '../utils/userStorage';
+import { getRemovedTrackIdsForPlaylist, getSharedPlaylistById, getActiveUserId, setActiveUserId, clearActiveUserId } from '../utils/userStorage';
 import { deduplicateTracks } from '../utils/trackDeduplication';
 import { applyRemoteSettings } from './settingsSync';
 import { applyRemotePlayback, resetPlaybackSyncCoordinator } from './playbackSync';
+import { clearNativePlaybackBackup } from './nativeMedia';
 import { resetSpotifreeMixes, refreshSpotifreeMixes } from './spotifreeMixes';
 import { resetNotInterestedCache } from '../utils/notInterested';
 import { notifyRecentSearchesUpdated, getRecentSearches } from '../utils/recentSearches';
@@ -720,6 +721,14 @@ export async function logoutSpotifreeAccount(): Promise<void> {
     window.localStorage.removeItem('spotifree_guest_liked_songs');
     window.localStorage.removeItem('spotifree_last_playback_local');
     window.localStorage.removeItem('spotifree_last_playback_guest');
+    window.localStorage.removeItem('spotifree_durable_queue_v1_local');
+    window.localStorage.removeItem('spotifree_durable_queue_v1_guest');
+    const activeUidForClear = getActiveUserId();
+    if (activeUidForClear && activeUidForClear !== 'guest') {
+      window.localStorage.removeItem(`spotifree_last_playback_${activeUidForClear}`);
+      window.localStorage.removeItem(`spotifree_durable_queue_v1_${activeUidForClear}`);
+    }
+    void clearNativePlaybackBackup();
     window.localStorage.removeItem('spotifree_is_guest');
     window.localStorage.setItem('spotify_logged_out', 'true');
     window.sessionStorage.removeItem('spotify_403_premium');
@@ -1611,12 +1620,11 @@ export function initAuthListener(): () => void {
           return;
         }
 
-        // Notify user ONLY when playlists/likes/library actually changed from another device (never on stats/playback)
+        // Notify header indicator subtly when playlists/likes/library changed from another device
         if (!libraryActuallyChanged) return;
         useCloudSync.setState({ receivedAt: Date.now() });
         if (Date.now() - lastRemoteNotice > 30000) {
           lastRemoteNotice = Date.now();
-          showGlobalToast('Tu biblioteca se ha actualizado con los cambios de otro dispositivo');
         }
       };
 

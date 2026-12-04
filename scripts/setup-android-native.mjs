@@ -316,12 +316,19 @@ if (!manifest.includes('"android.permission.READ_EXTERNAL_STORAGE"')) {
 if (!manifest.includes('requestLegacyExternalStorage')) {
   manifest = manifest.replace(/<application\b/, '<application android:requestLegacyExternalStorage="true"');
 }
-// Android 11+: the app must declare that it uses the speech recognition service to see it
-if (!manifest.includes('android.speech.RecognitionService')) {
-  manifest = manifest.replace(
-    /<application/,
-    `<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>\n    <application`
-  );
+// Android 11+: declare package/intent visibility for Voice Search, Android Auto & Assistant
+if (!manifest.includes('com.google.android.projection.gearhead')) {
+  if (manifest.includes('<queries>')) {
+    manifest = manifest.replace(
+      /<queries>/,
+      `<queries>\n        <package android:name="com.google.android.projection.gearhead" />\n        <package android:name="com.google.android.googlequicksearchbox" />\n        <intent>\n            <action android:name="android.media.browse.MediaBrowserService" />\n        </intent>`
+    );
+  } else {
+    manifest = manifest.replace(
+      /<application/,
+      `<queries>\n        <package android:name="com.google.android.projection.gearhead" />\n        <package android:name="com.google.android.googlequicksearchbox" />\n        <intent>\n            <action android:name="android.media.browse.MediaBrowserService" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>\n    <application`
+    );
+  }
 }
 // Android Auto / Automotive hardware features (explicitly non-required so phone installs without restriction)
 const CAR_FEATURES = [
@@ -344,6 +351,7 @@ const mediaService = `        <service
             android:label="@string/app_name"
             android:enabled="true"
             android:exported="true"
+            android:stopWithTask="false"
             android:icon="@mipmap/ic_launcher_app_default"
             android:roundIcon="@mipmap/ic_launcher_app_default"
             android:foregroundServiceType="mediaPlayback">

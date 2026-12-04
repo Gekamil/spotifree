@@ -94,6 +94,13 @@ if ('serviceWorker' in navigator) {
         console.warn('[SW] Registration failed:', err);
       });
 
+    // Flush custom playback queue immediately if an updated Service Worker takes control
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      try {
+        (window as any).__spotifreeFlushLocalQueue?.();
+      } catch {}
+    });
+
     // Listen for messages from the Service Worker
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (!event.data) return;

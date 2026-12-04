@@ -99,12 +99,19 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
 
     /** The app icon changed: refresh media session without disabling components */
     static void useIcon(Context ctx, String iconId) {
-        if (playing || (title != null && !title.isEmpty())) {
+        if (current != null) {
+            current.refresh();
+            return;
+        }
+        if (playing && title != null && !title.isEmpty()) {
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 try {
-                    Intent i = new Intent(ctx, SpotifreeMediaService.class).setAction(ACTION_UPDATE);
-                    if (playing) androidx.core.content.ContextCompat.startForegroundService(ctx, i);
-                    else ctx.startService(i);
+                    if (current != null) {
+                        current.refresh();
+                    } else if (playing && title != null && !title.isEmpty()) {
+                        Intent i = new Intent(ctx, SpotifreeMediaService.class).setAction(ACTION_UPDATE);
+                        androidx.core.content.ContextCompat.startForegroundService(ctx, i);
+                    }
                 } catch (Exception ignored) {}
             }, 500);
         }
@@ -206,6 +213,7 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     static volatile String language = "es";
     static volatile boolean interruptedBySystem = false;
     static volatile boolean djSpeaking = false;
+    static volatile boolean restoredOnly = false;
 
     @Nullable static SpotifreeMediaService current;
 
@@ -262,6 +270,11 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     private final Map<String, List<Result<List<MediaBrowserCompat.MediaItem>>>> pendingChildren = new ConcurrentHashMap<>();
     private final Map<String, Result<List<MediaBrowserCompat.MediaItem>>> pendingSearch = new ConcurrentHashMap<>();
     private int searchSeq = 0;
+    private final Runnable pendingOpenTimeoutTask = () -> {
+        if (!playing && !SpotifreeMediaPlugin.isAppRunning() && session != null) {
+            setError(tr("Toca para abrir Spotifree", "Tap to open Spotifree"), PlaybackStateCompat.ERROR_CODE_APP_ERROR);
+        }
+    };
 
     // Screen off: keep the CPU and Wi-Fi awake while music plays (and between songs)
     private PowerManager.WakeLock wakeLock;
@@ -322,6 +335,54 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             if (homeSections != null) e.putString("home", homeSections.toString());
             if (recentItems != null) e.putString("recent", recentItems.toString());
             if (recentSongs != null) e.putString("recentTracks", recentSongs.toString());
+            if (explore != null) e.putString("explore", explore.toString());
+            e.putString("language", language != null ? language : "es");
+            e.putBoolean("loggedIn", loggedIn);
+            e.apply();
+        } catch (Exception ignored) {}
+    }
+
+    static void savePlaylistTracksSnapshot(Context ctx, String id, JSONArray tracks) {
+        if (ctx == null || id == null || id.isEmpty() || tracks == null) return;
+        playlistTracks.put(id, tracks);
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String raw = p.getString("savedPlaylistTracks", "{}");
+            JSONObject map = new JSONObject(raw);
+            JSONArray sliced = new JSONArray();
+            for (int i = 0; i < tracks.length() && i < 60; i++) {
+                sliced.put(tracks.opt(i));
+            }
+            map.put(id, sliced);
+            while (map.length() > 16) {
+                java.util.Iterator<String> keys = map.keys();
+                if (!keys.hasNext()) break;
+                String oldest = keys.next();
+                if (!"liked-songs".equals(oldest)) {
+                    map.remove(oldest);
+                } else if (keys.hasNext()) {
+                    map.remove(keys.next());
+                } else {
+                    break;
+                }
+            }
+            p.edit().putString("savedPlaylistTracks", map.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    static void saveLastPlaybackState(Context ctx, @Nullable JSONArray q) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+            if (trackId != null && !trackId.isEmpty()) e.putString("lastTrackId", trackId);
+            if (title != null && !title.isEmpty()) e.putString("lastTitle", title);
+            if (artist != null) e.putString("lastArtist", artist);
+            if (album != null) e.putString("lastAlbum", album);
+            if (artworkUrl != null) e.putString("lastArtworkUrl", artworkUrl);
+            e.putLong("lastDurationMs", durationMs);
+            e.putLong("lastPositionMs", positionMs);
+            if (q != null) e.putString("savedQueue", q.toString());
+            else if (queue != null) e.putString("savedQueue", queue.toString());
             e.apply();
         } catch (Exception ignored) {}
     }
@@ -345,6 +406,47 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                 String raw = p.getString("recentTracks", null);
                 if (raw != null) recentTracks = new JSONArray(raw);
             }
+            if (explore == null) {
+                String raw = p.getString("explore", null);
+                if (raw != null) explore = new JSONArray(raw);
+            }
+            String savedLang = p.getString("language", null);
+            if (savedLang != null && !savedLang.isEmpty()) language = savedLang;
+            loggedIn = p.getBoolean("loggedIn", true);
+            if (playlistTracks.isEmpty()) {
+                String rawPl = p.getString("savedPlaylistTracks", null);
+                if (rawPl != null && !rawPl.isEmpty()) {
+                    JSONObject map = new JSONObject(rawPl);
+                    java.util.Iterator<String> keys = map.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        JSONArray arr = map.optJSONArray(k);
+                        if (arr != null && arr.length() > 0) {
+                            playlistTracks.put(k, arr);
+                        }
+                    }
+                }
+            }
+            if ((title == null || title.isEmpty()) && p.contains("lastTitle")) {
+                String savedTitle = p.getString("lastTitle", "");
+                if (savedTitle != null && !savedTitle.isEmpty()) {
+                    trackId = p.getString("lastTrackId", "");
+                    title = savedTitle;
+                    artist = p.getString("lastArtist", "");
+                    album = p.getString("lastAlbum", "");
+                    artworkUrl = p.getString("lastArtworkUrl", "");
+                    durationMs = p.getLong("lastDurationMs", 0L);
+                    positionMs = p.getLong("lastPositionMs", 0L);
+                    restoredOnly = true;
+                }
+            }
+            if (queue == null || queue.length() == 0) {
+                String rawQ = p.getString("savedQueue", null);
+                if (rawQ != null && !rawQ.isEmpty()) {
+                    JSONArray parsedQ = new JSONArray(rawQ);
+                    if (parsedQ.length() > 0) queue = parsedQ;
+                }
+            }
         } catch (Exception ignored) {}
         if (home == null || home.length() == 0) {
             home = createDefaultStarterHome();
@@ -352,6 +454,32 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         if (library == null || library.length() == 0) {
             library = createDefaultStarterLibrary();
         }
+        if (explore == null || explore.length() == 0) {
+            explore = createDefaultStarterExplore();
+        }
+    }
+
+    private JSONArray createDefaultStarterExplore() {
+        JSONArray arr = new JSONArray();
+        try {
+            String[][] cats = {
+                {"cat-musica", en() ? "Music" : "Música"},
+                {"cat-para-ti", en() ? "Made For You" : "Especialmente para ti"},
+                {"cat-novedades", en() ? "New Releases" : "Novedades"},
+                {"cat-latina", en() ? "Latin" : "Latina"},
+                {"cat-urbano", en() ? "Urban" : "Urbano"},
+                {"cat-pop", "Pop"},
+                {"cat-rock", "Rock"},
+                {"cat-dance", en() ? "Dance / Electronic" : "Dance y electrónica"},
+            };
+            for (String[] pair : cats) {
+                JSONObject o = new JSONObject();
+                o.put("id", pair[0]);
+                o.put("name", pair[1]);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {}
+        return arr;
     }
 
     private JSONArray createDefaultStarterHome() {
@@ -443,16 +571,24 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
 
     // ------------------------------------------------------------------ lifecycle
 
+    private Intent buildLaunchIntent() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (launch == null) {
+            launch = new Intent();
+            launch.setComponent(new ComponentName(this, "com.spotifree.music.MainActivity"));
+        }
+        return launch;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         current = this;
         loadSaved();
         session = new MediaSessionCompat(this, "Spotifree");
-        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        if (launch != null) {
-            session.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        }
+        session.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        Intent launch = buildLaunchIntent();
+        session.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setCallback(new MediaSessionCompat.Callback() {
             @Override public void onPlay() { sendOrOpen("play", null); }
             @Override public void onPause() { send("pause", null); }
@@ -513,6 +649,9 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         createChannel();
         startExternalAudioMonitoring();
         refresh();
+        if (queue != null && queue.length() > 0) {
+            refreshQueue();
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -752,10 +891,12 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     private void sendOrOpen(String action, JSONObject data) {
         sessionOpen = true;
         SpotifreeWebView.sync();
+        main.removeCallbacks(pendingOpenTimeoutTask);
         if (session != null) {
             session.setPlaybackState(new PlaybackStateCompat.Builder()
                 .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE |
-                            PlaybackStateCompat.ACTION_SKIP_TO_NEXT | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+                            PlaybackStateCompat.ACTION_SKIP_TO_NEXT | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS |
+                            PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID | PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH)
                 .setState(PlaybackStateCompat.STATE_BUFFERING, 0, 1.0f)
                 .build());
         }
@@ -763,16 +904,13 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             // App UI not running: open it, the command is delivered when it loads
             SpotifreeMediaPlugin.setPending(action, data);
             openApp();
+            main.postDelayed(pendingOpenTimeoutTask, 6500);
         }
     }
 
     private void openApp() {
         try {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-            if (launch == null) {
-                launch = new Intent();
-                launch.setComponent(new ComponentName(this, "com.spotifree.music.MainActivity"));
-            }
+            Intent launch = buildLaunchIntent();
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             // Android 10-15 Background Activity Launch (BAL) bypass via PendingIntent with explicit start mode
             if (Build.VERSION.SDK_INT >= 34) {
@@ -804,25 +942,43 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     }
 
     private void setError(String msg, int code) {
+        if (session == null) return;
         Bundle extras = new Bundle();
-        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        if (launch != null) {
-            extras.putString(ERROR_ACTION_LABEL, tr("Abrir Spotifree", "Open Spotifree"));
-            extras.putParcelable(ERROR_ACTION_INTENT, PendingIntent.getActivity(this, 1, launch,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        }
+        Intent launch = buildLaunchIntent();
+        extras.putString(ERROR_ACTION_LABEL, tr("Abrir Spotifree", "Open Spotifree"));
+        extras.putParcelable(ERROR_ACTION_INTENT, PendingIntent.getActivity(this, 1, launch,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setPlaybackState(new PlaybackStateCompat.Builder()
-            .setActions(PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID | PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH)
+            .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID | PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH)
             .setState(PlaybackStateCompat.STATE_ERROR, 0, 0f)
             .setErrorMessage(code, msg)
             .setExtras(extras)
             .build());
     }
 
+    /** Prevents ForegroundServiceDidNotStartInTimeException when started by MediaButtonReceiver / background intents */
+    private void ensureForegroundSafeForStartCommand() {
+        if (foreground) return;
+        try {
+            createChannel();
+            Notification n = buildNotification();
+            int type = Build.VERSION.SDK_INT >= 29 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0;
+            ServiceCompat.startForeground(this, NOTIF_ID, n, type);
+            foreground = true;
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null) {
             String action = intent.getAction();
+            boolean mayRequireForeground = Intent.ACTION_MEDIA_BUTTON.equals(action)
+                || "com.spotifree.music.ACTION_PLAY".equals(action)
+                || "com.spotifree.music.ACTION_TOGGLE".equals(action)
+                || ACTION_UPDATE.equals(action);
+            if (mayRequireForeground && !foreground) {
+                ensureForegroundSafeForStartCommand();
+            }
             if (Intent.ACTION_MEDIA_BUTTON.equals(action)) {
                 MediaButtonReceiver.handleIntent(session, intent);
             } else if ("com.spotifree.music.ACTION_PLAY".equals(action) || "play".equalsIgnoreCase(intent.getStringExtra("command"))) {
@@ -838,6 +994,9 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             }
         }
         refresh();
+        if (foreground && !playing && !keepAlive()) {
+            exitForeground();
+        }
         return START_NOT_STICKY;
     }
 
@@ -846,7 +1005,10 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     /** Re-reads the static state into the session, the notification and the foreground status. */
     void refresh() {
         if (session == null) return;
-        if (playing || (title != null && !title.isEmpty())) {
+        if (playing || SpotifreeMediaPlugin.isAppRunning()) {
+            main.removeCallbacks(pendingOpenTimeoutTask);
+        }
+        if (playing || (hasTrackNow() && !restoredOnly)) {
             sessionOpen = true;
             SpotifreeWebView.sync();
         }
@@ -855,6 +1017,7 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                 PlaybackStateCompat.ERROR_CODE_AUTHENTICATION_EXPIRED);
             return;
         }
+        boolean hasTrack = title != null && !title.trim().isEmpty();
         boolean hasLyric = lyricLine != null && !lyricLine.trim().isEmpty();
         // Car screens / Bluetooth stereos show title + artist: the lyric line goes in the artist slot
         String shownArtist = hasLyric ? lyricLine.trim() : artist;
@@ -902,7 +1065,9 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
 
         PlaybackStateCompat.Builder sb = new PlaybackStateCompat.Builder()
             .setActions(actions)
-            .setState(playing ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
+            .setState(playing
+                ? PlaybackStateCompat.STATE_PLAYING
+                : (hasTrack ? PlaybackStateCompat.STATE_PAUSED : PlaybackStateCompat.STATE_NONE),
                 positionMs, playing ? 1f : 0f, SystemClock.elapsedRealtime());
 
         // Keep active queue item stable so Android Auto does not reset queue scroll on state updates
@@ -1110,8 +1275,13 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         return b.build();
     }
 
+    private boolean hasTrackNow() {
+        return title != null && !title.trim().isEmpty();
+    }
+
     private void updateNotification() {
         if (title == null || title.isEmpty()) return;
+        if (restoredOnly && !playing && !foreground) return;
         Notification n = buildNotification();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (playing || (foreground && keepAlive() && title != null && !title.isEmpty())) {
@@ -1150,6 +1320,12 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         actions.add(browseAction(CBA_LIKE, tr("Me gusta", "Like"), browseLikeIcon));
         actions.add(browseAction(CBA_SHUFFLE, tr("Reproducir en aleatorio", "Shuffle play"), R.drawable.ic_car_shuffle));
         extras.putParcelableArrayList(CBA_ROOT_LIST, actions);
+        if (rootHints != null && rootHints.getBoolean(BrowserRoot.EXTRA_RECENT, false)) {
+            return new BrowserRoot("recent_root", extras);
+        }
+        if (rootHints != null && rootHints.getBoolean(BrowserRoot.EXTRA_SUGGESTED, false)) {
+            return new BrowserRoot("suggested_root", extras);
+        }
         return new BrowserRoot("root", extras);
     }
 
@@ -1196,7 +1372,8 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     }
 
     private MediaBrowserCompat.MediaItem item(String id, String t, String sub, @Nullable String image, boolean browsable, @Nullable Bundle extras) {
-        MediaDescriptionCompat.Builder d = new MediaDescriptionCompat.Builder().setMediaId(id).setTitle(t).setSubtitle(sub);
+        String safeTitle = (t == null || t.trim().isEmpty()) ? "Spotifree" : t.trim();
+        MediaDescriptionCompat.Builder d = new MediaDescriptionCompat.Builder().setMediaId(id).setTitle(safeTitle).setSubtitle(sub);
         Uri icon = SpotifreeArtProvider.uriFor(this, image);
         if (icon == null && !"noop".equals(id)) icon = SpotifreeArtProvider.logoUri(this);
         if (icon != null) d.setIconUri(icon);
@@ -1296,7 +1473,40 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
         loadSaved();
         List<MediaBrowserCompat.MediaItem> out = new ArrayList<>();
         try {
-            if ("root".equals(parentId)) {
+            if ("recent_root".equals(parentId)) {
+                if (title != null && !title.isEmpty()) {
+                    JSONObject currentObj = new JSONObject();
+                    currentObj.put("id", trackId != null ? trackId : "current");
+                    currentObj.put("title", title);
+                    currentObj.put("artist", artist != null ? artist : "");
+                    currentObj.put("image", artworkUrl != null ? artworkUrl : "");
+                    out.add(trackItem("q:0", currentObj, null));
+                } else {
+                    JSONArray recTr = recentTracks;
+                    if (recTr != null && recTr.length() > 0) {
+                        JSONObject t = recTr.optJSONObject(0);
+                        if (t != null) out.add(trackItem("rec:0", t, null));
+                    }
+                    if (out.isEmpty()) {
+                        JSONArray rec = recent;
+                        if (rec != null && rec.length() > 0) {
+                            JSONObject p = rec.optJSONObject(0);
+                            if (p != null) out.add(playlistItem(p, null));
+                        }
+                    }
+                }
+            } else if ("suggested_root".equals(parentId)) {
+                JSONArray h = home;
+                for (int s = 0; h != null && s < h.length() && out.size() < 8; s++) {
+                    JSONObject sec = h.optJSONObject(s);
+                    if (sec == null) continue;
+                    JSONArray items = sec.optJSONArray("items");
+                    for (int i = 0; items != null && i < items.length() && out.size() < 8; i++) {
+                        JSONObject p = items.optJSONObject(i);
+                        if (p != null) out.add(playlistItem(p, sec.optString("title")));
+                    }
+                }
+            } else if ("root".equals(parentId)) {
                 out.add(tabItem("home", tr("Inicio", "Home"), R.drawable.ic_car_tab_home, STYLE_GRID));
                 out.add(tabItem("recents", tr("Recientes", "Recents"), R.drawable.ic_car_tab_recents, STYLE_GRID));
                 out.add(tabItem("lib", tr("Tu biblioteca", "Your Library"), R.drawable.ic_car_tab_library, STYLE_GRID));

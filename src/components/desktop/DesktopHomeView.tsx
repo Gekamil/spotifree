@@ -4,7 +4,7 @@ import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useSpotifyDataStore, buildDynamicShelves, getDeletedPlaylistIds } from '../../store/useSpotifyDataStore';
 import { useStatsStore } from '../../store/useStatsStore';
-import { regenerateSpotifreeMixesNow, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
+import { useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
 import { useUIStore } from '../../store/useUIStore';
 import { DesktopShelfCarousel } from './DesktopShelfCarousel';
 import { DesktopSpotlightCard } from './DesktopSpotlightCard';
@@ -22,6 +22,7 @@ import { isAIDJPlaylist } from '../../utils/djIdentifiers';
 import { fetchArtistTopTracks } from '../../services/artistService';
 import { showGlobalToast } from '../../utils/globalToast';
 import { loginAsGuest } from '../../services/spotifreeAuth';
+import { selectDynamicSpotlightPicks, createSpotlightSessionSeed } from '../../utils/spotlightRecommendations';
 
 const DOMINANT_COLOR_CACHE = new Map<string, string>();
 
@@ -48,7 +49,51 @@ type HomeBlock =
  * Sections with 1-2 cards become large tall Spotlight Discover cards; when every
  * Home shelf has 3+ cards, promotes up to 3 fresh discover cards into a final Spotlight row at the bottom.
  */
-function groupHomeShelves(shelves: HomeShelf[], ensureBottomSpotlight = false): HomeBlock[] {
+function groupHomeShelves(shelves: HomeShelf[], ensureBottomSpotlight = false, sessionSeed?: number): HomeBlock[] {
+  if (ensureBottomSpotlight && shelves.length >= 2) {
+    const { picks, updatedShelves } = selectDynamicSpotlightPicks(shelves, {
+      maxPicks: 3,
+      minCarouselRemainder: 3,
+      sessionSeed: sessionSeed ?? createSpotlightSessionSeed(),
+      defaultLabel: 'Especialmente para ti',
+      primaryLabel: 'Basadas en lo escuchado recientemente',
+      skipArtistShelves: true,
+    });
+    const out: HomeBlock[] = [];
+    for (const s of updatedShelves) {
+      if (s.cards.length >= 3) {
+        out.push({ kind: 'shelf', shelf: s });
+      } else if (s.cards.length > 0) {
+        const items = s.cards.map((card) => ({ label: [s.prefix, s.title].filter(Boolean).join(' '), card }));
+        const last = out[out.length - 1];
+        if (last && last.kind === 'spotlight') last.items.push(...items);
+        else out.push({ kind: 'spotlight', key: `spot-${s.id}`, items });
+      }
+    }
+    if (picks.length > 0 && !out.some((b) => b.kind === 'spotlight')) {
+      out.push({
+        kind: 'spotlight',
+        key: 'spot-discover-dynamic',
+        items: picks.map((p) => ({ label: p.label, card: p.card })),
+      });
+    } else if (picks.length > 0) {
+      const existingIds = new Set(
+        out
+          .filter((b): b is Extract<HomeBlock, { kind: 'spotlight' }> => b.kind === 'spotlight')
+          .flatMap((b) => b.items.map((it) => it.card.id))
+      );
+      const fresh = picks.filter((p) => !existingIds.has(p.card.id));
+      if (fresh.length > 0) {
+        out.push({
+          kind: 'spotlight',
+          key: 'spot-discover-dynamic',
+          items: fresh.map((p) => ({ label: p.label, card: p.card })),
+        });
+      }
+    }
+    return out;
+  }
+
   const out: HomeBlock[] = [];
   for (const s of shelves) {
     if (s.cards.length >= 3) {
@@ -59,39 +104,6 @@ function groupHomeShelves(shelves: HomeShelf[], ensureBottomSpotlight = false): 
     const last = out[out.length - 1];
     if (last && last.kind === 'spotlight') last.items.push(...items);
     else out.push({ kind: 'spotlight', key: `spot-${s.id}`, items });
-  }
-
-  if (ensureBottomSpotlight && !out.some((b) => b.kind === 'spotlight') && out.length >= 2) {
-    for (let i = out.length - 1; i >= 1; i--) {
-      const b = out[i];
-      if (b.kind !== 'shelf') continue;
-      if (b.shelf.id.includes('artist')) continue;
-      if (b.shelf.cards.length >= 6) {
-        const promoted = b.shelf.cards.slice(0, 3);
-        out[i] = { kind: 'shelf', shelf: { ...b.shelf, cards: b.shelf.cards.slice(3) } };
-        out.push({
-          kind: 'spotlight',
-          key: `spot-discover-${b.shelf.id}`,
-          items: promoted.map((card, idx) => ({
-            label: idx === 0 ? 'Basadas en lo escuchado recientemente' : 'Especialmente para ti',
-            card,
-          })),
-        });
-        break;
-      }
-      if (b.shelf.cards.length >= 2 && b.shelf.cards.length <= 4) {
-        out.splice(i, 1);
-        out.push({
-          kind: 'spotlight',
-          key: `spot-discover-${b.shelf.id}`,
-          items: b.shelf.cards.slice(0, 3).map((card, idx) => ({
-            label: idx === 0 ? 'Basadas en lo escuchado recientemente' : 'Especialmente para ti',
-            card,
-          })),
-        });
-        break;
-      }
-    }
   }
 
   return out;
@@ -141,7 +153,6 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
   } = useSpotifyDataStore();
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
-  const sfBuilding = useSpotifreeMixes((s) => s.building);
 
   const currentShortcuts = useMemo(() => {
     if (!isAuthenticated) return [];
@@ -782,14 +793,6 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
               // A row shows the first 12, like Spotify; "Mostrar todos" opens the whole section
               items={block.shelf.cards.slice(0, 12)}
               onShowAll={block.shelf.hasSeeAll || block.shelf.cards.length > 6 ? () => setExpandedShelf(block.shelf) : undefined}
-              onRefreshShelf={
-                block.shelf.id === 'sf-algo-daily'
-                  ? () => {
-                      void regenerateSpotifreeMixesNow();
-                    }
-                  : undefined
-              }
-              isRefreshingShelf={sfBuilding}
               onCardClick={(card) => {
                 onSelectPlaylistById(card.id);
               }}

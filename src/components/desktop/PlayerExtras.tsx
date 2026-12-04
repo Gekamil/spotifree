@@ -17,6 +17,24 @@ import { fetchLyricsUnified, parseEnhancedLyrics, getSynchronizedLyricProgress, 
 import { DeviceNativeIcon, MiniplayerNativeIcon } from '../icons/SpotifyNativeIcons';
 import { AUDIO_SINK_KEY, applyOutput, canChooseWebOutput, restoreAudioOutput } from '../../services/audioOutputService';
 import { extractDominantColorFromImage, resolveVibrantColor } from '../../utils/spotifyColor';
+import { fetchTrackCanvas } from '../../services/spotifyApi';
+
+const MINI_PIP_STYLES = `
+@keyframes sfPipLyricDown {
+  0% { opacity: 0.12; transform: translateY(-14px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes sfPipLyricSubDown {
+  0% { opacity: 0; transform: translateY(-10px); }
+  100% { opacity: 0.55; transform: translateY(0); }
+}
+.sf-pip-lyric-active {
+  animation: sfPipLyricDown 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sf-pip-lyric-sub {
+  animation: sfPipLyricSubDown 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+`;
 
 // ---------------------------------------------------------------------------
 // Devices
@@ -161,15 +179,35 @@ function clampMiniAmbientHex(hex: string): string {
 }
 
 const MiniPlayerWindow: React.FC = () => {
-  const { currentTrack, isPlaying, progressMs, durationMs, togglePlay, nextTrack, previousTrack, likedTrackIds, toggleLike } = usePlayerStore(
+  const {
+    currentTrack,
+    isPlaying,
+    progressMs,
+    durationMs,
+    shuffleMode,
+    isShuffle,
+    repeatMode,
+    togglePlay,
+    nextTrack,
+    previousTrack,
+    toggleShuffle,
+    toggleRepeat,
+    likedTrackIds,
+    toggleLike,
+  } = usePlayerStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
       isPlaying: s.isPlaying,
       progressMs: s.progressMs,
       durationMs: s.durationMs,
+      shuffleMode: s.shuffleMode,
+      isShuffle: s.isShuffle,
+      repeatMode: s.repeatMode,
       togglePlay: s.togglePlay,
       nextTrack: s.nextTrack,
       previousTrack: s.previousTrack,
+      toggleShuffle: s.toggleShuffle,
+      toggleRepeat: s.toggleRepeat,
       likedTrackIds: s.likedTrackIds,
       toggleLike: s.toggleLike,
     }))
@@ -178,6 +216,14 @@ const MiniPlayerWindow: React.FC = () => {
   const [syncedLines, setSyncedLines] = useState<SyncedLine[]>([]);
   const [activeLineIdx, setActiveLineIdx] = useState<number>(-1);
   const [ambientHex, setAmbientHex] = useState<string>('#1e3264');
+  const [smoothMs, setSmoothMs] = useState<number>(progressMs);
+  const [canvasUrl, setCanvasUrl] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const menuBoxRef = useRef<HTMLDivElement>(null);
+  const lastSyncRef = useRef<{ baseMs: number; wallMs: number }>({
+    baseMs: progressMs,
+    wallMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+  });
   const [lyricsMode, setLyricsMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('spotifree_pip_lyrics_mode') !== 'false';
@@ -192,8 +238,74 @@ const MiniPlayerWindow: React.FC = () => {
       return 'left';
     }
   });
+  const [bgMode, setBgMode] = useState<'color' | 'canvas'>(() => {
+    try {
+      return window.localStorage.getItem('spotifree_pip_bg_mode') === 'canvas' ? 'canvas' : 'color';
+    } catch {
+      return 'color';
+    }
+  });
 
   const cover = currentTrack ? (getTrackCoverUrl(currentTrack) || currentTrack.album?.images?.[0]?.url) : undefined;
+
+  useEffect(() => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    lastSyncRef.current = { baseMs: progressMs, wallMs: now };
+    setSmoothMs(progressMs);
+  }, [progressMs, currentTrack?.id]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const win = menuBoxRef.current?.ownerDocument?.defaultView || window;
+    const tick = () => {
+      let liveMs = 0;
+      try {
+        const engSec = typeof audioEngine.getCurrentTime === 'function' ? audioEngine.getCurrentTime() : 0;
+        if (engSec > 0) liveMs = engSec * 1000;
+      } catch {}
+      if (liveMs <= 0) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        liveMs = lastSyncRef.current.baseMs + Math.max(0, now - lastSyncRef.current.wallMs);
+      }
+      const clamped = durationMs > 0 ? Math.min(durationMs, Math.max(0, liveMs)) : Math.max(0, liveMs);
+      setSmoothMs(clamped);
+      rafId = win.requestAnimationFrame(tick);
+    };
+    rafId = win.requestAnimationFrame(tick);
+    return () => win.cancelAnimationFrame(rafId);
+  }, [isPlaying, durationMs, currentTrack?.id]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const doc = menuBoxRef.current?.ownerDocument || document;
+    const onDown = (e: MouseEvent) => {
+      if (menuBoxRef.current && !menuBoxRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    doc.addEventListener('mousedown', onDown);
+    return () => doc.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!currentTrack || bgMode !== 'canvas') {
+      setCanvasUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setCanvasUrl(null);
+    fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name || '')
+      .then((url) => {
+        if (!cancelled && url) {
+          setCanvasUrl(url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, bgMode]);
 
   useEffect(() => {
     if (!currentTrack) {
@@ -276,6 +388,16 @@ const MiniPlayerWindow: React.FC = () => {
     });
   };
 
+  const toggleBgMode = () => {
+    setBgMode((prev) => {
+      const next = prev === 'color' ? 'canvas' : 'color';
+      try {
+        window.localStorage.setItem('spotifree_pip_bg_mode', next);
+      } catch {}
+      return next;
+    });
+  };
+
   if (!currentTrack) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-[#b3b3b3] text-sm bg-[#121212] select-none p-4">
@@ -286,68 +408,123 @@ const MiniPlayerWindow: React.FC = () => {
   }
 
   const liked = likedTrackIds.includes(currentTrack.id);
-  const pct = durationMs > 0 ? Math.min(100, (progressMs / durationMs) * 100) : 0;
+  const pct = durationMs > 0 ? Math.min(100, (smoothMs / durationMs) * 100) : 0;
   const prevLine = activeLineIdx > 0 ? syncedLines[activeLineIdx - 1]?.text : '';
   const currentLine = activeLineIdx >= 0 ? syncedLines[activeLineIdx]?.text : '';
   const nextLine = activeLineIdx >= 0 && activeLineIdx + 1 < syncedLines.length ? syncedLines[activeLineIdx + 1]?.text : '';
+  const showCanvasVideo = bgMode === 'canvas' && Boolean(canvasUrl);
+  const isShuffleActive = isShuffle || shuffleMode === 'all' || shuffleMode === 'smart';
 
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const ms = ((e.clientX - r.left) / r.width) * durationMs;
+    const ms = Math.max(0, Math.min(durationMs, ((e.clientX - r.left) / r.width) * durationMs));
+    setSmoothMs(ms);
     usePlayerStore.getState().setProgress(ms);
     audioEngine.seek(ms / 1000);
   };
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden select-none font-['SpotifyMixUI',sans-serif] text-white flex flex-col justify-between"
+      className="group/pip relative h-full w-full overflow-hidden select-none font-['SpotifyMixUI',sans-serif] text-white flex flex-col justify-between"
       style={{
         backgroundColor: ambientHex,
-        backgroundImage: 'linear-gradient(160deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.56) 56%, rgba(8, 8, 12, 0.90) 100%)',
+        backgroundImage: showCanvasVideo
+          ? undefined
+          : 'linear-gradient(160deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.56) 56%, rgba(8, 8, 12, 0.90) 100%)',
         transition: 'background-color 0.7s ease',
       }}
     >
-      {/* Top Bar: Modo letra + swap Logo/Letra side */}
-      <div className="relative z-20 px-3.5 pt-2.5 pb-1 flex items-center justify-between gap-2">
+      <style>{MINI_PIP_STYLES}</style>
+
+      {showCanvasVideo && canvasUrl && (
+        <>
+          <video
+            key={canvasUrl}
+            src={canvasUrl}
+            autoPlay
+            loop
+            muted
+            playsInline
+            className="absolute inset-0 w-full h-full object-cover z-0 pointer-events-none"
+          />
+          <div className="absolute inset-0 z-0 pointer-events-none bg-gradient-to-b from-black/55 via-black/45 to-black/85" />
+        </>
+      )}
+
+      {/* Top Bar: Minimal Spotifree badge + Hover-only 3-dots menu */}
+      <div className="relative z-30 px-3.5 pt-2.5 pb-1 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-white/90 shrink-0">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-white/90 shrink-0 drop-shadow">
             <path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424c-.18.295-.563.387-.857.207-2.35-1.435-5.308-1.76-8.793-.963-.335.077-.67-.133-.746-.468-.077-.334.132-.67.467-.746 3.808-.87 7.076-.496 9.722 1.115.294.18.386.563.207.855zm1.226-2.72c-.226.367-.706.482-1.072.257-2.687-1.652-6.785-2.131-9.965-1.166-.413.127-.848-.106-.973-.518-.125-.413.108-.848.52-.973 3.632-1.102 8.147-.568 11.233 1.328.366.226.481.707.257 1.072zm.105-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.494.15-1.018-.13-1.168-.624-.15-.494.13-1.018.624-1.168 3.532-1.073 9.404-.866 13.115 1.337.445.264.59.838.327 1.282-.264.443-.838.59-1.28.327z" />
           </svg>
-          <span className="text-[11px] font-bold tracking-wide text-white/80 truncate">Spotifree</span>
+          <span className="text-[11px] font-bold tracking-wide text-white/80 truncate drop-shadow">Spotifree</span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {lyricsMode && (
-            <button
-              type="button"
-              onClick={toggleArtSide}
-              className="h-7 px-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
-              title={artSide === 'left' ? 'Poner portada a la derecha y letra a la izquierda' : 'Poner portada a la izquierda y letra a la derecha'}
-              aria-label={artSide === 'left' ? 'Poner portada a la derecha' : 'Poner portada a la izquierda'}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
-                <path fillRule="evenodd" d="M1 11.5a.5.5 0 0 0 .5.5h11.793l-3.147 3.146a.5.5 0 0 0 .708.708l4-4a.5.5 0 0 0 0-.708l-4-4a.5.5 0 0 0-.708.708L13.293 11H1.5a.5.5 0 0 0-.5.5m14-7a.5.5 0 0 1-.5.5H2.707l3.147 3.146a.5.5 0 1 1-.708.708l-4-4a.5.5 0 0 1 0-.708l4-4a.5.5 0 1 1 .708.708L2.707 4H14.5a.5.5 0 0 1 .5.5" />
-              </svg>
-            </button>
-          )}
+        <div className="relative shrink-0" ref={menuBoxRef}>
           <button
             type="button"
-            onClick={toggleLyricsMode}
-            aria-pressed={lyricsMode}
-            className={`h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-              lyricsMode ? 'bg-white text-black shadow-sm' : 'bg-white/15 hover:bg-white/25 text-white'
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Opciones del minirreproductor"
+            aria-expanded={menuOpen}
+            title="Opciones"
+            className={`w-7 h-7 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center transition-opacity duration-200 cursor-pointer backdrop-blur-sm ${
+              menuOpen ? 'opacity-100' : 'opacity-0 group-hover/pip:opacity-100 focus:opacity-100'
             }`}
-            title={lyricsMode ? 'Ocultar modo letra' : 'Activar modo letra'}
           >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M13.426 2.574a2.831 2.831 0 0 0-4.797 1.55l3.247 3.247a2.831 2.831 0 0 0 1.55-4.797M10.5 8.118l-2.619-2.62A63303.13 63303.13 0 0 0 4.74 9.075L2.065 12.12a1.287 1.287 0 0 0 1.816 1.816l3.06-2.688 3.56-3.129z" />
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M3 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m6.5 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M16 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0" />
             </svg>
-            <span>Letra</span>
           </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 top-8 w-52 py-1 rounded-lg bg-[#282828] border border-white/10 shadow-[0_14px_30px_rgba(0,0,0,0.65)] text-xs text-white z-40">
+              <button
+                type="button"
+                onClick={() => {
+                  toggleLyricsMode();
+                  setMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer text-left"
+              >
+                <span className="font-semibold">Modo letra</span>
+                <span className={`font-bold ${lyricsMode ? 'text-[#1ed760]' : 'text-white/50'}`}>
+                  {lyricsMode ? 'Activo' : 'Oculto'}
+                </span>
+              </button>
+              {lyricsMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleArtSide();
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <span className="font-semibold">Portada / Letra</span>
+                  <span className="text-white/70 font-medium">
+                    {artSide === 'left' ? 'Portada izq.' : 'Portada der.'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  toggleBgMode();
+                  setMenuOpen(false);
+                }}
+                className="w-full px-3 py-2 flex items-center justify-between hover:bg-white/10 transition-colors cursor-pointer text-left"
+              >
+                <span className="font-semibold">Fondo</span>
+                <span className={`font-medium ${bgMode === 'canvas' ? 'text-[#1ed760]' : 'text-white/70'}`}>
+                  {bgMode === 'canvas' ? 'Video Canvas' : 'Color dinámico'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Main Content Area: Centered Cover or Split Side-by-Side (Cover <-> White Lyrics) */}
+      {/* Main Content Area: Centered Cover or Split Side-by-Side (Cover <-> Downward Animated White Lyrics) */}
       <div className="relative z-10 flex-1 flex items-center justify-center px-4 py-1.5 min-h-0">
         {lyricsMode ? (
           <div className={`w-full flex items-center gap-3.5 min-w-0 ${artSide === 'right' ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -357,23 +534,23 @@ const MiniPlayerWindow: React.FC = () => {
               </div>
             )}
 
-            <div className="flex-1 min-w-0 flex flex-col justify-center space-y-1.5">
+            <div className="flex-1 min-w-0 flex flex-col justify-center overflow-hidden">
               {currentLine ? (
-                <>
+                <div key={`${currentTrack.id}-${activeLineIdx}`} className="space-y-1.5">
                   {prevLine && (
-                    <p className="text-[11px] font-semibold text-white/45 line-clamp-1 leading-snug">
+                    <p className="sf-pip-lyric-sub text-[11px] font-semibold text-white/45 line-clamp-1 leading-snug">
                       {prevLine}
                     </p>
                   )}
-                  <p className="text-[14px] sm:text-[15px] font-black text-white leading-snug line-clamp-3 drop-shadow-[0_2px_8px_rgba(0,0,0,0.5)]">
+                  <p className="sf-pip-lyric-active text-[14px] sm:text-[15px] font-black text-white leading-snug line-clamp-3 drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
                     {currentLine}
                   </p>
                   {nextLine && (
-                    <p className="text-[11px] font-semibold text-white/50 line-clamp-1 leading-snug">
+                    <p className="sf-pip-lyric-sub text-[11px] font-semibold text-white/50 line-clamp-1 leading-snug">
                       {nextLine}
                     </p>
                   )}
-                </>
+                </div>
               ) : (
                 <p className="text-xs font-medium text-white/60 leading-snug">
                   Sin letra disponible para esta canción.
@@ -391,7 +568,7 @@ const MiniPlayerWindow: React.FC = () => {
       </div>
 
       {/* Bottom Controls Bar */}
-      <div className="relative z-10 left-0 right-0 px-4 pt-2 pb-3.5 bg-gradient-to-t from-black/75 via-black/40 to-transparent shrink-0">
+      <div className="relative z-10 left-0 right-0 px-4 pt-2 pb-3.5 bg-gradient-to-t from-black/80 via-black/45 to-transparent shrink-0">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -416,19 +593,31 @@ const MiniPlayerWindow: React.FC = () => {
           </button>
         </div>
 
-        {/* Progress scrub bar */}
+        {/* Fluid progress scrub bar */}
         <div onClick={seek} className="mt-2.5 h-3 flex items-center cursor-pointer group">
           <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
-            <div className="h-full bg-white group-hover:bg-[#1ed760] transition-colors" style={{ width: `${pct}%` }} />
+            <div className="h-full bg-white group-hover:bg-[#1ed760] transition-colors will-change-[width]" style={{ width: `${pct}%` }} />
           </div>
         </div>
         <div className="flex justify-between text-[10.5px] text-white/60 tabular-nums">
-          <span>{fmt(progressMs)}</span>
+          <span>{fmt(smoothMs)}</span>
           <span>{fmt(durationMs)}</span>
         </div>
 
-        {/* Media Buttons */}
-        <div className="flex items-center justify-center gap-6 mt-1">
+        {/* Media Buttons: Shuffle, Previous, Play/Pause, Next, Repeat */}
+        <div className="flex items-center justify-center gap-4 mt-1">
+          <button
+            onClick={toggleShuffle}
+            className={`relative p-1.5 cursor-pointer active:scale-90 transition-colors ${isShuffleActive ? 'text-[#1ed760]' : 'text-white/70 hover:text-white'}`}
+            title={shuffleMode === 'smart' ? 'Aleatorio inteligente activo' : isShuffleActive ? 'Desactivar aleatorio' : 'Activar aleatorio'}
+            aria-label="Aleatorio"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M13.151.922a.75.75 0 1 0-1.06 1.06L13.109 3H11.16a3.75 3.75 0 0 0-2.873 1.34l-6.173 7.356A2.25 2.25 0 0 1 .39 12.5H0V14h.391a3.75 3.75 0 0 0 2.873-1.34l6.173-7.356a2.25 2.25 0 0 1 1.724-.804h1.947l-1.017 1.018a.75.75 0 0 0 1.06 1.06L15.98 3.75zM.391 3.5H0V2h.391c1.109 0 2.16.49 2.873 1.34L4.89 5.277l-.979 1.167-1.796-2.14A2.25 2.25 0 0 0 .39 3.5z" />
+              <path d="m7.5 10.723.98-1.167.957 1.14a2.25 2.25 0 0 0 1.724.804h1.947l-1.017-1.018a.75.75 0 1 1 1.06-1.06l2.829 2.828-2.829 2.828a.75.75 0 1 1-1.06-1.06L13.109 13H11.16a3.75 3.75 0 0 1-2.873-1.34l-.787-.938z" />
+            </svg>
+            {isShuffleActive && <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#1ed760]" />}
+          </button>
           <button onClick={previousTrack} className="p-1.5 cursor-pointer text-white/80 hover:text-white active:scale-90 transition-transform" title="Anterior">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M3.3 1a.7.7 0 0 1 .7.7v5.15l9.95-5.744a.7.7 0 0 1 1.05.606v12.575a.7.7 0 0 1-1.05.607L4 9.149V14.3a.7.7 0 0 1-.7.7H1.7a.7.7 0 0 1-.7-.7V1.7a.7.7 0 0 1 .7-.7z" /></svg>
           </button>
@@ -441,6 +630,25 @@ const MiniPlayerWindow: React.FC = () => {
           </button>
           <button onClick={nextTrack} className="p-1.5 cursor-pointer text-white/80 hover:text-white active:scale-90 transition-transform" title="Siguiente">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M12.7 1a.7.7 0 0 0-.7.7v5.15L2.05 1.107A.7.7 0 0 0 1 1.712v12.575a.7.7 0 0 0 1.05.607L12 9.149V14.3a.7.7 0 0 0 .7.7h1.6a.7.7 0 0 0 .7-.7V1.7a.7.7 0 0 0-.7-.7z" /></svg>
+          </button>
+          <button
+            onClick={toggleRepeat}
+            className={`relative p-1.5 cursor-pointer active:scale-90 transition-colors ${repeatMode !== 'off' ? 'text-[#1ed760]' : 'text-white/70 hover:text-white'}`}
+            title={repeatMode === 'one' ? 'Repetir una canción' : repeatMode === 'all' ? 'Repetir todo' : 'Activar repetir'}
+            aria-label="Repetir"
+          >
+            {repeatMode === 'one' ? (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M0 4.75A3.75 3.75 0 0 1 3.75 1h.75v1.5h-.75A2.25 2.25 0 0 0 1.5 4.75v5A2.25 2.25 0 0 0 3.75 12H5v1.5H3.75A3.75 3.75 0 0 1 0 9.75zM12.25 2.5a2.25 2.25 0 0 1 2.25 2.25v5A2.25 2.25 0 0 1 12.25 12h-1.5v1.5h1.5A3.75 3.75 0 0 0 16 9.75v-5A3.75 3.75 0 0 0 12.25 1h-1.5v1.5z" />
+                <path d="M9.5 1.5H8V5h1.5V1.5zM8.5 11.25a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .53 1.28l-2 2a.75.75 0 0 1-1.06-1.06l.72-.72H9.25a.75.75 0 0 1-.75-.75" />
+                <path d="M7.5 10.5V5.5H6.2l-1.2.8v1.2l1.1-.7v3.7h1.4z" />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M0 4.75A3.75 3.75 0 0 1 3.75 1h8.5A3.75 3.75 0 0 1 16 4.75v5a3.75 3.75 0 0 1-3.75 3.75H9.81l1.018 1.018a.75.75 0 1 1-1.06 1.06L6.939 12.75l2.829-2.828a.75.75 0 1 1 1.06 1.06L9.811 12h2.439a2.25 2.25 0 0 0 2.25-2.25v-5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 1.5 4.75v5A2.25 2.25 0 0 0 3.75 12H5v1.5H3.75A3.75 3.75 0 0 1 0 9.75z" />
+              </svg>
+            )}
+            {repeatMode !== 'off' && <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#1ed760]" />}
           </button>
         </div>
       </div>

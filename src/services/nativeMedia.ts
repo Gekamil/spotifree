@@ -72,6 +72,10 @@ interface SpotifreeMediaPlugin {
   updateNowPlaying(o: Record<string, unknown>): Promise<void>;
   stop(): Promise<void>;
   takePendingCommand(): Promise<{ command?: MediaCommand }>;
+  takePendingCommands(): Promise<{ commands?: MediaCommand[] }>;
+  savePlaybackBackup(o: { key: string; payload: string }): Promise<void>;
+  getPlaybackBackup(o: { key: string }): Promise<{ payload?: string }>;
+  clearPlaybackBackup(o: { key?: string }): Promise<void>;
   backgroundStatus(): Promise<{ unrestricted: boolean }>;
   requestBackground(): Promise<void>;
   getExternalAudioState(): Promise<{ externalAudioActive: boolean }>;
@@ -126,6 +130,30 @@ export async function shareImageNative(base64Png: string, text?: string): Promis
   } catch {
     return false;
   }
+}
+
+export async function saveNativePlaybackBackup(key: string, payload: string): Promise<void> {
+  if (!isNativeMediaAvailable()) return;
+  try {
+    await SpotifreeMedia.savePlaybackBackup({ key, payload });
+  } catch {}
+}
+
+export async function getNativePlaybackBackup(key: string): Promise<string | null> {
+  if (!isNativeMediaAvailable()) return null;
+  try {
+    const res = await SpotifreeMedia.getPlaybackBackup({ key });
+    return typeof res?.payload === 'string' && res.payload.length > 0 ? res.payload : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearNativePlaybackBackup(key?: string): Promise<void> {
+  if (!isNativeMediaAvailable()) return;
+  try {
+    await SpotifreeMedia.clearPlaybackBackup({ key });
+  } catch {}
 }
 
 export function isNativeMediaAvailable(): boolean {
@@ -1112,11 +1140,20 @@ export function initNativeMedia() {
   SpotifreeMedia.addListener('command', (c) => {
     void runCommand(c);
   }).catch(() => {});
-  // A song chosen by voice command or the car while the app was closed
+  // Songs or actions chosen by voice command or the car while the app was closed
   window.setTimeout(() => {
-    SpotifreeMedia.takePendingCommand()
+    SpotifreeMedia.takePendingCommands()
       .then((r) => {
-        if (r?.command) window.setTimeout(() => void runCommand(r.command!), 300);
+        const list = Array.isArray(r?.commands) ? r.commands : [];
+        if (list.length > 0) {
+          list.forEach((cmd, idx) => {
+            window.setTimeout(() => void runCommand(cmd), 250 + idx * 180);
+          });
+          return;
+        }
+        return SpotifreeMedia.takePendingCommand().then((single) => {
+          if (single?.command) window.setTimeout(() => void runCommand(single.command!), 300);
+        });
       })
       .catch(() => {});
   }, 400);

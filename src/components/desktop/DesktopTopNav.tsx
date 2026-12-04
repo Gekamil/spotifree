@@ -16,6 +16,7 @@ import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { syncChromeSession } from '../../services/sessionSync';
 import { ProfileDropdown } from './ProfileDropdown';
 import { MessagesNotificationsModal } from '../modals/MessagesNotificationsModal';
+import { CloudSyncSpinnerIndicator } from '../common/CloudSyncSpinnerIndicator';
 import { addRecentSearch } from '../../utils/recentSearches';
 import { useSharedSessionStore } from '../../services/sharedSessionService';
 
@@ -221,6 +222,8 @@ export const DesktopTopNav: React.FC<DesktopTopNavProps> = ({ onNavigateHome }) 
           <InstallAppNativeIcon size={16} className="text-[#b3b3b3] group-hover:text-white" />
           <span>Instalar app</span>
         </a>
+
+        <CloudSyncSpinnerIndicator />
 
         {/* Novedades (Bell) */}
         <button

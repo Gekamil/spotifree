@@ -2,6 +2,7 @@ import React from 'react';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useUIStore } from '../../store/useUIStore';
 import { handleImageError } from '../../utils/imageFallback';
+import { CloudSyncSpinnerIndicator } from '../common/CloudSyncSpinnerIndicator';
 
 export type HomeFilterTab = 'todo' | 'musica';
 
@@ -79,8 +80,8 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
         )}
       </button>
 
-      {/* 2. Center/Right: Spotify Filter Pills (Todos, Música - horizontally scrollable, zero right icons) */}
-      <div className="flex items-center gap-2 min-w-0 overflow-x-auto scrollbar-none py-0.5 pr-2">
+      {/* 2. Center/Right: Spotify Filter Pills (Todos, Música - horizontally scrollable) */}
+      <div className="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto scrollbar-none py-0.5 pr-2">
         {pills.map((p) => {
           const isActive = activeTab === p.id;
           return (
@@ -99,6 +100,8 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
           );
         })}
       </div>
+
+      <CloudSyncSpinnerIndicator className="ml-auto" />
     </header>
   );
 };

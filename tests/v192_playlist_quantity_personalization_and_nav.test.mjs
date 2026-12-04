@@ -165,11 +165,10 @@ test('spotifreeMixes expands daily personalization without Camelot and mounts Re
   assert.ok(shelves.some((s) => s.id === 'sf-recent-radios'), 'Must create sf-recent-radios shelf');
 });
 
-test('Manual regenerate button is mounted on Home in both Desktop and Mobile layouts', () => {
+test('Home removes manual Nuevas listas clutter buttons while preserving personalized daily mixes service', () => {
   const desktopHome = fs.readFileSync(path.resolve('src/components/desktop/DesktopHomeView.tsx'), 'utf8');
-  const carousel = fs.readFileSync(path.resolve('src/components/desktop/DesktopShelfCarousel.tsx'), 'utf8');
   const mobileLayout = fs.readFileSync(path.resolve('src/components/mobile/MobileLayout.tsx'), 'utf8');
 
-  assert.ok(desktopHome.includes('regenerateSpotifreeMixesNow') && carousel.includes('Nuevas listas'));
-  assert.ok(mobileLayout.includes('regenerateSpotifreeMixesNow') && mobileLayout.includes('Generar nuevas playlists'));
+  assert.equal(desktopHome.includes('onRefreshShelf='), false, 'Desktop Home must not mount manual Nuevas listas button');
+  assert.equal(mobileLayout.includes('Generar nuevas playlists'), false, 'Mobile Home must not mount manual Nuevas button');
 });
