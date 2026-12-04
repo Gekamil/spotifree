@@ -41,6 +41,7 @@ const sampleController: SampleControllerState = {
   timer: null,
   wasMainPlaying: false,
 };
+let sampleFadeTimer: ReturnType<typeof setInterval> | null = null;
 const sampleListeners = new Set<() => void>();
 
 function notifySampleListeners() {
@@ -51,7 +52,31 @@ function notifySampleListeners() {
   });
 }
 
+function buildSampleCandidatesForTracks(tracks: Track[], startIdx = 0): string[] {
+  const ordered = tracks.length > 0
+    ? [...tracks.slice(startIdx), ...tracks.slice(0, startIdx)]
+    : [];
+  const urls: string[] = [];
+  for (const t of ordered.slice(0, 4)) {
+    const artist = t.artists?.[0]?.name || '';
+    if (t.name) {
+      urls.push(`/api/metadata?action=preview&title=${encodeURIComponent(t.name)}&artist=${encodeURIComponent(artist)}`);
+    }
+    if (t.preview_url && /^https?:\/\//i.test(t.preview_url)) {
+      urls.push(t.preview_url);
+    }
+    if (t.name) {
+      urls.push(`/api/audio?action=chunk&title=${encodeURIComponent(t.name)}&artist=${encodeURIComponent(artist)}`);
+    }
+  }
+  return Array.from(new Set(urls));
+}
+
 export function stopActiveSamplePreview(restoreMainIfPaused = false) {
+  if (sampleFadeTimer) {
+    clearInterval(sampleFadeTimer);
+    sampleFadeTimer = null;
+  }
   if (sampleController.timer) {
     clearTimeout(sampleController.timer);
     sampleController.timer = null;
@@ -76,7 +101,13 @@ export function stopActiveSamplePreview(restoreMainIfPaused = false) {
   }
 }
 
-function startActiveSamplePreview(cardKey: string, srcUrl: string) {
+function startActiveSamplePreview(cardKey: string, candidates: string | string[]) {
+  const urls = (Array.isArray(candidates) ? candidates : [candidates]).filter(Boolean);
+  if (urls.length === 0) {
+    showGlobalToast('No hay muestra disponible en esta lista');
+    return;
+  }
+
   stopActiveSamplePreview(false);
 
   const player = usePlayerStore.getState();
@@ -85,41 +116,84 @@ function startActiveSamplePreview(cardKey: string, srcUrl: string) {
     player.togglePlay();
   }
 
-  const audio = new Audio(srcUrl);
-  audio.crossOrigin = 'anonymous';
-  audio.volume = 0.85;
-  sampleController.audio = audio;
   sampleController.activeCardKey = cardKey;
   sampleController.wasMainPlaying = mainWasPlaying;
   notifySampleListeners();
 
-  const handleEnd = () => {
-    stopActiveSamplePreview(true);
-  };
-  audio.addEventListener('ended', handleEnd);
-  audio.addEventListener('error', () => {
-    if (sampleController.activeCardKey === cardKey) {
-      stopActiveSamplePreview(false);
-      showGlobalToast('No hay muestra de audio disponible para esta canción');
+  const tryAt = (index: number) => {
+    if (sampleController.activeCardKey !== cardKey) return;
+    if (index >= urls.length) {
+      stopActiveSamplePreview(mainWasPlaying);
+      showGlobalToast('No hay muestra disponible para esta canción');
+      return;
     }
-  });
-  audio.addEventListener('timeupdate', () => {
-    if (audio.currentTime >= 30 && sampleController.activeCardKey === cardKey) {
-      stopActiveSamplePreview(true);
-    }
-  });
-  sampleController.timer = setTimeout(() => {
-    if (sampleController.activeCardKey === cardKey) {
-      stopActiveSamplePreview(true);
-    }
-  }, 30500);
 
-  audio.play().catch(() => {
-    if (sampleController.activeCardKey === cardKey) {
-      stopActiveSamplePreview(false);
-      showGlobalToast('No se pudo reproducir la muestra');
-    }
-  });
+    const url = urls[index];
+    const audio = new Audio(url);
+    audio.volume = 0.08;
+    sampleController.audio = audio;
+
+    let settled = false;
+    const failNext = () => {
+      if (settled || sampleController.activeCardKey !== cardKey) return;
+      settled = true;
+      try {
+        audio.pause();
+        audio.src = '';
+      } catch {}
+      tryAt(index + 1);
+    };
+
+    const startFadeIn = () => {
+      if (sampleFadeTimer) clearInterval(sampleFadeTimer);
+      sampleFadeTimer = setInterval(() => {
+        if (!sampleController.audio || sampleController.audio !== audio) {
+          if (sampleFadeTimer) clearInterval(sampleFadeTimer);
+          return;
+        }
+        const nextVol = Math.min(0.85, audio.volume + 0.14);
+        audio.volume = nextVol;
+        if (nextVol >= 0.85 && sampleFadeTimer) {
+          clearInterval(sampleFadeTimer);
+          sampleFadeTimer = null;
+        }
+      }, 40);
+    };
+
+    audio.addEventListener('playing', () => {
+      settled = true;
+      startFadeIn();
+    }, { once: true });
+
+    // For chunked full tracks (> 45s), start ~30s in so you hear the core of the song instead of silence
+    audio.addEventListener('loadedmetadata', () => {
+      try {
+        if (Number.isFinite(audio.duration) && audio.duration > 48 && url.includes('action=chunk')) {
+          audio.currentTime = Math.min(30, audio.duration * 0.28);
+        }
+      } catch {}
+    }, { once: true });
+
+    audio.addEventListener('ended', () => {
+      if (sampleController.activeCardKey === cardKey) stopActiveSamplePreview(true);
+    });
+    audio.addEventListener('error', failNext, { once: true });
+    audio.addEventListener('timeupdate', () => {
+      const cap = url.includes('action=chunk') && Number.isFinite(audio.duration) && audio.duration > 48 ? 60 : 30;
+      if (audio.currentTime >= cap && sampleController.activeCardKey === cardKey) {
+        stopActiveSamplePreview(true);
+      }
+    });
+
+    if (sampleController.timer) clearTimeout(sampleController.timer);
+    sampleController.timer = setTimeout(() => {
+      if (sampleController.activeCardKey === cardKey) stopActiveSamplePreview(true);
+    }, 30500);
+
+    audio.play().catch(failNext);
+  };
+
+  tryAt(0);
 }
 
 export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
@@ -242,23 +316,33 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
 
   const featuredTrack = tracks.length > 0 ? tracks[previewIdx % tracks.length] : undefined;
 
-  // Resolve real Spotify Canvas video URL once featuredTrack is available (only played on hover)
+  // Resolve real Spotify Canvas video URL (checking featuredTrack, then up to next 2 tracks if needed)
   useEffect(() => {
     if (card.video) {
       setCanvasUrl(card.video);
       return;
     }
-    if (!featuredTrack || (!hasActivatedFetch && !isHovered)) return;
+    if (!tracks.length || (!hasActivatedFetch && !isHovered)) return;
     let cancelled = false;
-    fetchTrackCanvas(featuredTrack.id, featuredTrack.name, featuredTrack.artists?.[0]?.name)
-      .then((url) => {
-        if (!cancelled) setCanvasUrl(url || null);
-      })
-      .catch(() => {});
+    (async () => {
+      const candidates = featuredTrack
+        ? [featuredTrack, ...tracks.filter((t) => t.id !== featuredTrack.id).slice(0, 2)]
+        : tracks.slice(0, 3);
+      for (const t of candidates) {
+        if (cancelled) return;
+        const url = await fetchTrackCanvas(t.id, t.name, t.artists?.[0]?.name).catch(() => null);
+        if (cancelled) return;
+        if (url) {
+          setCanvasUrl(url);
+          return;
+        }
+      }
+      if (!cancelled) setCanvasUrl(null);
+    })();
     return () => {
       cancelled = true;
     };
-  }, [card.video, featuredTrack?.id, hasActivatedFetch, isHovered]);
+  }, [card.video, featuredTrack?.id, tracks.length, hasActivatedFetch, isHovered]);
 
   // Play Canvas video strictly when hovered (static poster at rest)
   useEffect(() => {
@@ -304,11 +388,7 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
   }, [tracks]);
 
   const descriptionLine = stripHtml(card.subtitle) || featuredArtistsSummary;
-  const subHeader = isArtist
-    ? 'Artista • Spotifree'
-    : featuredTrack
-    ? `Lista • ${featuredTrack.name}`
-    : 'Lista • Spotifree';
+  const subHeader = isArtist ? 'Artista • Spotifree' : 'Lista • Spotifree';
 
   const handleToggleSample = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -316,30 +396,24 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
       stopActiveSamplePreview(true);
       return;
     }
-    if (featuredTrack) {
-      const artistName = featuredTrack.artists?.[0]?.name || '';
-      const sampleSrc =
-        featuredTrack.preview_url ||
-        `/api/audio?title=${encodeURIComponent(featuredTrack.name)}&artist=${encodeURIComponent(artistName)}&allowPreview=1`;
-      startActiveSamplePreview(card.id, sampleSrc);
+    if (tracks.length > 0) {
+      startActiveSamplePreview(card.id, buildSampleCandidatesForTracks(tracks, previewIdx % tracks.length));
       return;
     }
-    // Lazy-resolve first track and start preview if clicked before tracks finished hydrating
+    // Lazy-resolve playlist tracks and start preview immediately with multi-source fallback
     const cleanId = card.id.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
     fetch(`/api/spotify/playlist/${encodeURIComponent(cleanId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        const first: Track | undefined = data?.tracks?.items?.[0];
-        if (!first) {
-          showGlobalToast('No hay muestra disponible en esta lista');
+        const items: Track[] = Array.isArray(data?.tracks?.items) ? data.tracks.items : [];
+        if (items.length === 0) {
+          startActiveSamplePreview(card.id, [
+            `/api/metadata?action=preview&title=${encodeURIComponent(card.title)}`,
+          ]);
           return;
         }
-        setTracks(data.tracks.items.slice(0, 12));
-        const artistName = first.artists?.[0]?.name || '';
-        const src =
-          first.preview_url ||
-          `/api/audio?title=${encodeURIComponent(first.name)}&artist=${encodeURIComponent(artistName)}&allowPreview=1`;
-        startActiveSamplePreview(card.id, src);
+        setTracks(items.slice(0, 12));
+        startActiveSamplePreview(card.id, buildSampleCandidatesForTracks(items, 0));
       })
       .catch(() => showGlobalToast('No se pudo cargar la muestra'));
   };
@@ -397,12 +471,7 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
     const nextIndex = (previewIdx + 1) % tracks.length;
     setPreviewIdx(nextIndex);
     if (isSamplePlaying) {
-      const nextTrack = tracks[nextIndex];
-      const artistName = nextTrack.artists?.[0]?.name || '';
-      const src =
-        nextTrack.preview_url ||
-        `/api/audio?title=${encodeURIComponent(nextTrack.name)}&artist=${encodeURIComponent(artistName)}&allowPreview=1`;
-      startActiveSamplePreview(card.id, src);
+      startActiveSamplePreview(card.id, buildSampleCandidatesForTracks(tracks, nextIndex));
     }
   };
 
@@ -421,7 +490,7 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
         onMouseLeave={() => setIsHovered(false)}
         className="relative h-[460px] lg:h-[510px] rounded-xl overflow-hidden cursor-pointer group bg-[#181818] shadow-[0_14px_40px_rgba(0,0,0,0.6)] hover:shadow-[0_18px_48px_rgba(0,0,0,0.75)] transition-shadow duration-300 flex flex-col justify-between"
       >
-        {/* Background Layer: 100% static high-res cover at rest -> animated Canvas video ONLY when hovered */}
+        {/* Background Layer: static high-res cover at rest -> animated Canvas video ONLY when hovered */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none bg-[#161616]">
           {backdropCover && (
             <img
@@ -429,11 +498,7 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
               alt=""
               referrerPolicy="no-referrer"
               onError={handleImageError}
-              className={`w-full h-full object-cover ${
-                !canvasUrl && isHovered
-                  ? 'scale-[1.06] transition-transform duration-[7000ms] ease-out'
-                  : 'scale-100 transition-transform duration-500 ease-out'
-              }`}
+              className="w-full h-full object-cover"
             />
           )}
 
@@ -519,27 +584,26 @@ export const DesktopSpotlightCard: React.FC<DesktopSpotlightCardProps> = ({
                 : 'opacity-0 translate-y-2 pointer-events-none'
             }`}
           >
-            {/* Left Pill: 30s "Muestra" sample button */}
+            {/* Left Pill: native Spotify 30s "Muestra" sample button (clean dark translucent toggle, never neon pill) */}
             <button
               type="button"
               onClick={handleToggleSample}
-              className={`h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-2 transition-all cursor-pointer border backdrop-blur-sm ${
+              aria-pressed={isSamplePlaying}
+              className={`h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer border ${
                 isSamplePlaying
-                  ? 'bg-[#1ed760] text-black border-[#1ed760] shadow-lg'
-                  : 'bg-black/65 hover:bg-black/85 text-white border-white/15'
+                  ? 'bg-black/80 hover:bg-black/90 text-white border-white/45'
+                  : 'bg-black/65 hover:bg-black/80 text-white border-white/15'
               }`}
-              title={isSamplePlaying ? 'Detener muestra de 30 s' : 'Escuchar muestra de 30 s'}
+              title={isSamplePlaying ? 'Silenciar muestra' : 'Escuchar muestra'}
             >
               <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" className="shrink-0">
                 {isSamplePlaying ? (
-                  <path d="M2.75 2.5A.75.75 0 0 1 3.5 3.25v9.5a.75.75 0 0 1-1.5 0v-9.5A.75.75 0 0 1 2.75 2.5m5.25 1a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-1.5 0v-7.5A.75.75 0 0 1 8 3.5m5.25 2a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5a.75.75 0 0 1 .75-.75" />
+                  <path d="M9.741.85a.75.75 0 0 1 .375.65v13a.75.75 0 0 1-1.125.65l-6.925-4a3.642 3.642 0 0 1-1.33-4.967 3.639 3.639 0 0 1 1.33-1.332l6.925-4a.75.75 0 0 1 .75 0zm-6.924 5.3a2.139 2.139 0 0 0 0 3.7l5.8 3.35V2.8l-5.8 3.35zm8.683 4.29V5.56a2.75 2.75 0 0 1 0 4.88zm1.9-6.64a5.25 5.25 0 0 1 0 8.4l-.86-1.23a3.75 3.75 0 0 0 0-5.94l.86-1.23z" />
                 ) : (
-                  <path d="M9.741.85a.75.75 0 0 1 .375.65v13a.75.75 0 0 1-1.125.65l-6.925-4a3.642 3.642 0 0 1-1.33-4.967 3.639 3.639 0 0 1 1.33-1.332l6.925-4a.75.75 0 0 1 .75 0zm-6.924 5.3a2.139 2.139 0 0 0 0 3.7l5.8 3.35V2.8l-5.8 3.35zm8.683 4.29V5.56a2.75 2.75 0 0 1 0 4.88z" />
+                  <path d="M9.741.85a.75.75 0 0 1 .375.65v13a.75.75 0 0 1-1.125.65l-6.925-4a3.642 3.642 0 0 1-1.33-4.967 3.639 3.639 0 0 1 1.33-1.332l6.925-4a.75.75 0 0 1 .75 0zm-6.924 5.3a2.139 2.139 0 0 0 0 3.7l5.8 3.35V2.8l-5.8 3.35zm9.97 3.165L11.73 8l1.057-1.315a.75.75 0 1 0-1.174-.94L10.77 6.8l-.843-1.055a.75.75 0 1 0-1.174.94L9.81 8 8.753 9.315a.75.75 0 1 0 1.174.94l.843-1.055.843 1.055a.75.75 0 1 0 1.174-.94z" />
                 )}
               </svg>
-              <span className="truncate max-w-[140px]">
-                {isSamplePlaying && featuredTrack ? `Muestra · ${featuredTrack.name}` : 'Muestra'}
-              </span>
+              <span>Muestra</span>
             </button>
 
             {/* Right Controls: (...), (+), White Play */}

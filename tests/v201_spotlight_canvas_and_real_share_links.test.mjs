@@ -75,14 +75,25 @@ test('shareLinks generates functional Spotifree URLs with public domain instead 
   assert.equal(artUrl, 'https://spotifreeweb.vercel.app/?artist=art-malcolm-todd');
 });
 
-test('DesktopSpotlightCard renders tall Canvas-on-hover card with 30s Muestra, options, library +, and white Play', () => {
+test('DesktopSpotlightCard renders tall Canvas-on-hover card with multi-source Muestra, options, library +, and white Play', () => {
   const spotlightSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'desktop', 'DesktopSpotlightCard.tsx'), 'utf8');
   assert.ok(spotlightSrc.includes('h-[460px] lg:h-[510px]'), 'Spotlight card must be large vertical portrait format');
   assert.ok(spotlightSrc.includes('vid.play()') && spotlightSrc.includes('vid.pause()'), 'Canvas video must stay paused at rest and play on hover');
-  assert.ok(spotlightSrc.includes('Muestra') && spotlightSrc.includes('allowPreview=1'), 'Must support 30s Muestra sample preview playback');
+  assert.ok(
+    spotlightSrc.includes('Muestra') &&
+      spotlightSrc.includes('/api/metadata?action=preview') &&
+      spotlightSrc.includes('/api/audio?action=chunk'),
+    'Must support multi-source 30s Muestra sample preview playback'
+  );
+  assert.equal(spotlightSrc.includes("crossOrigin = 'anonymous'"), false, 'Must not block external third-party preview audio with CORS');
+  assert.equal(spotlightSrc.includes('bg-[#1ed760] text-black border-[#1ed760]'), false, 'Active Muestra pill must keep native Spotify dark styling without synthetic green glow');
+  assert.equal(spotlightSrc.includes('scale-[1.06]'), false, 'Static covers without Canvas must not apply synthetic CSS zoom');
   assert.ok(spotlightSrc.includes('openContextMenu('), 'Must open playlist context menu via 3 dots');
   assert.ok(spotlightSrc.includes('spotifree_saved_library_playlists'), 'Must toggle playlist library save via + button');
   assert.ok(spotlightSrc.includes('bg-white hover:bg-[#f0f0f0] text-black'), 'Must render white circular Play button');
+
+  const metadataApi = fs.readFileSync(path.join(ROOT, 'api', 'metadata.js'), 'utf8');
+  assert.ok(metadataApi.includes('handleTrackPreview') && metadataApi.includes('itunes.apple.com/search'), 'api/metadata must serve fast multi-source Deezer + iTunes 30s previews');
 
   const homeSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'desktop', 'DesktopHomeView.tsx'), 'utf8');
   assert.ok(homeSrc.includes('DesktopSpotlightCard'), 'DesktopHomeView must render DesktopSpotlightCard');

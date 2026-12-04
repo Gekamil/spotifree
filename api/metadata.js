@@ -984,6 +984,144 @@ async function handleImageProxy(req, res, url) {
   }
 }
 
+const PREVIEW_CACHE = new Map();
+const PREVIEW_TTL_MS = 30 * 60 * 1000;
+
+function stripTitleModifiers(text = '') {
+  return String(text || '')
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .replace(/\s*-\s*(remaster|remix|version|versión|feat\.?|ft\.?|en vivo|live|acoustic|deluxe).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function resolvePreviewAudioBuffer(title = '', artist = '') {
+  const cleanTitle = String(title || '').trim();
+  const cleanArtistName = cleanArtist(artist);
+  if (!cleanTitle) return null;
+
+  const altTitle = stripTitleModifiers(cleanTitle);
+  const titleNorm = normalize(altTitle || cleanTitle);
+  const artistNorm = normalize(cleanArtistName);
+  const queries = Array.from(new Set([
+    `${cleanArtistName} ${cleanTitle}`.trim(),
+    `${cleanArtistName} ${altTitle}`.trim(),
+    altTitle || cleanTitle,
+  ].filter(Boolean)));
+
+  const fetchPreviewBytes = async (previewUrl, fallbackType = 'audio/mpeg') => {
+    if (!previewUrl) return null;
+    try {
+      const pRes = await fetch(previewUrl, {
+        headers: { 'User-Agent': 'Spotifree/1.9' },
+        signal: AbortSignal.timeout ? AbortSignal.timeout(4500) : undefined,
+      });
+      if (!pRes.ok) return null;
+      const buf = Buffer.from(await pRes.arrayBuffer());
+      if (buf.length < 16000) return null;
+      return {
+        buffer: buf,
+        contentType: pRes.headers.get('content-type') || fallbackType,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  // 1. Deezer official 30s MP3 preview
+  for (const q of queries) {
+    try {
+      const dzQuery = cleanArtistName && q.includes(cleanArtistName)
+        ? `artist:"${cleanArtistName}" track:"${altTitle || cleanTitle}"`
+        : q;
+      const r = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(dzQuery)}&limit=6`, {
+        headers: { 'User-Agent': 'Spotifree/1.9' },
+        signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+      });
+      if (!r.ok) continue;
+      const data = await r.json();
+      const hits = (data?.data || []).filter((h) => h?.preview);
+      const best = hits.find((h) => {
+        const ht = normalize(stripTitleModifiers(h.title || ''));
+        const ha = normalize(h.artist?.name || '');
+        return (ht.includes(titleNorm) || titleNorm.includes(ht)) && (!artistNorm || ha.includes(artistNorm) || artistNorm.includes(ha));
+      }) || hits.find((h) => {
+        const ht = normalize(stripTitleModifiers(h.title || ''));
+        return ht.includes(titleNorm) || titleNorm.includes(ht);
+      }) || hits[0];
+      if (best?.preview) {
+        const audio = await fetchPreviewBytes(best.preview, 'audio/mpeg');
+        if (audio) return audio;
+      }
+    } catch {}
+  }
+
+  // 2. iTunes Search official 30s M4A preview
+  for (const q of queries) {
+    try {
+      const r = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=6`,
+        {
+          headers: { 'User-Agent': 'Spotifree/1.9' },
+          signal: AbortSignal.timeout ? AbortSignal.timeout(3500) : undefined,
+        }
+      );
+      if (!r.ok) continue;
+      const data = await r.json();
+      const hits = (data?.results || []).filter((h) => h?.previewUrl);
+      const best = hits.find((h) => {
+        const ht = normalize(stripTitleModifiers(h.trackName || ''));
+        const ha = normalize(h.artistName || '');
+        return (ht.includes(titleNorm) || titleNorm.includes(ht)) && (!artistNorm || ha.includes(artistNorm) || artistNorm.includes(ha));
+      }) || hits.find((h) => {
+        const ht = normalize(stripTitleModifiers(h.trackName || ''));
+        return ht.includes(titleNorm) || titleNorm.includes(ht);
+      }) || hits[0];
+      if (best?.previewUrl) {
+        const audio = await fetchPreviewBytes(best.previewUrl, 'audio/mp4');
+        if (audio) return audio;
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+async function handleTrackPreview(req, res, url) {
+  const title = (req.query?.title || url?.searchParams?.get('title') || '').trim();
+  const artist = (req.query?.artist || url?.searchParams?.get('artist') || '').trim();
+  const q = (req.query?.q || url?.searchParams?.get('q') || '').trim();
+  const effectiveTitle = title || q;
+  if (!effectiveTitle) return res.status(400).json({ error: 'Missing title' });
+
+  const key = `${normalize(effectiveTitle)}::${normalize(artist)}`;
+  const cached = PREVIEW_CACHE.get(key);
+  let result = cached && Date.now() - cached.ts < PREVIEW_TTL_MS ? cached.data : null;
+
+  if (!result) {
+    result = await resolvePreviewAudioBuffer(effectiveTitle, artist);
+    if (result) {
+      if (PREVIEW_CACHE.size >= 40) {
+        const firstKey = PREVIEW_CACHE.keys().next().value;
+        if (firstKey) PREVIEW_CACHE.delete(firstKey);
+      }
+      PREVIEW_CACHE.set(key, { data: result, ts: Date.now() });
+    }
+  }
+
+  if (!result?.buffer) {
+    return res.status(404).json({ error: 'Preview not available' });
+  }
+
+  res.status(200);
+  res.setHeader('Content-Type', result.contentType || 'audio/mpeg');
+  res.setHeader('Content-Length', String(result.buffer.length));
+  res.setHeader('Cache-Control', 'public, max-age=1800');
+  res.setHeader('Accept-Ranges', 'bytes');
+  return res.send(result.buffer);
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -998,6 +1136,7 @@ export default async function handler(req, res) {
     url.pathname.includes('/motion-cover') ? 'motion-cover' :
     url.pathname.includes('/discover') ? 'discover' :
     url.pathname.includes('/image-proxy') ? 'image-proxy' :
+    url.pathname.includes('/preview') ? 'preview' :
     'audio-features'
   );
 
@@ -1007,5 +1146,6 @@ export default async function handler(req, res) {
   if (action === 'discover') return handleDiscover(req, res);
   if (action === 'track-insights') return handleTrackInsights(req, res, url);
   if (action === 'image-proxy') return handleImageProxy(req, res, url);
+  if (action === 'preview') return handleTrackPreview(req, res, url);
   return handleAudioFeatures(req, res);
 }
