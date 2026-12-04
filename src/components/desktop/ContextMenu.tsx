@@ -10,6 +10,7 @@ import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { saveCustomTrackToStorage } from '../../utils/userStorage';
 import { openAudioSourceSheet } from '../../utils/audioSourceSheet';
 import { openStoryCard } from '../../utils/storyCard';
+import { buildTrackShareUrl, buildPlaylistShareUrl, buildArtistShareUrl } from '../../utils/shareLinks';
 import { isTrackDownloaded, isPlaylistDownloaded, downloadPlaylist, deleteDownloadedPlaylist } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
 import { fetchPlaylistRecommendations } from '../../services/spotifyApi';
@@ -347,15 +348,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
       closeContextMenu();
       return;
     }
-    const cleanId = targetTrack.id.replace(/^(track-|sp-)/, '');
-    const shareUrl =
-      (targetTrack as any).external_urls?.spotify ||
-      `https://open.spotify.com/track/${encodeURIComponent(cleanId)}`;
+    const shareUrl = buildTrackShareUrl(
+      targetTrack.id,
+      (targetTrack as any)?.playlistId || contextMenu.playlistId
+    );
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showGlobalToast('Enlace copiado al portapapeles');
+      showGlobalToast('Enlace de Spotifree copiado');
     } catch {
-      showGlobalToast('Enlace copiado');
+      showGlobalToast(shareUrl);
     }
     closeContextMenu();
   };
@@ -501,13 +502,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
               onClick={async () => {
                 closeContextMenu();
                 const plId = targetPlaylist?.id || contextMenu.playlistId || '';
-                const cleanId = plId.replace(/^spotify:artist:/i, '').split('?')[0].trim();
-                const shareUrl = `${window.location.origin}/?artist=${encodeURIComponent(cleanId)}`;
+                const shareUrl = buildArtistShareUrl(plId);
                 try {
                   await navigator.clipboard.writeText(shareUrl);
-                  showGlobalToast('Enlace de artista copiado al portapapeles');
+                  showGlobalToast('Enlace de artista copiado');
                 } catch {
-                  showGlobalToast('Enlace listo');
+                  showGlobalToast(shareUrl);
                 }
               }}
               className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
@@ -562,7 +562,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
               <path d="M16 15H2v-1.5h14zm0-4.5H2V9h14zm-8.034-6A5.5 5.5 0 0 1 7.187 6H13.5a2.5 2.5 0 0 0 0-5H7.966c.159.474.255.978.278 1.5H13.5a1 1 0 1 1 0 2zM2 2V0h1.5v2h2v1.5h-2v2H2v-2H0V2z" />
             </svg>
-            <span className="truncate">Añadir a la cola</span>
+            <span className="truncate flex-1">Añadir a la cola</span>
+            <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">Q</span>
           </button>
 
           {/* 2. Añadir / Eliminar de Tu biblioteca (para listas no creadas por el usuario) */}
@@ -604,7 +605,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
               ) : (
                 <AddTrackNativeIcon size={16} className="text-[#a7a7a7] shrink-0" />
               )}
-              <span className="truncate">{isSavedInLibrary ? 'Eliminar de Tu biblioteca' : 'Añadir a Tu biblioteca'}</span>
+              <span className="truncate flex-1">{isSavedInLibrary ? 'Eliminar de Tu biblioteca' : 'Añadir a Tu biblioteca'}</span>
+              <span className="text-[11px] font-normal text-[#a7a7a7] shrink-0">L</span>
             </button>
           )}
 
@@ -804,31 +806,74 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
             );
           })()}
 
-          {/* Compartir: copies this playlist's link (includes snapshot when custom) */}
-          <button
-            onClick={async () => {
-              const plId = targetPlaylist?.id || contextMenu.playlistId;
-              closeContextMenu();
-              if (!plId) return;
-              const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
-              const link = await createPlaylistShareLink(plId).catch(
-                () => `${window.location.origin}/?playlist=${encodeURIComponent(plId.replace(/^spotify:playlist:/i, ''))}`
-              );
-              try {
-                await navigator.clipboard.writeText(link);
-                showGlobalToast('Enlace copiado al portapapeles');
-              } catch {
-                showGlobalToast(link);
-              }
-            }}
-            className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+          {/* Compartir (Spotify S > submenu + functional Spotifree playlist URL) */}
+          <div
+            className="relative"
+            onMouseEnter={() => setShowShareSubmenu(true)}
+            onMouseLeave={() => setShowShareSubmenu(false)}
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-              <path d="M1 5.75A.75.75 0 0 1 1.75 5H4v1.5H2.5v8h11v-8H12V5h2.25a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-.75.75H1.75a.75.75 0 0 1-.75-.75z" />
-              <path d="M8 9.576a.75.75 0 0 0 .75-.75V2.903l1.454 1.454a.75.75 0 0 0 1.06-1.06L8 .03 4.735 3.296a.75.75 0 0 0 1.06 1.061L7.25 2.903v5.923c0 .414.336.75.75.75" />
-            </svg>
-            <span className="truncate">Copiar enlace de la playlist</span>
-          </button>
+            <button
+              onClick={async () => {
+                const plId = targetPlaylist?.id || contextMenu.playlistId;
+                closeContextMenu();
+                if (!plId) return;
+                const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
+                const link = await createPlaylistShareLink(plId).catch(() => buildPlaylistShareUrl(plId));
+                try {
+                  await navigator.clipboard.writeText(link);
+                  showGlobalToast('Enlace de la playlist copiado');
+                } catch {
+                  showGlobalToast(link);
+                }
+              }}
+              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center justify-between gap-3 text-[13px] text-white cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
+                  <path d="M1 5.75A.75.75 0 0 1 1.75 5H4v1.5H2.5v8h11v-8H12V5h2.25a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-.75.75H1.75a.75.75 0 0 1-.75-.75z" />
+                  <path d="M8 9.576a.75.75 0 0 0 .75-.75V2.903l1.454 1.454a.75.75 0 0 0 1.06-1.06L8 .03 4.735 3.296a.75.75 0 0 0 1.06 1.061L7.25 2.903v5.923c0 .414.336.75.75.75" />
+                </svg>
+                <span className="truncate">Compartir</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 text-[#a7a7a7]">
+                <span className="text-[11px] font-normal">S</span>
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M6 3.5 10.5 8 6 12.5" />
+                </svg>
+              </div>
+            </button>
+
+            {showShareSubmenu && (
+              <div
+                className={`absolute bottom-0 ${
+                  openFlyoutOnLeft ? 'right-full mr-1' : 'left-full ml-1'
+                } w-[235px] bg-[#282828] rounded-[6px] shadow-[0_16px_28px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1 z-50 animate-in fade-in duration-100`}
+              >
+                <button
+                  onClick={async () => {
+                    const plId = targetPlaylist?.id || contextMenu.playlistId;
+                    closeContextMenu();
+                    if (!plId) return;
+                    const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
+                    const link = await createPlaylistShareLink(plId).catch(() => buildPlaylistShareUrl(plId));
+                    try {
+                      await navigator.clipboard.writeText(link);
+                      showGlobalToast('Enlace de la playlist copiado');
+                    } catch {
+                      showGlobalToast(link);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] text-left text-[13px] text-white/95 hover:text-white flex items-center gap-2.5 cursor-pointer"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#b3b3b3] shrink-0">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                  </svg>
+                  <span className="whitespace-nowrap">Copiar enlace de la playlist</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         )
       ) : (
@@ -1110,8 +1155,32 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
                     <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                     <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                   </svg>
-                  <span className="whitespace-nowrap">Copiar enlace</span>
+                  <span className="whitespace-nowrap">Copiar enlace de la canción</span>
                 </button>
+                {((targetTrack as any)?.playlistId || contextMenu.playlistId) && (
+                  <button
+                    onClick={async () => {
+                      const plId = (targetTrack as any)?.playlistId || contextMenu.playlistId;
+                      closeContextMenu();
+                      if (!plId) return;
+                      const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
+                      const link = await createPlaylistShareLink(plId).catch(() => buildPlaylistShareUrl(plId));
+                      try {
+                        await navigator.clipboard.writeText(link);
+                        showGlobalToast('Enlace de la playlist copiado');
+                      } catch {
+                        showGlobalToast(link);
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] text-left text-[13px] text-white/95 hover:text-white flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" className="text-[#b3b3b3] shrink-0">
+                      <path d="M1 5.75A.75.75 0 0 1 1.75 5H4v1.5H2.5v8h11v-8H12V5h2.25a.75.75 0 0 1 .75.75v9.5a.75.75 0 0 1-.75.75H1.75a.75.75 0 0 1-.75-.75z" />
+                      <path d="M8 9.576a.75.75 0 0 0 .75-.75V2.903l1.454 1.454a.75.75 0 0 0 1.06-1.06L8 .03 4.735 3.296a.75.75 0 0 0 1.06 1.061L7.25 2.903v5.923c0 .414.336.75.75.75" />
+                    </svg>
+                    <span className="whitespace-nowrap">Copiar enlace de la playlist</span>
+                  </button>
+                )}
                 {targetTrack && (
                   <button
                     onClick={() => {

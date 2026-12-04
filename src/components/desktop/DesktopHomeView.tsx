@@ -7,12 +7,11 @@ import { useStatsStore } from '../../store/useStatsStore';
 import { regenerateSpotifreeMixesNow, useSpotifreeMixes, withSpotifreeShelves } from '../../services/spotifreeMixes';
 import { useUIStore } from '../../store/useUIStore';
 import { DesktopShelfCarousel } from './DesktopShelfCarousel';
+import { DesktopSpotlightCard } from './DesktopSpotlightCard';
 import { DesktopFooter } from './DesktopFooter';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
 import { InteractiveMusicWaves } from '../dj/InteractiveMusicWaves';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
-import { handleImageError } from '../../utils/imageFallback';
-import { getArtistPicture } from '../../utils/artistImage';
 import { stripHtml, toHDImage } from '../../utils/formatters';
 import { RotatingDJBannerText } from '../../utils/djMessages';
 import { useAIDJStore } from '../../services/aiDJService';
@@ -46,10 +45,10 @@ type HomeBlock =
   | { kind: 'spotlight'; key: string; items: Array<{ label: string; card: HomeCard }> };
 
 /**
- * Sections with 1-2 cards become "featured" wide cards instead of an almost empty row; several
- * of them in a row are grouped together (two per line).
+ * Sections with 1-2 cards become large tall Spotlight Discover cards; when every
+ * Home shelf has 3+ cards, promotes up to 3 fresh discover cards into a final Spotlight row at the bottom.
  */
-function groupHomeShelves(shelves: HomeShelf[]): HomeBlock[] {
+function groupHomeShelves(shelves: HomeShelf[], ensureBottomSpotlight = false): HomeBlock[] {
   const out: HomeBlock[] = [];
   for (const s of shelves) {
     if (s.cards.length >= 3) {
@@ -61,65 +60,42 @@ function groupHomeShelves(shelves: HomeShelf[]): HomeBlock[] {
     if (last && last.kind === 'spotlight') last.items.push(...items);
     else out.push({ kind: 'spotlight', key: `spot-${s.id}`, items });
   }
+
+  if (ensureBottomSpotlight && !out.some((b) => b.kind === 'spotlight') && out.length >= 2) {
+    for (let i = out.length - 1; i >= 1; i--) {
+      const b = out[i];
+      if (b.kind !== 'shelf') continue;
+      if (b.shelf.id.includes('artist')) continue;
+      if (b.shelf.cards.length >= 6) {
+        const promoted = b.shelf.cards.slice(0, 3);
+        out[i] = { kind: 'shelf', shelf: { ...b.shelf, cards: b.shelf.cards.slice(3) } };
+        out.push({
+          kind: 'spotlight',
+          key: `spot-discover-${b.shelf.id}`,
+          items: promoted.map((card, idx) => ({
+            label: idx === 0 ? 'Basadas en lo escuchado recientemente' : 'Especialmente para ti',
+            card,
+          })),
+        });
+        break;
+      }
+      if (b.shelf.cards.length >= 2 && b.shelf.cards.length <= 4) {
+        out.splice(i, 1);
+        out.push({
+          kind: 'spotlight',
+          key: `spot-discover-${b.shelf.id}`,
+          items: b.shelf.cards.slice(0, 3).map((card, idx) => ({
+            label: idx === 0 ? 'Basadas en lo escuchado recientemente' : 'Especialmente para ti',
+            card,
+          })),
+        });
+        break;
+      }
+    }
+  }
+
   return out;
 }
-
-/** Wide featured card: big cover (round for artists) over its own blurred image or video */
-const SpotlightCard: React.FC<{ label: string; card: HomeCard; playing: boolean; onOpen: () => void; onPlay: () => void }> = ({
-  label,
-  card,
-  playing,
-  onOpen,
-  onPlay,
-}) => {
-  const isArtist = card.id.startsWith('art-') || card.id.startsWith('artist-') || /^artista$/i.test(stripHtml(card.subtitle));
-  // An artist without a picture (or whose link broke): their real photo
-  const [artistPhoto, setArtistPhoto] = useState<string | null>(null);
-  useEffect(() => {
-    if (!isArtist || card.image) return;
-    let alive = true;
-    getArtistPicture(card.title).then((u) => alive && u && setArtistPhoto(u)).catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [isArtist, card.image, card.title]);
-  const img = toHDImage(card.image || artistPhoto || '');
-  return (
-    <div
-      onClick={onOpen}
-      className="relative h-[184px] rounded-xl overflow-hidden cursor-pointer group bg-[#1f1f1f] shadow-lg hover:shadow-2xl transition-shadow"
-    >
-      {card.video ? (
-        <video src={card.video} autoPlay loop muted playsInline className="absolute inset-0 w-full h-full object-cover opacity-60" />
-      ) : img ? (
-        <img src={img} alt="" referrerPolicy="no-referrer" className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-60 saturate-150" />
-      ) : null}
-      <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/45 to-black/20 group-hover:from-black/60 transition-colors" />
-      <div className="relative h-full flex items-center gap-5 p-5">
-        <div className={`h-full aspect-square shrink-0 overflow-hidden bg-[#282828] shadow-[0_8px_24px_rgba(0,0,0,0.55)] ${isArtist ? 'rounded-full' : 'rounded-md'}`}>
-          {img ? <img src={img} alt={card.title} onError={handleImageError} referrerPolicy="no-referrer" className="w-full h-full object-cover" /> : null}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-white/70 truncate">{label}</p>
-          <h3 className="mt-1.5 text-2xl font-black text-white tracking-tight leading-tight line-clamp-2 font-['SpotifyMixUITitle']">{card.title}</h3>
-          {card.subtitle && <p className="mt-1.5 text-sm text-white/75 line-clamp-2 leading-snug">{stripHtml(card.subtitle)}</p>}
-        </div>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onPlay();
-          }}
-          className={`w-12 h-12 shrink-0 self-end rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 active:scale-95 shadow-xl flex items-center justify-center transition-all ${
-            playing ? 'opacity-100' : 'opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0'
-          }`}
-          title={playing ? 'Pausar' : `Reproducir ${card.title}`}
-        >
-          {playing ? <PauseNativeIcon size={20} className="text-black" /> : <PlayNativeIcon size={20} className="text-black ml-0.5" />}
-        </button>
-      </div>
-    </div>
-  );
-};
 
 export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlaylistById }) => {
   const djThemeColor = useAIDJStore((s) => s.djThemeColor);
@@ -795,9 +771,8 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
           </section>
         )}
 
-        {/* Dynamic Section Shelves for Current Active Tab. Sections with only 1-2 cards are shown
-            as wide "featured" cards (grouped two per row) instead of an almost empty row. */}
-        {groupHomeShelves(currentShelves).map((block) =>
+        {/* Dynamic Section Shelves for Current Active Tab. Tall Discover Spotlight cards appear cleanly in grid */}
+        {groupHomeShelves(currentShelves, activeTab !== 'siguiendo').map((block) =>
           block.kind === 'shelf' ? (
             <DesktopShelfCarousel
               key={block.shelf.id}
@@ -827,17 +802,35 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
               }}
             />
           ) : (
-            <section key={block.key} className="grid grid-cols-1 xl:grid-cols-2 gap-4 shelf-contain">
-              {block.items.map(({ label, card }) => (
-                <SpotlightCard
-                  key={`${label}-${card.id}`}
-                  label={label}
-                  card={card}
-                  playing={isPlaying && currentTrack?.id === card.id}
-                  onOpen={() => onSelectPlaylistById(card.id)}
-                  onPlay={() => handleQuickPlay(undefined, { id: card.id, name: card.title, image: card.image })}
-                />
-              ))}
+            <section key={block.key} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 pt-2 shelf-contain">
+              {block.items.map(({ label, card }) => {
+                const isCardPlaying =
+                  isPlaying &&
+                  Boolean(card.id && card.id.trim()) &&
+                  (currentContextId === card.id || (currentTrack as any)?.playlistId === card.id);
+                return (
+                  <DesktopSpotlightCard
+                    key={`${label}-${card.id}`}
+                    label={label}
+                    card={card}
+                    playing={isCardPlaying}
+                    onOpen={() => onSelectPlaylistById(card.id)}
+                    onPlay={(featuredTrack, cardTracks) => {
+                      if (isCardPlaying) {
+                        togglePlay();
+                        return;
+                      }
+                      if (featuredTrack && cardTracks && cardTracks.length > 0) {
+                        const queueWithContext = cardTracks.map((t) => ({ ...t, playlistId: card.id }));
+                        const target = { ...featuredTrack, playlistId: card.id };
+                        playTrack(target, queueWithContext, card.id);
+                        return;
+                      }
+                      handleQuickPlay(undefined, { id: card.id, name: card.title, image: card.image });
+                    }}
+                  />
+                );
+              })}
             </section>
           )
         )}

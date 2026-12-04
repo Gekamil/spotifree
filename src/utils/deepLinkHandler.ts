@@ -117,13 +117,14 @@ export async function handleDeepLink(rawInput: string): Promise<boolean> {
     }
 
     const trackParam = parsedUrl.searchParams.get('track');
-    if (trackParam) {
-      return await routeEntity('track', trackParam);
+    const playlistParam = parsedUrl.searchParams.get('playlist');
+
+    if (playlistParam) {
+      return await openPlaylistInviteModal(playlistParam, shareParam, trackParam);
     }
 
-    const playlistParam = parsedUrl.searchParams.get('playlist');
-    if (playlistParam) {
-      return await openPlaylistInviteModal(playlistParam, shareParam);
+    if (trackParam) {
+      return await routeEntity('track', trackParam);
     }
 
     if (shareParam) {
@@ -133,6 +134,11 @@ export async function handleDeepLink(rawInput: string): Promise<boolean> {
     const albumParam = parsedUrl.searchParams.get('album');
     if (albumParam) {
       return await routeEntity('album', albumParam);
+    }
+
+    const artistParam = parsedUrl.searchParams.get('artist');
+    if (artistParam) {
+      return await routeEntity('artist', artistParam);
     }
 
     // Path pattern: /track/:id, /playlist/:id, /album/:id, /artist/:id
@@ -279,7 +285,36 @@ async function playPlaylistById(playlistId: string): Promise<boolean> {
   return false;
 }
 
-async function openPlaylistInviteModal(playlistId: string, shareCode?: string | null): Promise<boolean> {
+function openResolvedPlaylistInUI(playlist: Playlist, preferredTrackId?: string | null) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('spotifree_open_playlist', { detail: playlist }));
+    (window as any).__mobileSelectPlaylist?.(playlist);
+    (window as any).__desktopSelectPlaylist?.(playlist);
+    try {
+      const url = new URL(window.location.href);
+      for (const k of ['playlist', 'share', 'track', 'collab']) url.searchParams.delete(k);
+      window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}` || '/');
+    } catch {}
+  }
+  useUIStore.getState().setActiveMainTab('playlist');
+  if (preferredTrackId && playlist.tracks?.items?.length) {
+    const cleanPref = preferredTrackId.replace(/^spotify:track:/i, '').replace(/^(track-|sp-)/, '').trim();
+    const match = playlist.tracks.items.find(
+      (t) =>
+        t.id === preferredTrackId ||
+        t.id.replace(/^spotify:track:/i, '').replace(/^(track-|sp-)/, '').trim() === cleanPref
+    );
+    if (match) {
+      usePlayerStore.getState().playTrack(match, playlist.tracks.items, playlist.id);
+    }
+  }
+}
+
+async function openPlaylistInviteModal(
+  playlistId: string,
+  shareCode?: string | null,
+  preferredTrackId?: string | null
+): Promise<boolean> {
   const cleanId = playlistId.replace(/^spotify:playlist:/i, '').split('?')[0].trim();
   if (!cleanId && !shareCode) return false;
   const inviteStore = usePlaylistInviteStore.getState();
@@ -318,7 +353,13 @@ async function openPlaylistInviteModal(playlistId: string, shareCode?: string | 
     const localPlaylist = dataStore.playlists.find(
       (p) => p.id === cleanId || p.id === `spotify:playlist:${cleanId}` || p.id.replace(/^spotify:playlist:/, '') === cleanId
     );
-    let resolved = localPlaylist || dataStore.playlistDetailsCache[cleanId];
+    let resolved: Playlist | null | undefined = localPlaylist || dataStore.playlistDetailsCache[cleanId];
+    if (!resolved) {
+      try {
+        const { useSpotifreeMixes } = await import('../services/spotifreeMixes');
+        resolved = useSpotifreeMixes.getState().mixes.find((m) => m.id === cleanId || m.id === playlistId) as any;
+      } catch {}
+    }
     if (!resolved || !resolved.tracks?.items?.length) {
       resolved = (await fetchPlaylistDetails(cleanId).catch(() => null)) || resolved;
     }
@@ -326,6 +367,15 @@ async function openPlaylistInviteModal(playlistId: string, shareCode?: string | 
     if (!resolved || (!resolved.name && !resolved.tracks?.items?.length)) {
       inviteStore.setInviteError('No se pudo encontrar esta playlist o su enlace ha caducado.');
       return false;
+    }
+
+    // When authenticated and opening a direct public playlist link (without collab/snapshot invite code),
+    // take the user straight into the app with that playlist open.
+    if (!shareCode && useSpotifyDataStore.getState().isAuthenticated) {
+      inviteStore.closeInvite();
+      openResolvedPlaylistInUI(resolved, preferredTrackId);
+      showGlobalToast(`Playlist abierta: ${resolved.name}`);
+      return true;
     }
 
     inviteStore.setInvitePreview({
@@ -428,6 +478,7 @@ export function initDeepLinks() {
         params.has('track') ||
         params.has('playlist') ||
         params.has('album') ||
+        params.has('artist') ||
         params.has('collab') ||
         params.has('share') ||
         /\/(track|playlist|album|artist)\/[a-zA-Z0-9]+/i.test(window.location.pathname)

@@ -15,6 +15,7 @@ import {
 } from '../icons/SpotifyNativeIcons';
 import { SharedSessionPanel } from '../common/SharedSessionPanel';
 import { toHDImage } from '../../utils/formatters';
+import { buildTrackShareUrl } from '../../utils/shareLinks';
 import { audioEngine } from '../../services/audioEngine';
 import { fetchTrackCanvas } from '../../services/spotifyApi';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
@@ -785,7 +786,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </span>
             </div>
 
-            {/* Top-Right Actions: (...) More options & Expand — visible on hover or when pinned */}
+            {/* Top-Right Actions: Share Playlist, (...) More options & Expand — visible on hover or when pinned */}
             <div
               className={`flex items-center gap-1 shrink-0 transition-all duration-300 ease-out ${
                 isNpvHeaderPinned
@@ -793,6 +794,32 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                   : 'opacity-0 translate-y-1 pointer-events-none group-hover/npv:opacity-100 group-hover/npv:translate-y-0 group-hover/npv:pointer-events-auto'
               }`}
             >
+              {(currentPlaylist?.id || (currentTrack as any)?.playlistId) && (
+                <button
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    const plId = currentPlaylist?.id || (currentTrack as any)?.playlistId;
+                    if (!plId) return;
+                    const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
+                    const shareUrl = await createPlaylistShareLink(plId).catch(() => buildTrackShareUrl(currentTrack?.id || '', plId));
+                    try {
+                      await navigator.clipboard.writeText(shareUrl);
+                      showGlobalToast('Enlace de la playlist copiado');
+                    } catch {
+                      showGlobalToast(shareUrl);
+                    }
+                  }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 hover:text-white hover:bg-black/40 transition-colors cursor-pointer"
+                  title="Compartir enlace de la playlist"
+                  aria-label="Compartir enlace de la playlist"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                    <polyline points="16 6 12 2 8 6" />
+                    <line x1="12" y1="2" x2="12" y2="15" />
+                  </svg>
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -920,12 +947,18 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                     <div className="flex items-center gap-1 shrink-0 pb-0.5">
                       {/* Copy Link / Share button — animates in left of (+) on hover */}
                       <button
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.stopPropagation();
-                          const cleanId = currentTrack.id.replace(/^(track-|sp-)/, '');
-                          const shareUrl = (currentTrack as any).external_urls?.spotify || `https://open.spotify.com/track/${encodeURIComponent(cleanId)}`;
-                          navigator.clipboard?.writeText(shareUrl).catch(() => {});
-                          showGlobalToast('Enlace copiado al portapapeles');
+                          const shareUrl = buildTrackShareUrl(
+                            currentTrack.id,
+                            (currentTrack as any)?.playlistId || currentPlaylist?.id
+                          );
+                          try {
+                            await navigator.clipboard.writeText(shareUrl);
+                            showGlobalToast('Enlace copiado al portapapeles');
+                          } catch {
+                            showGlobalToast(shareUrl);
+                          }
                         }}
                         className="p-1.5 text-white/80 hover:text-white hover:scale-105 opacity-0 translate-x-2 pointer-events-none group-hover/npv:opacity-100 group-hover/npv:translate-x-0 group-hover/npv:pointer-events-auto transition-all duration-300 ease-out cursor-pointer"
                         title="Copiar enlace de la canción"

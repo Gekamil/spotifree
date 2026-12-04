@@ -17,6 +17,7 @@ import { db, isFirebaseConfigured } from './firebase';
 import { useSpotifyDataStore } from '../store/useSpotifyDataStore';
 import type { Playlist, Track } from '../types/spotify';
 import { mergeSharedTracks, MAX_SHARED_TRACKS } from './sharedPlaylistMerge';
+import { getPublicAppOrigin, buildPlaylistShareUrl, cleanPlaylistShareId } from '../utils/shareLinks';
 
 export interface SharedMember {
   name: string;
@@ -99,9 +100,9 @@ const ids = (items: Track[] = []) => items.map((t) => t.id);
 const newCode = () => `PL${Math.random().toString(36).slice(2, 7).toUpperCase()}${Date.now().toString(36).slice(-4).toUpperCase()}`;
 const newShareCode = () => `SP${Math.random().toString(36).slice(2, 7).toUpperCase()}${Date.now().toString(36).slice(-4).toUpperCase()}`;
 
-export const inviteLink = (code: string) => `${window.location.origin}/?collab=${encodeURIComponent(code)}`;
+export const inviteLink = (code: string) => `${getPublicAppOrigin()}/?collab=${encodeURIComponent(code)}`;
 export const sharedSnapshotLink = (playlistId: string, shareCode: string) =>
-  `${window.location.origin}/?playlist=${encodeURIComponent(playlistId)}&share=${encodeURIComponent(shareCode)}`;
+  buildPlaylistShareUrl(playlistId, shareCode);
 
 // ---------------------------------------------------------------------------
 // Live sync of every shared playlist in the library
@@ -324,16 +325,22 @@ export async function previewSharedPlaylist(code: string): Promise<SharedPlaylis
 
 /** Creates or reuses a public snapshot share link so any playlist (including custom or local ones) opens cleanly for recipients */
 export async function createPlaylistShareLink(playlistId: string): Promise<string> {
-  const cleanId = playlistId.replace(/^spotify:playlist:/i, '').split('?')[0].trim();
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const fallbackUrl = `${origin}/?playlist=${encodeURIComponent(cleanId)}`;
-  if (!cleanId) return fallbackUrl;
+  const cleanId = cleanPlaylistShareId(playlistId);
+  const fallbackUrl = buildPlaylistShareUrl(cleanId);
+  if (!cleanId) return getPublicAppOrigin();
 
   const st = useSpotifyDataStore.getState();
-  const p: any =
+  let p: any =
     st.playlistDetailsCache[playlistId] ||
     st.playlistDetailsCache[cleanId] ||
     st.playlists.find((x) => x.id === playlistId || x.id === cleanId);
+
+  if (!p) {
+    try {
+      const { useSpotifreeMixes } = await import('./spotifreeMixes');
+      p = useSpotifreeMixes.getState().mixes.find((m) => m.id === playlistId || m.id === cleanId) || null;
+    } catch {}
+  }
 
   if (p?.shared_id) {
     return inviteLink(p.shared_id);
