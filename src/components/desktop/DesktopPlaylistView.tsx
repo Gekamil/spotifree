@@ -2140,17 +2140,17 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           className="px-8 pt-8 pb-6 flex items-end gap-6 relative transition-colors duration-700 overflow-hidden"
           style={{
             backgroundColor: themeColor,
-            backgroundImage: 'linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.5) 100%)',
+            backgroundImage: 'linear-gradient(180deg, rgba(18, 18, 18, 0.34) 0%, rgba(18, 18, 18, 0.58) 100%)',
             transition: 'background-color 1s cubic-bezier(0.2, 0, 0, 1)',
           }}
         >
-          {/* Ambient atmospheric aura & luminous radial glow */}
+          {/* Subtle atmospheric tint (muted like Spotify desktop, never neon) */}
           <div
-            className="absolute -top-24 -left-24 w-[600px] h-[600px] rounded-full pointer-events-none blur-[110px] opacity-45 z-0"
+            className="absolute -top-24 -left-24 w-[600px] h-[600px] rounded-full pointer-events-none blur-[120px] opacity-15 z-0"
             style={{ backgroundColor: themeColor }}
           />
           <div
-            className="absolute top-0 right-1/4 w-[400px] h-[300px] rounded-full pointer-events-none blur-[130px] opacity-30 z-0"
+            className="absolute top-0 right-1/4 w-[400px] h-[300px] rounded-full pointer-events-none blur-[140px] opacity-10 z-0"
             style={{ backgroundColor: themeColor }}
           />
           {/* Cover Art 232x232 */}
@@ -2326,12 +2326,12 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       <div className="relative">
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 top-0 h-[232px] pointer-events-none z-0 transition-colors duration-700"
+          className="absolute inset-x-0 top-0 h-[175px] pointer-events-none z-0 transition-colors duration-700"
           style={{
             backgroundColor: hasBanner ? '#121212' : themeColor,
             backgroundImage: hasBanner
-              ? 'linear-gradient(180deg, rgba(18, 18, 18, 0.4) 0%, #121212 100%)'
-              : 'linear-gradient(180deg, rgba(18, 18, 18, 0.54) 0%, #121212 100%)',
+              ? 'linear-gradient(180deg, rgba(18, 18, 18, 0.45) 0%, #121212 100%)'
+              : 'linear-gradient(180deg, rgba(18, 18, 18, 0.68) 0%, rgba(18, 18, 18, 0.92) 70%, #121212 100%)',
           }}
         />
 

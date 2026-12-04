@@ -111,5 +111,5 @@ test('Extraction & playlist importers preserve real added_at instead of mangling
   assert.ok(importer.includes('new Date().toISOString()'), 'playlistImporter.ts must stamp ISO timestamps instead of Hoy');
 
   const desktop = fs.readFileSync(path.join(ROOT, 'src', 'components', 'desktop', 'DesktopPlaylistView.tsx'), 'utf8');
-  assert.ok(desktop.includes('h-[232px] pointer-events-none z-0'), 'DesktopPlaylistView must render seamless 232px lower gradient wash behind Action Bar');
+  assert.ok(desktop.includes('h-[175px] pointer-events-none z-0'), 'DesktopPlaylistView must render muted 175px lower gradient wash behind Action Bar');
 });
