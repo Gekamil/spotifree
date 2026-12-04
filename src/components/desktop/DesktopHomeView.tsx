@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { PlayNativeIcon, PauseNativeIcon } from '../icons/SpotifyNativeIcons';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -212,6 +212,8 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
   const [activeBg, setActiveBg] = useState<string>(() => {
     return currentShortcuts[0]?.color || '#5018F0';
   });
+  const homeRootRef = useRef<HTMLDivElement>(null);
+  const [homeScrollTop, setHomeScrollTop] = useState(0);
 
   // If shortcuts update and activeBg is still initial, sync gently
   useEffect(() => {
@@ -440,6 +442,29 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
 
   // Dark pulsing skeleton ONLY on cold initial load when no cached playlists or shortcuts exist
   const hasCachedContent = (playlists && playlists.length > 0) || currentShortcuts.length > 0;
+
+  useEffect(() => {
+    if (!isAuthenticated || (isLoading && !hasCachedContent) || expandedShelf) {
+      setHomeScrollTop(0);
+      return;
+    }
+    const root = homeRootRef.current;
+    if (!root) return;
+
+    let scrollEl: HTMLElement | null = root.parentElement;
+    while (scrollEl) {
+      const overflowY = window.getComputedStyle(scrollEl).overflowY;
+      if (overflowY === 'auto' || overflowY === 'scroll') break;
+      scrollEl = scrollEl.parentElement;
+    }
+    if (!scrollEl) return;
+
+    const syncScroll = () => setHomeScrollTop(scrollEl!.scrollTop);
+    syncScroll();
+    scrollEl.addEventListener('scroll', syncScroll, { passive: true });
+    return () => scrollEl!.removeEventListener('scroll', syncScroll);
+  }, [isAuthenticated, isLoading, hasCachedContent, expandedShelf]);
+
   if (isAuthenticated && isLoading && !hasCachedContent) {
     return <SpotifyHomeSkeleton isMobile={false} />;
   }
@@ -538,8 +563,12 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
     );
   }
 
+  const stickyHeaderOpacity = Math.min(1, Math.max(0, (homeScrollTop - 8) / 40));
+  const isHomeHeaderPinned = homeScrollTop > 16;
+
   return (
     <div
+      ref={homeRootRef}
       className="select-none min-h-full pb-20 relative bg-[#121212]"
       style={{
         backgroundColor: activeBg,
@@ -547,60 +576,76 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
         transition: 'background-color 1.2s cubic-bezier(0.2, 0, 0, 1)',
       }}
     >
-      {/* Top Filter Pills (Matching Spotify 1:1 Pixel & Animation Fidelity) */}
-      <div className="sticky top-0 z-30 px-6 pt-4 pb-3 flex items-center gap-2 bg-[#121212]/95 border-b border-white/5 gpu-accelerated">
-        {activeTab !== 'musica' && activeTab !== 'siguiendo' ? (
-          <>
-            <button
-              onClick={() => setActiveTab('todo')}
-              className={`px-3.5 py-1.5 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer ${
-                activeTab === 'todo'
-                  ? 'bg-white text-black shadow-md'
-                  : 'bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              Todo
-            </button>
+      {/* Top Filter Pills (Fused seamlessly with ambient gradient at scroll=0 -> opaque tinted ambient bar on scroll) */}
+      <div
+        className={`sticky top-0 z-30 px-6 py-4 flex items-center gap-2 gpu-accelerated transition-shadow duration-200 ${
+          isHomeHeaderPinned ? 'shadow-[0_6px_18px_rgba(0,0,0,0.35)]' : ''
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            backgroundColor: activeBg,
+            backgroundImage: 'linear-gradient(180deg, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.61) 100%)',
+            opacity: stickyHeaderOpacity,
+            transition: 'opacity 180ms ease-out, background-color 1.2s cubic-bezier(0.2, 0, 0, 1)',
+          }}
+        />
+        <div className="relative z-10 flex items-center gap-2">
+          {activeTab !== 'musica' && activeTab !== 'siguiendo' ? (
+            <>
+              <button
+                onClick={() => setActiveTab('todo')}
+                className={`px-3.5 py-1.5 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer ${
+                  activeTab === 'todo'
+                    ? 'bg-white text-black shadow-md'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                Todo
+              </button>
 
-            <button
-              onClick={() => setActiveTab('musica')}
-              className="px-3.5 py-1.5 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer bg-white/10 text-white hover:bg-white/20"
-            >
-              Música
-            </button>
-          </>
-        ) : (
-          /* Filtered state: "Música" with clear button + attached "Siguiendo" sub-filter */
-          <div className="flex items-center gap-2 animate-in fade-in slide-in-from-left-2 duration-200">
-            {/* Active Musica parent button with 'x' icon */}
-            <button
-              onClick={() => setActiveTab('todo')}
-              className="h-8 px-3 rounded-full text-sm font-semibold flex items-center gap-1.5 bg-white text-black shadow-md hover:scale-104 active:scale-96 transition-all cursor-pointer"
-              title="Borrar filtro Música"
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06" />
-              </svg>
-              <span>Música</span>
-            </button>
+              <button
+                onClick={() => setActiveTab('musica')}
+                className="px-3.5 py-1.5 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer bg-white/10 text-white hover:bg-white/20"
+              >
+                Música
+              </button>
+            </>
+          ) : (
+            /* Filtered state: "Música" with clear button + attached "Siguiendo" sub-filter */
+            <div className="flex items-center gap-2 animate-in fade-in slide-in-from-left-2 duration-200">
+              {/* Active Musica parent button with 'x' icon */}
+              <button
+                onClick={() => setActiveTab('todo')}
+                className="h-8 px-3 rounded-full text-sm font-semibold flex items-center gap-1.5 bg-white text-black shadow-md hover:scale-104 active:scale-96 transition-all cursor-pointer"
+                title="Borrar filtro Música"
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06" />
+                </svg>
+                <span>Música</span>
+              </button>
 
-            {/* Sub-category: "Siguiendo" */}
-            <button
-              onClick={() => setActiveTab(activeTab === 'siguiendo' ? 'musica' : 'siguiendo')}
-              className={`h-8 px-3.5 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer flex items-center ${
-                activeTab === 'siguiendo'
-                  ? 'bg-white text-black shadow-md'
-                  : 'bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              Siguiendo
-            </button>
-          </div>
-        )}
+              {/* Sub-category: "Siguiendo" */}
+              <button
+                onClick={() => setActiveTab(activeTab === 'siguiendo' ? 'musica' : 'siguiendo')}
+                className={`h-8 px-3.5 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer flex items-center ${
+                  activeTab === 'siguiendo'
+                    ? 'bg-white text-black shadow-md'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                Siguiendo
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main Home Content with Smooth Transition */}
-      <div key={activeTab} className="px-6 space-y-6 mt-2 animate-cascade-down">
+      <div key={activeTab} className="px-6 space-y-6 mt-1 animate-cascade-down">
         {/* Quick Access Shortcuts Grid */}
         {currentShortcuts && currentShortcuts.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
