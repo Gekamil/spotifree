@@ -77,15 +77,16 @@ test('shareLinks generates functional Spotifree URLs with public domain instead 
 
 test('DesktopSpotlightCard renders tall Canvas-on-hover card with multi-source Muestra, options, library +, and white Play', () => {
   const spotlightSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'desktop', 'DesktopSpotlightCard.tsx'), 'utf8');
+  const samplePreviewSrc = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'samplePreview.ts'), 'utf8');
   assert.ok(spotlightSrc.includes('h-[460px] lg:h-[510px]'), 'Spotlight card must be large vertical portrait format');
   assert.ok(spotlightSrc.includes('vid.play()') && spotlightSrc.includes('vid.pause()'), 'Canvas video must stay paused at rest and play on hover');
   assert.ok(
     spotlightSrc.includes('Muestra') &&
-      spotlightSrc.includes('/api/metadata?action=preview') &&
-      spotlightSrc.includes('/api/audio?action=chunk'),
+      samplePreviewSrc.includes('/api/metadata?action=preview') &&
+      samplePreviewSrc.includes('/api/audio?action=chunk'),
     'Must support multi-source 30s Muestra sample preview playback'
   );
-  assert.equal(spotlightSrc.includes("crossOrigin = 'anonymous'"), false, 'Must not block external third-party preview audio with CORS');
+  assert.equal(samplePreviewSrc.includes("crossOrigin = 'anonymous'"), false, 'Must not block external third-party preview audio with CORS');
   assert.equal(spotlightSrc.includes('bg-[#1ed760] text-black border-[#1ed760]'), false, 'Active Muestra pill must keep native Spotify dark styling without synthetic green glow');
   assert.equal(spotlightSrc.includes('scale-[1.06]'), false, 'Static covers without Canvas must not apply synthetic CSS zoom');
   assert.ok(spotlightSrc.includes('openContextMenu('), 'Must open playlist context menu via 3 dots');

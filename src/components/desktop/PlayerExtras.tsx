@@ -16,6 +16,7 @@ import { showGlobalToast } from '../../utils/globalToast';
 import { fetchLyricsUnified, parseEnhancedLyrics, getSynchronizedLyricProgress, type SyncedLine } from '../../utils/lyricsService';
 import { DeviceNativeIcon, MiniplayerNativeIcon } from '../icons/SpotifyNativeIcons';
 import { AUDIO_SINK_KEY, applyOutput, canChooseWebOutput, restoreAudioOutput } from '../../services/audioOutputService';
+import { extractDominantColorFromImage, resolveVibrantColor } from '../../utils/spotifyColor';
 
 // ---------------------------------------------------------------------------
 // Devices
@@ -143,6 +144,22 @@ const fmt = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
+function clampMiniAmbientHex(hex: string): string {
+  const clean = (hex || '').replace('#', '').trim();
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return '#1e3264';
+  let r = parseInt(clean.slice(0, 2), 16);
+  let g = parseInt(clean.slice(2, 4), 16);
+  let b = parseInt(clean.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lum > 140) {
+    const scale = 140 / lum;
+    r = Math.round(r * scale);
+    g = Math.round(g * scale);
+    b = Math.round(b * scale);
+  }
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 const MiniPlayerWindow: React.FC = () => {
   const { currentTrack, isPlaying, progressMs, durationMs, togglePlay, nextTrack, previousTrack, likedTrackIds, toggleLike } = usePlayerStore(
     useShallow((s) => ({
@@ -159,22 +176,57 @@ const MiniPlayerWindow: React.FC = () => {
   );
 
   const [syncedLines, setSyncedLines] = useState<SyncedLine[]>([]);
-  const [currentLine, setCurrentLine] = useState<string>('');
+  const [activeLineIdx, setActiveLineIdx] = useState<number>(-1);
+  const [ambientHex, setAmbientHex] = useState<string>('#1e3264');
+  const [lyricsMode, setLyricsMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('spotifree_pip_lyrics_mode') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [artSide, setArtSide] = useState<'left' | 'right'>(() => {
+    try {
+      return window.localStorage.getItem('spotifree_pip_art_side') === 'right' ? 'right' : 'left';
+    } catch {
+      return 'left';
+    }
+  });
+
+  const cover = currentTrack ? (getTrackCoverUrl(currentTrack) || currentTrack.album?.images?.[0]?.url) : undefined;
+
+  useEffect(() => {
+    if (!currentTrack) {
+      setAmbientHex('#1e3264');
+      return;
+    }
+    const fallback = clampMiniAmbientHex(resolveVibrantColor(currentTrack.id, currentTrack.name));
+    setAmbientHex(fallback);
+    if (!cover) return;
+    let cancelled = false;
+    extractDominantColorFromImage(cover)
+      .then((hex) => {
+        if (!cancelled && hex) setAmbientHex(clampMiniAmbientHex(hex));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, cover]);
 
   useEffect(() => {
     if (!currentTrack) {
       setSyncedLines([]);
-      setCurrentLine('');
+      setActiveLineIdx(-1);
       return;
     }
     let cancelled = false;
     const durSec = (currentTrack.duration_ms || 0) / 1000;
-    fetchLyricsUnified(currentTrack.name, currentTrack.artists?.[0]?.name || '', durSec)
+    fetchLyricsUnified(currentTrack.name, currentTrack.artists?.[0]?.name || '', durSec, { trackId: currentTrack.id })
       .then((res) => {
         if (cancelled) return;
         if (res.syncedLyrics) {
-          const parsed = parseEnhancedLyrics(res.syncedLyrics);
-          setSyncedLines(parsed);
+          setSyncedLines(parseEnhancedLyrics(res.syncedLyrics));
         } else if (res.plainLyrics) {
           const lines = res.plainLyrics.split('\n').filter((l) => l.trim().length > 0);
           setSyncedLines(lines.map((text, idx) => ({ timeMs: idx * 4000, endTimeMs: (idx + 1) * 4000, text, words: [] })));
@@ -190,19 +242,39 @@ const MiniPlayerWindow: React.FC = () => {
 
   useEffect(() => {
     if (syncedLines.length === 0) {
-      setCurrentLine('');
+      setActiveLineIdx(-1);
       return;
     }
-    const syncProgress = getSynchronizedLyricProgress(progressMs, durationMs);
-    let found = '';
+    const syncProgress = getSynchronizedLyricProgress(progressMs, durationMs, { track: currentTrack });
+    let foundIdx = 0;
     for (let i = syncedLines.length - 1; i >= 0; i--) {
       if (syncProgress >= syncedLines[i].timeMs) {
-        found = syncedLines[i].text;
+        foundIdx = i;
         break;
       }
     }
-    setCurrentLine(found || (syncedLines[0]?.text ?? ''));
-  }, [progressMs, durationMs, syncedLines]);
+    setActiveLineIdx(foundIdx);
+  }, [progressMs, durationMs, syncedLines, currentTrack?.id]);
+
+  const toggleLyricsMode = () => {
+    setLyricsMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('spotifree_pip_lyrics_mode', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const toggleArtSide = () => {
+    setArtSide((prev) => {
+      const next = prev === 'left' ? 'right' : 'left';
+      try {
+        window.localStorage.setItem('spotifree_pip_art_side', next);
+      } catch {}
+      return next;
+    });
+  };
 
   if (!currentTrack) {
     return (
@@ -213,9 +285,11 @@ const MiniPlayerWindow: React.FC = () => {
     );
   }
 
-  const cover = getTrackCoverUrl(currentTrack) || currentTrack.album?.images?.[0]?.url;
   const liked = likedTrackIds.includes(currentTrack.id);
   const pct = durationMs > 0 ? Math.min(100, (progressMs / durationMs) * 100) : 0;
+  const prevLine = activeLineIdx > 0 ? syncedLines[activeLineIdx - 1]?.text : '';
+  const currentLine = activeLineIdx >= 0 ? syncedLines[activeLineIdx]?.text : '';
+  const nextLine = activeLineIdx >= 0 && activeLineIdx + 1 < syncedLines.length ? syncedLines[activeLineIdx + 1]?.text : '';
 
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -225,38 +299,99 @@ const MiniPlayerWindow: React.FC = () => {
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden select-none font-['SpotifyMixUI',sans-serif] text-white bg-[#0e0e0e] flex flex-col justify-between">
-      {/* Dynamic blurred cover background with smooth zoom */}
-      {cover && (
-        <div
-          className="absolute inset-0 bg-cover bg-center filter blur-2xl scale-125 opacity-45 brightness-75 transition-all duration-700"
-          style={{ backgroundImage: `url(${cover})` }}
-        />
-      )}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
+    <div
+      className="relative h-full w-full overflow-hidden select-none font-['SpotifyMixUI',sans-serif] text-white flex flex-col justify-between"
+      style={{
+        backgroundColor: ambientHex,
+        backgroundImage: 'linear-gradient(160deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0.56) 56%, rgba(8, 8, 12, 0.90) 100%)',
+        transition: 'background-color 0.7s ease',
+      }}
+    >
+      {/* Top Bar: Modo letra + swap Logo/Letra side */}
+      <div className="relative z-20 px-3.5 pt-2.5 pb-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-white/90 shrink-0">
+            <path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424c-.18.295-.563.387-.857.207-2.35-1.435-5.308-1.76-8.793-.963-.335.077-.67-.133-.746-.468-.077-.334.132-.67.467-.746 3.808-.87 7.076-.496 9.722 1.115.294.18.386.563.207.855zm1.226-2.72c-.226.367-.706.482-1.072.257-2.687-1.652-6.785-2.131-9.965-1.166-.413.127-.848-.106-.973-.518-.125-.413.108-.848.52-.973 3.632-1.102 8.147-.568 11.233 1.328.366.226.481.707.257 1.072zm.105-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.494.15-1.018-.13-1.168-.624-.15-.494.13-1.018.624-1.168 3.532-1.073 9.404-.866 13.115 1.337.445.264.59.838.327 1.282-.264.443-.838.59-1.28.327z" />
+          </svg>
+          <span className="text-[11px] font-bold tracking-wide text-white/80 truncate">Spotifree</span>
+        </div>
 
-      {/* Main Content Area */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center p-4 min-h-0">
-        {/* Floating Album Art with soft glow */}
-        {cover && (
-          <div className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-2xl overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.8)] border border-white/10 shrink-0 my-auto group">
-            <img src={cover} alt="" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {lyricsMode && (
+            <button
+              type="button"
+              onClick={toggleArtSide}
+              className="h-7 px-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              title={artSide === 'left' ? 'Poner portada a la derecha y letra a la izquierda' : 'Poner portada a la izquierda y letra a la derecha'}
+              aria-label={artSide === 'left' ? 'Poner portada a la derecha' : 'Poner portada a la izquierda'}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
+                <path fillRule="evenodd" d="M1 11.5a.5.5 0 0 0 .5.5h11.793l-3.147 3.146a.5.5 0 0 0 .708.708l4-4a.5.5 0 0 0 0-.708l-4-4a.5.5 0 0 0-.708.708L13.293 11H1.5a.5.5 0 0 0-.5.5m14-7a.5.5 0 0 1-.5.5H2.707l3.147 3.146a.5.5 0 1 1-.708.708l-4-4a.5.5 0 0 1 0-.708l4-4a.5.5 0 1 1 .708.708L2.707 4H14.5a.5.5 0 0 1 .5.5" />
+              </svg>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleLyricsMode}
+            aria-pressed={lyricsMode}
+            className={`h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              lyricsMode ? 'bg-white text-black shadow-sm' : 'bg-white/15 hover:bg-white/25 text-white'
+            }`}
+            title={lyricsMode ? 'Ocultar modo letra' : 'Activar modo letra'}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M13.426 2.574a2.831 2.831 0 0 0-4.797 1.55l3.247 3.247a2.831 2.831 0 0 0 1.55-4.797M10.5 8.118l-2.619-2.62A63303.13 63303.13 0 0 0 4.74 9.075L2.065 12.12a1.287 1.287 0 0 0 1.816 1.816l3.06-2.688 3.56-3.129z" />
+            </svg>
+            <span>Letra</span>
+          </button>
+        </div>
+      </div>
 
-        {/* Live Synced Karaoke Lyrics Line */}
-        {currentLine && (
-          <div className="w-full max-w-xs my-2 px-3 py-1.5 rounded-full bg-white/[0.08] backdrop-blur-md border border-white/10 text-center transition-all duration-300 animate-in fade-in">
-            <p className="text-xs font-bold text-[#1ed760] truncate animate-pulse drop-shadow-md">
-              ♫ {currentLine}
-            </p>
+      {/* Main Content Area: Centered Cover or Split Side-by-Side (Cover <-> White Lyrics) */}
+      <div className="relative z-10 flex-1 flex items-center justify-center px-4 py-1.5 min-h-0">
+        {lyricsMode ? (
+          <div className={`w-full flex items-center gap-3.5 min-w-0 ${artSide === 'right' ? 'flex-row-reverse' : 'flex-row'}`}>
+            {cover && (
+              <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/15 shrink-0 group">
+                <img src={cover} alt="" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
+              </div>
+            )}
+
+            <div className="flex-1 min-w-0 flex flex-col justify-center space-y-1.5">
+              {currentLine ? (
+                <>
+                  {prevLine && (
+                    <p className="text-[11px] font-semibold text-white/45 line-clamp-1 leading-snug">
+                      {prevLine}
+                    </p>
+                  )}
+                  <p className="text-[14px] sm:text-[15px] font-black text-white leading-snug line-clamp-3 drop-shadow-[0_2px_8px_rgba(0,0,0,0.5)]">
+                    {currentLine}
+                  </p>
+                  {nextLine && (
+                    <p className="text-[11px] font-semibold text-white/50 line-clamp-1 leading-snug">
+                      {nextLine}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs font-medium text-white/60 leading-snug">
+                  Sin letra disponible para esta canción.
+                </p>
+              )}
+            </div>
           </div>
+        ) : (
+          cover && (
+            <div className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-2xl overflow-hidden shadow-[0_14px_36px_rgba(0,0,0,0.75)] border border-white/15 shrink-0 my-auto group">
+              <img src={cover} alt="" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
+            </div>
+          )
         )}
       </div>
 
       {/* Bottom Controls Bar */}
-      <div className="relative z-10 left-0 right-0 p-3 sm:p-4 bg-black/40 backdrop-blur-lg border-t border-white/10 shrink-0">
+      <div className="relative z-10 left-0 right-0 px-4 pt-2 pb-3.5 bg-gradient-to-t from-black/75 via-black/40 to-transparent shrink-0">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -331,7 +466,7 @@ export const MiniPlayerButton: React.FC = () => {
       return;
     }
     try {
-      const pip: Window = await (window as any).documentPictureInPicture.requestWindow({ width: 320, height: 380 });
+      const pip: Window = await (window as any).documentPictureInPicture.requestWindow({ width: 356, height: 375 });
       const base = pip.document.createElement('base');
       base.href = window.location.origin + '/';
       pip.document.head.appendChild(base);

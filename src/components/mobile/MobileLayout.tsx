@@ -18,6 +18,8 @@ import { confirmDialog } from '../common/ConfirmDialog';
 import { useSharedSessionStore } from '../../services/sharedSessionService';
 import { MobilePlaylistView } from './MobilePlaylistView';
 import { MobileSearchView } from './MobileSearchView';
+import { MobileSpotlightCard, type MobileSpotlightCardData } from './MobileSpotlightCard';
+import { buildPlaylistShareUrl } from '../../utils/shareLinks';
 import { MobileCreateSheet } from './MobileCreateSheet';
 import { MobileProfileView } from './MobileProfileView';
 import { MobileSettingsView } from './MobileSettingsView';
@@ -270,7 +272,7 @@ export const MobileLayout: React.FC = () => {
     if (!playlistMenuTarget) return;
     const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
     const shareUrl = await createPlaylistShareLink(playlistMenuTarget.id).catch(
-      () => `${window.location.origin}/?playlist=${encodeURIComponent(playlistMenuTarget.id)}`
+      () => buildPlaylistShareUrl(playlistMenuTarget.id)
     );
     if (navigator.share) {
       try {
@@ -555,7 +557,31 @@ export const MobileLayout: React.FC = () => {
 
     // No playlist twice on Home
     return withoutShortcuts(dedupeHomeShelves(list as any) as typeof list);
-  }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, sfMixes, sfArtists, shortcuts, autoCoverVersion]);
+  }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, sfMixes, sfArtists, shortcuts, autoCoverVersion, isAuthenticated]);
+
+  const { visibleMobileShelves, mobileSpotlightItems } = useMemo(() => {
+    const cloned = shelves.map((s) => ({ ...s, cards: [...s.cards] }));
+    const picks: Array<{ sectionTitle: string; card: MobileSpotlightCardData }> = [];
+
+    for (let i = cloned.length - 1; i >= 1 && picks.length < 2; i--) {
+      const sh = cloned[i];
+      if (!sh || sh.id.includes('artist')) continue;
+      if (sh.cards.length >= 5) {
+        const picked = sh.cards.shift();
+        if (picked) {
+          picks.unshift({ sectionTitle: 'Especialmente para ti', card: picked });
+        }
+      } else if (sh.cards.length >= 1 && sh.cards.length <= 2) {
+        const picked = sh.cards[0];
+        cloned.splice(i, 1);
+        if (picked) {
+          picks.unshift({ sectionTitle: 'Especialmente para ti', card: picked });
+        }
+      }
+    }
+
+    return { visibleMobileShelves: cloned, mobileSpotlightItems: picks };
+  }, [shelves]);
 
   const [, setRecentPlTick] = useState(0);
   useEffect(() => {
@@ -997,7 +1023,7 @@ export const MobileLayout: React.FC = () => {
 
                 {/* Shelves: Direct seamless flow beneath shortcuts (1:1 with Screenshot 1) */}
                 <div className="space-y-7 px-4">
-                  {shelves
+                  {visibleMobileShelves
                     .filter((shelf) => shelf.cards.length > 0)
                     .map((shelf) => {
                     return (
@@ -1084,6 +1110,36 @@ export const MobileLayout: React.FC = () => {
                           ))}
                         </div>
                       </div>
+                    );
+                  })}
+
+                  {/* Bottom Mobile "Especialmente para ti" horizontal preview cards */}
+                  {mobileSpotlightItems.map(({ sectionTitle, card }) => {
+                    const isCardPlaying =
+                      isPlaying &&
+                      Boolean(card.id && card.id.trim()) &&
+                      (currentTrack as any)?.playlistId === card.id;
+                    return (
+                      <MobileSpotlightCard
+                        key={`mobile-spot-${card.id}`}
+                        sectionTitle={sectionTitle}
+                        card={card}
+                        playing={isCardPlaying}
+                        onOpen={() => handleSelectPlaylistById(card.id, card.title, card.image)}
+                        onMoreOptions={(pl) => setPlaylistMenuTarget(pl)}
+                        onPlay={(featuredTrack, cardTracks) => {
+                          if (isCardPlaying) {
+                            usePlayerStore.getState().togglePlay();
+                            return;
+                          }
+                          if (featuredTrack && cardTracks && cardTracks.length > 0) {
+                            const queueWithContext = cardTracks.map((t) => ({ ...t, playlistId: card.id }));
+                            usePlayerStore.getState().playTrack({ ...featuredTrack, playlistId: card.id }, queueWithContext, card.id);
+                            return;
+                          }
+                          handleSelectPlaylistById(card.id, card.title, card.image);
+                        }}
+                      />
                     );
                   })}
                 </div>
