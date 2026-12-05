@@ -62,7 +62,18 @@ import { PlaylistEditScreen } from './PlaylistEditScreen';
 import { confirmDialog } from '../common/ConfirmDialog';
 import { openPlaylistVersions } from '../common/PlaylistVersionsDialog';
 import { AddedByAvatar, SharedMembersRow, useSharedCode, useSharedMembers } from '../common/SharedPlaylistBits';
-import { createPlaylistShareLink, shareAsCollaborative } from '../../services/sharedPlaylists';
+import { CollaborativePlaylistControl } from '../common/CollaborativePlaylistControl';
+import {
+  closeCollaborativeAccess,
+  createPlaylistShareLink,
+  inviteLink,
+  isSharedPlaylistCreator,
+  leaveSharedPlaylist,
+  shareAsCollaborative,
+} from '../../services/sharedPlaylists';
+import { PinIcon } from '../icons/SpotifyIcons';
+import { togglePlaylistPin } from '../../utils/playlistPin';
+import { shrinkImageFileToDataUrl } from '../../utils/imageUpload';
 import { isNotInterested, markNotInterested, undoNotInterested } from '../../utils/notInterested';
 import { useLabsStore, isTrackDisliked } from '../../services/labsService';
 import { showGlobalToast } from '../../utils/globalToast';
@@ -192,6 +203,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   const [artistPlaylists, setArtistPlaylists] = useState<ArtistPlaylistItem[]>([]);
   const [artistBio, setArtistBio] = useState<string | null>(null);
   const [showAllArtistTracks, setShowAllArtistTracks] = useState(false);
+  const editCoverInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setShowAllArtistTracks(false);
@@ -1960,6 +1972,10 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             <ShareNativeIcon size={20} className="text-white/80 hover:text-white" />
           </button>
 
+          {(isOwnPlaylist || sharedCode) && canAddTracksToThisList && !isLikedPlaylist && !isArtist && !isAlbum && !isFolder && (
+            <CollaborativePlaylistControl playlist={activePlaylist} sharedCode={sharedCode} compact />
+          )}
+
           {/* Download button (compact beside share) */}
           {!isArtist && (
             <button
@@ -2838,6 +2854,25 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     }}
                   />
 
+                  {!isAlbum && !isFolder && cleanId !== 'liked-songs' && cleanId !== 'collection:tracks' && (
+                    <SheetItem
+                      icon={
+                        <PinIcon
+                          size={20}
+                          className={(activePlaylist as any)?.is_pinned ? 'text-[#1ed760]' : 'text-white'}
+                        />
+                      }
+                      label={(activePlaylist as any)?.is_pinned ? 'Desfijar de tu biblioteca' : 'Fijar en tu biblioteca'}
+                      onClick={() => {
+                        const nextPinned = togglePlaylistPin(activePlaylist.id);
+                        setActivePlaylist((prev) => ({ ...prev, is_pinned: nextPinned } as any));
+                        setIsOptionsOpen(false);
+                        setToastMessage(nextPinned ? 'Fijada en tu biblioteca' : 'Desfijada de tu biblioteca');
+                        setTimeout(() => setToastMessage(null), 2500);
+                      }}
+                    />
+                  )}
+
                   {(isSavedInLibrary || isOwnPlaylist) && !isAlbum && !isFolder && cleanId !== 'liked-songs' && cleanId !== 'collection:tracks' && (
                     <SheetItem
                       icon={<EditNativeIcon size={20} className="text-white" />}
@@ -2886,40 +2921,57 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     }}
                   />
 
-                  {isOwnPlaylist && canAddTracksToThisList && !isLikedPlaylist && (
-                    <SheetItem
-                      icon={
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <circle cx="9" cy="8" r="3.5" />
-                          <path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" />
-                          <path d="M19 8v6M16 11h6" />
-                        </svg>
-                      }
-                      label={sharedCode ? 'Invitar a más personas' : 'Invitar a colaborar'}
-                      sublabel={sharedCode ? 'Comparte el enlace de esta playlist colaborativa' : 'Tus amigos podrán añadir y quitar canciones'}
-                      onClick={async () => {
-                        setIsOptionsOpen(false);
-                        const link = await shareAsCollaborative(activePlaylist.id).catch(() => null);
-                        if (!link) {
-                          showGlobalToast('No se ha podido crear la invitación');
-                          return;
+                  {(isOwnPlaylist || sharedCode) && canAddTracksToThisList && !isLikedPlaylist && (
+                    <>
+                      <SheetItem
+                        icon={
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="9" cy="8" r="3.5" />
+                            <path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" />
+                            <path d="M19 8v6M16 11h6" />
+                          </svg>
                         }
-                        try {
-                          if (navigator.share) {
-                            await navigator.share({ title: activePlaylist.name || playlist.name, text: `Añade canciones a «${activePlaylist.name || playlist.name}» conmigo`, url: link });
+                        label={sharedCode ? 'Copiar enlace de invitación' : 'Invitar a colaborar'}
+                        sublabel={sharedCode ? 'Comparte el enlace de esta playlist colaborativa' : 'Tus amigos podrán añadir y quitar canciones'}
+                        onClick={async () => {
+                          setIsOptionsOpen(false);
+                          const link = sharedCode ? inviteLink(sharedCode) : await shareAsCollaborative(activePlaylist.id).catch(() => null);
+                          if (!link) {
+                            showGlobalToast('No se ha podido crear la invitación');
                             return;
                           }
-                        } catch {
-                          return; // share sheet closed
-                        }
-                        try {
-                          await navigator.clipboard.writeText(link);
-                          showGlobalToast('Enlace de invitación copiado');
-                        } catch {
-                          showGlobalToast(link);
-                        }
-                      }}
-                    />
+                          try {
+                            await navigator.clipboard.writeText(link);
+                            showGlobalToast('Enlace de invitación copiado');
+                          } catch {
+                            showGlobalToast(link);
+                          }
+                        }}
+                      />
+
+                      {sharedCode && (
+                        <SheetItem
+                          danger
+                          icon={
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M18 6 6 18M6 6l12 12" />
+                            </svg>
+                          }
+                          label={isSharedPlaylistCreator(sharedCode, activePlaylist) ? 'Cerrar colaboración' : 'Salir de esta playlist colaborativa'}
+                          sublabel={isSharedPlaylistCreator(sharedCode, activePlaylist) ? 'Quitar el acceso al resto de personas' : undefined}
+                          onClick={async () => {
+                            setIsOptionsOpen(false);
+                            if (isSharedPlaylistCreator(sharedCode, activePlaylist)) {
+                              const closed = await closeCollaborativeAccess(activePlaylist.id);
+                              showGlobalToast(closed ? 'Colaboración cerrada · Acceso quitado al resto' : 'No se pudo cerrar');
+                            } else {
+                              leaveSharedPlaylist(activePlaylist.id);
+                              showGlobalToast('Has salido de la playlist colaborativa');
+                            }
+                          }}
+                        />
+                      )}
+                    </>
                   )}
 
                   {canAddTracksToThisList && !isLikedPlaylist && (
@@ -3282,19 +3334,62 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           >
             <h3 className="text-lg font-bold text-white text-center">Editar información</h3>
 
-            {/* Cover image preview & URL */}
-            <div className="flex flex-col items-center gap-2">
-              <img
-                src={editCover || activePlaylist.images?.[0]?.url || 'https://misc.scdn.co/liked-songs/liked-songs-640.jpg'}
-                alt="Carátula"
-                onError={handleImageError}
-                className="w-28 h-28 rounded-lg object-cover shadow-lg border border-white/10 bg-[#181818]"
+            {/* Cover image preview, upload & URL */}
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => editCoverInputRef.current?.click()}
+                className="relative w-28 h-28 rounded-lg overflow-hidden shadow-lg border border-white/10 bg-[#181818] group cursor-pointer"
+                title="Elegir foto del dispositivo"
+              >
+                <img
+                  src={editCover || activePlaylist.images?.[0]?.url || 'https://misc.scdn.co/liked-songs/liked-songs-640.jpg'}
+                  alt="Carátula"
+                  onError={handleImageError}
+                  className="w-full h-full object-cover"
+                />
+                <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[11px] font-bold text-white">
+                  Subir foto
+                </span>
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => editCoverInputRef.current?.click()}
+                  className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-bold text-white transition-all cursor-pointer"
+                >
+                  Subir foto del dispositivo
+                </button>
+                {editCover && (
+                  <button
+                    type="button"
+                    onClick={() => setEditCover('')}
+                    className="px-2.5 py-1.5 rounded-full text-xs font-semibold text-[#b3b3b3] hover:text-white cursor-pointer"
+                  >
+                    Quitar
+                  </button>
+                )}
+              </div>
+              <input
+                ref={editCoverInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const dataUrl = await shrinkImageFileToDataUrl(file);
+                    setEditCover(dataUrl);
+                  } catch {}
+                }}
               />
               <input
                 type="text"
-                value={editCover}
+                value={editCover.startsWith('data:') ? '' : editCover}
                 onChange={(e) => setEditCover(e.target.value)}
-                placeholder="URL de imagen de portada..."
+                placeholder="O pega URL de imagen de portada..."
                 className="w-full text-xs bg-[#181818] border border-white/15 focus:border-[#1ed760] rounded-lg p-2.5 text-white placeholder:text-[#888] outline-none"
               />
             </div>

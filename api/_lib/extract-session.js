@@ -947,9 +947,16 @@ export async function extractSpotifySession(spDcCookie) {
 
   for (let sIdx = 0; sIdx < rawSections.length; sIdx++) {
     const sec = rawSections[sIdx];
-    const secTitle = sec.data?.title?.transformedLabel || sec.data?.title?.text;
+    const rawSecTitle = sec.data?.title?.transformedLabel || sec.data?.title?.text;
     const secItems = sec.sectionItems?.items || [];
-    if (!secTitle || secItems.length === 0) continue;
+    if (!rawSecTitle || secItems.length === 0) continue;
+
+    let secTitle = rawSecTitle;
+    if (/^(?:¡\s*)?(?:new\s+music\s+friday(?:\s+espa[nñ]a)?|music\s*(?:de|of|for)?\s*friday|friday(?:\s+music|\s+releases|\s+new\s+music)?|hoy\s+es\s+viernes\s+de\s+novedades|novedades\s+(?:de|del)\s+viernes(?:\s+espa[nñ]a)?|m[uú]sica\s+de\s+viernes)(?:\s*!)?$/i.test(secTitle.trim())) {
+      const weekdaysEs = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+      const dayIdx = new Date().getDay();
+      secTitle = dayIdx === 5 ? '¡Hoy es viernes de novedades!' : `Novedades para este ${weekdaysEs[dayIdx]}`;
+    }
 
     const lower = secTitle.toLowerCase();
     if (

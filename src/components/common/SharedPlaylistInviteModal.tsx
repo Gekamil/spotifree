@@ -249,6 +249,34 @@ export const SharedPlaylistInviteModal: React.FC = () => {
                     ? ` • ${preview.memberCount} participantes`
                     : ''}
                 </p>
+                {preview.kind === 'collab' && Array.isArray(preview.members) && preview.members.length > 0 && (
+                  <div className="flex items-center gap-2 mt-2">
+                    <div className="flex -space-x-1.5">
+                      {preview.members.slice(0, 6).map((m) =>
+                        m.avatar ? (
+                          <img
+                            key={m.id}
+                            src={m.avatar}
+                            alt={m.name}
+                            title={m.name}
+                            className="w-6 h-6 rounded-full object-cover ring-2 ring-[#242424] bg-[#333]"
+                          />
+                        ) : (
+                          <span
+                            key={m.id}
+                            title={m.name}
+                            className="w-6 h-6 rounded-full bg-[#535353] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#242424]"
+                          >
+                            {(m.name || '?').trim().charAt(0).toUpperCase() || '?'}
+                          </span>
+                        )
+                      )}
+                    </div>
+                    <span className="text-[11px] text-[#a7a7a7] truncate">
+                      {preview.members.map((m) => m.name).slice(0, 3).join(', ')}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

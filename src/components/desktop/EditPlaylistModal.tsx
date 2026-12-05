@@ -2,34 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useUIStore } from '../../store/useUIStore';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../../utils/playlistCover';
-
-/** A chosen photo, made small (square 500 px JPEG) so it never fills the browser's storage */
-function shrinkImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const S = 500;
-        const c = document.createElement('canvas');
-        c.width = c.height = S;
-        const ctx = c.getContext('2d')!;
-        const s = Math.min(img.naturalWidth, img.naturalHeight);
-        ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, S, S);
-        resolve(c.toDataURL('image/jpeg', 0.85));
-      } catch (e) {
-        reject(e);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('image'));
-    };
-    img.src = url;
-  });
-}
+import { shrinkImageFileToDataUrl } from '../../utils/imageUpload';
 
 /** "Editar información" of a playlist (desktop), Spotify style */
 export const EditPlaylistModal: React.FC = () => {
@@ -78,7 +51,7 @@ export const EditPlaylistModal: React.FC = () => {
     e.target.value = '';
     if (!file) return;
     try {
-      setCoverUrl(await shrinkImage(file));
+      setCoverUrl(await shrinkImageFileToDataUrl(file));
     } catch {}
   };
 
@@ -197,8 +170,19 @@ export const EditPlaylistModal: React.FC = () => {
                 maxLength={300}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Añade una descripción opcional"
-                rows={4}
+                rows={3}
                 className="w-full bg-transparent text-white text-xs outline-none placeholder-[#727272] resize-none flex-1 mt-0.5"
+              />
+            </div>
+
+            <div className="bg-[#3e3e3e] border border-transparent focus-within:border-[#727272] focus-within:bg-[#333] rounded-[4px] px-3 pt-1.5 pb-2 transition-colors mt-3">
+              <label className="block text-[11px] font-bold text-[#b3b3b3]">URL de carátula (o haz clic en la foto para subir archivo)</label>
+              <input
+                type="text"
+                value={coverUrl.startsWith('data:') ? '' : coverUrl}
+                onChange={(e) => setCoverUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full bg-transparent text-white text-xs outline-none placeholder-[#727272] mt-0.5"
               />
             </div>
           </div>

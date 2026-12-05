@@ -28,7 +28,7 @@ export function useSharedMembers(code: string | undefined): Record<string, Share
   return getSharedMembers(code);
 }
 
-function Avatar({ name, url, size }: { name: string; url?: string; size: number }) {
+export function MemberAvatar({ name, url, size }: { name: string; url?: string; size: number }) {
   const initial = (name || '?').trim().charAt(0).toUpperCase() || '?';
   return url ? (
     <img src={url} alt={name} title={name} className="rounded-full object-cover bg-[#333] shrink-0" style={{ width: size, height: size }} />
@@ -52,7 +52,7 @@ export function SharedMembersRow({ code }: { code: string }) {
       <div className="flex -space-x-1.5">
         {members.slice(0, 5).map((m, i) => (
           <span key={i} className="ring-2 ring-[#121212] rounded-full">
-            <Avatar name={m.name} url={m.avatar} size={20} />
+            <MemberAvatar name={m.name} url={m.avatar} size={22} />
           </span>
         ))}
       </div>
@@ -68,5 +68,5 @@ export function AddedByAvatar({ members, track, size = 14 }: { members: Record<s
   const by = track?.added_by;
   if (!by?.id) return null;
   const m = members[by.id];
-  return <Avatar name={m?.name || by.name || ''} url={m?.avatar} size={size} />;
+  return <MemberAvatar name={m?.name || by.name || ''} url={m?.avatar} size={size} />;
 }

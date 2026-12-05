@@ -18,6 +18,7 @@ import { useSpotifyDataStore } from '../store/useSpotifyDataStore';
 import type { Playlist, Track } from '../types/spotify';
 import { mergeSharedTracks, MAX_SHARED_TRACKS } from './sharedPlaylistMerge';
 import { getPublicAppOrigin, buildPlaylistShareUrl, cleanPlaylistShareId } from '../utils/shareLinks';
+import { showGlobalToast } from '../utils/globalToast';
 
 export interface SharedMember {
   name: string;
@@ -25,7 +26,7 @@ export interface SharedMember {
   joinedAt: number;
 }
 interface SharedDoc {
-  kind: 'playlist' | 'snapshot';
+  kind: 'playlist' | 'snapshot' | 'closed';
   name: string;
   description?: string;
   image?: string;
@@ -36,6 +37,7 @@ interface SharedDoc {
   updatedAt: number;
   updatedBy: string;
   sourcePlaylistId?: string;
+  collaborativeClosed?: boolean;
 }
 
 export interface SharedPlaylistPreview {
@@ -47,6 +49,7 @@ export interface SharedPlaylistPreview {
   ownerId: string;
   ownerName: string;
   memberCount: number;
+  members?: Array<{ id: string; name: string; avatar?: string }>;
   tracks: Track[];
   collaborative: boolean;
   localId: string | null;
@@ -75,13 +78,17 @@ export function myMemberId(): string {
 function myMember(): SharedMember {
   const u: any = useSpotifyDataStore.getState().user;
   let avatar: string | undefined;
+  let displayName = u?.display_name || '';
   try {
+    const rawCloud = localStorage.getItem('spotifree_current_cloud_account');
+    const cloud = rawCloud ? JSON.parse(rawCloud) : null;
+    if (!displayName && cloud?.displayName) displayName = cloud.displayName;
     const raw = localStorage.getItem(`spotifree_custom_profile_${u?.id || 'default'}`) || localStorage.getItem('spotifree_custom_profile');
     const custom = raw ? JSON.parse(raw)?.avatarUrl : '';
-    const url = custom || u?.images?.[0]?.url || '';
+    const url = custom || cloud?.avatarUrl || cloud?.photoURL || u?.images?.[0]?.url || '';
     if (/^https?:\/\//.test(url) || (url.startsWith('data:image') && url.length < 60000)) avatar = url;
   } catch {}
-  return { name: (u?.display_name || 'Invitado').slice(0, 60), ...(avatar ? { avatar } : {}), joinedAt: Date.now() };
+  return { name: (displayName || 'Invitado').slice(0, 60), ...(avatar ? { avatar } : {}), joinedAt: Date.now() };
 }
 
 const slim = (t: any, fallbackBy?: { id: string; name: string }): Track => {
@@ -110,12 +117,25 @@ export const sharedSnapshotLink = (playlistId: string, shareCode: string) =>
 const subs = new Map<string, Unsubscribe>(); // code -> unsubscribe
 const lastSeen = new Map<string, Track[]>(); // code -> songs as last synced (base of the merge)
 const members = new Map<string, Record<string, SharedMember>>();
+const docOwners = new Map<string, string>();
 let applyingRemote = false;
 const pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** Members of a shared playlist (avatars in the header and rows) */
 export function getSharedMembers(code: string | undefined | null): Record<string, SharedMember> {
   return (code && members.get(code)) || {};
+}
+
+export function getSharedPlaylistOwnerId(code: string | undefined | null): string | null {
+  return (code && docOwners.get(code)) || null;
+}
+
+export function isSharedPlaylistCreator(code: string | undefined | null, playlist?: { owner?: { id?: string } } | null): boolean {
+  const me = myMemberId();
+  const knownOwner = code ? docOwners.get(code) : undefined;
+  if (knownOwner) return knownOwner === me;
+  if (playlist?.owner?.id) return playlist.owner.id === me || playlist.owner.id === 'user';
+  return true;
 }
 
 function localIdFor(code: string): string | null {
@@ -156,7 +176,36 @@ function applyToLocal(code: string, tracks: Track[], name: string) {
   }
 }
 
+function handleRemoteClosed(code: string, data: SharedDoc) {
+  const unsub = subs.get(code);
+  unsub?.();
+  subs.delete(code);
+  lastSeen.delete(code);
+  members.delete(code);
+  docOwners.delete(code);
+  pending.delete(code);
+
+  const localId = localIdFor(code);
+  const st = useSpotifyDataStore.getState();
+  if (localId) {
+    const me = myMemberId();
+    if (data.ownerId && data.ownerId !== me && localId.startsWith(`shared-${code}`)) {
+      // Collaborators lose access to the joined collaborative playlist when the creator closes it
+      st.deletePlaylist(localId);
+      showGlobalToast(`El creador cerró la colaboración en «${data.name || 'Playlist'}»`);
+    } else {
+      st.updatePlaylist(localId, { shared_id: undefined, collaborative: false } as any);
+    }
+  }
+  window.dispatchEvent(new CustomEvent('spotifree:shared-playlist', { detail: { code, closed: true } }));
+}
+
 function applyRemote(code: string, data: SharedDoc) {
+  if (data.ownerId) docOwners.set(code, data.ownerId);
+  if (data.kind === 'closed' || data.collaborativeClosed) {
+    handleRemoteClosed(code, data);
+    return;
+  }
   members.set(code, data.members || {});
   // repaint avatars / "who added it" even when the songs are the same
   window.dispatchEvent(new CustomEvent('spotifree:shared-playlist', { detail: { code } }));
@@ -173,7 +222,7 @@ function subscribe(code: string) {
     (snap) => {
       if (!snap.exists() || snap.metadata.hasPendingWrites) return;
       const data = snap.data() as SharedDoc;
-      if (data?.kind !== 'playlist') return;
+      if (data?.kind !== 'playlist' && data?.kind !== 'closed' && !data?.collaborativeClosed) return;
       applyRemote(code, data);
     },
     (err) => console.warn('[SharedPlaylists] subscription error', err)
@@ -288,8 +337,15 @@ export async function shareAsCollaborative(playlistId: string): Promise<string |
   await setDoc(doc(db, COLLECTION, code), data);
   lastSeen.set(code, tracks);
   members.set(code, data.members);
-  st.updatePlaylist(playlistId, { shared_id: code, collaborative: true, tracks: { total: tracks.length, items: tracks } } as any);
+  docOwners.set(code, me);
+  st.updatePlaylist(playlistId, {
+    shared_id: code,
+    collaborative: true,
+    owner: { id: me, display_name: member.name },
+    tracks: { total: tracks.length, items: tracks },
+  } as any);
   subscribe(code);
+  window.dispatchEvent(new CustomEvent('spotifree:shared-playlist', { detail: { code } }));
   return inviteLink(code);
 }
 
@@ -300,10 +356,16 @@ export async function previewSharedPlaylist(code: string): Promise<SharedPlaylis
     const snap = await getDoc(doc(db, COLLECTION, code));
     if (!snap.exists()) return null;
     const data = snap.data() as SharedDoc;
+    if (data.kind === 'closed' || data.collaborativeClosed) return null;
     if (data.kind !== 'playlist' && data.kind !== 'snapshot') return null;
+    if (data.ownerId) docOwners.set(code, data.ownerId);
     const isCollab = data.kind === 'playlist';
     const existingLocal = isCollab ? localIdFor(code) : null;
-    const memberCount = data.members && typeof data.members === 'object' ? Object.keys(data.members).length : 1;
+    const membersObj = data.members && typeof data.members === 'object' ? data.members : {};
+    const membersList = Object.entries(membersObj)
+      .map(([id, m]) => ({ id, name: m?.name || 'Usuario', ...(m?.avatar ? { avatar: m.avatar } : {}), joinedAt: m?.joinedAt || 0 }))
+      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .map(({ id, name, avatar }) => ({ id, name, ...(avatar ? { avatar } : {}) }));
     return {
       code,
       kind: isCollab ? 'collab' : 'snapshot',
@@ -312,7 +374,8 @@ export async function previewSharedPlaylist(code: string): Promise<SharedPlaylis
       image: data.image || '',
       ownerId: data.ownerId || 'spotifree',
       ownerName: data.ownerName || 'Usuario',
-      memberCount: Math.max(1, memberCount),
+      memberCount: Math.max(1, membersList.length),
+      members: membersList,
       tracks: Array.isArray(data.tracks) ? data.tracks : [],
       collaborative: isCollab,
       localId: existingLocal,
@@ -398,27 +461,36 @@ export async function createPlaylistShareLink(playlistId: string): Promise<strin
 /** Opens an invitation: joins the playlist or imports the snapshot and adds it to the library. Returns its local id. */
 export async function joinSharedPlaylist(code: string): Promise<string | null> {
   if (!isFirebaseConfigured() || !db || !/^(PL|SP)[A-Z0-9]{4,20}$/.test(code)) return null;
-  const isCollab = code.startsWith('PL');
-  const existing = isCollab ? localIdFor(code) : null;
-  if (existing) return existing;
   const ref = doc(db, COLLECTION, code);
   const snap = await getDoc(ref);
   if (!snap.exists()) return null;
   const data = snap.data() as SharedDoc;
+  if (data.kind === 'closed' || data.collaborativeClosed) return null;
   if (data.kind !== 'playlist' && data.kind !== 'snapshot') return null;
   const collabMode = data.kind === 'playlist';
   const me = myMemberId();
-  if (collabMode && !data.members?.[me]) {
-    await runTransaction(db, async (tx) => {
-      const s = await tx.get(ref);
-      if (!s.exists()) return;
-      tx.update(ref, { [`members.${me}`]: myMember(), updatedAt: Date.now(), updatedBy: me });
-    }).catch(() => {});
+  const meInfo = myMember();
+  if (data.ownerId) docOwners.set(code, data.ownerId);
+
+  if (collabMode) {
+    const existingMember = data.members?.[me];
+    const needsProfileUpdate =
+      !existingMember || existingMember.name !== meInfo.name || existingMember.avatar !== meInfo.avatar;
+    if (needsProfileUpdate) {
+      await runTransaction(db, async (tx) => {
+        const s = await tx.get(ref);
+        if (!s.exists()) return;
+        const cur = s.data() as SharedDoc;
+        if (cur.kind === 'closed' || cur.collaborativeClosed) return;
+        tx.update(ref, { [`members.${me}`]: meInfo, updatedAt: Date.now(), updatedBy: me });
+      }).catch(() => {});
+    }
   }
-  const localId = collabMode ? `shared-${code}` : `shared-copy-${code}`;
+
+  const localId = collabMode ? (localIdFor(code) || `shared-${code}`) : `shared-copy-${code}`;
   if (collabMode) {
     lastSeen.set(code, data.tracks || []);
-    members.set(code, { ...(data.members || {}), [me]: myMember() });
+    members.set(code, { ...(data.members || {}), [me]: meInfo });
   }
   useSpotifyDataStore.getState().addCustomPlaylist({
     id: localId,
@@ -430,9 +502,13 @@ export async function joinSharedPlaylist(code: string): Promise<string | null> {
     owner: { id: data.ownerId, display_name: data.ownerName },
     tracks: { total: (data.tracks || []).length, items: data.tracks || [] },
     is_custom: true,
+    is_saved_in_library: true,
     ...(collabMode ? { shared_id: code, collaborative: true } : {}),
   } as any);
-  if (collabMode) subscribe(code);
+  if (collabMode) {
+    subscribe(code);
+    window.dispatchEvent(new CustomEvent('spotifree:shared-playlist', { detail: { code } }));
+  }
   try {
     const { syncSpotifreeAccount } = await import('./spotifreeAuth');
     const st = useSpotifyDataStore.getState();
@@ -441,13 +517,68 @@ export async function joinSharedPlaylist(code: string): Promise<string | null> {
   return localId;
 }
 
+/**
+ * Creator-only: closes collaborative access for this playlist, revoking remote access
+ * for all collaborators while keeping the creator's playlist intact as a private list.
+ */
+export async function closeCollaborativeAccess(playlistId: string): Promise<boolean> {
+  const st = useSpotifyDataStore.getState();
+  const p: any = st.playlistDetailsCache[playlistId] || st.playlists.find((x) => x.id === playlistId);
+  const code = p?.shared_id ? String(p.shared_id) : '';
+  if (!code) return false;
+  if (!isSharedPlaylistCreator(code, p)) return false;
+
+  const me = myMemberId();
+  const meInfo = myMember();
+  if (isFirebaseConfigured() && db) {
+    try {
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db!, COLLECTION, code);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        const cur = snap.data() as SharedDoc;
+        if (cur.ownerId && cur.ownerId !== me) return;
+        tx.update(ref, {
+          kind: 'closed',
+          collaborativeClosed: true,
+          members: { [me]: meInfo },
+          updatedAt: Date.now(),
+          updatedBy: me,
+        });
+      });
+    } catch (err) {
+      console.warn('[SharedPlaylists] could not close collaborative session:', err);
+    }
+  }
+
+  const unsub = subs.get(code);
+  unsub?.();
+  subs.delete(code);
+  lastSeen.delete(code);
+  members.delete(code);
+  docOwners.delete(code);
+  pending.delete(code);
+  st.updatePlaylist(playlistId, { shared_id: undefined, collaborative: false } as any);
+  window.dispatchEvent(new CustomEvent('spotifree:shared-playlist', { detail: { code, closed: true } }));
+  return true;
+}
+
 /** Stops sharing from this device (leaves the playlist as a normal one here) */
 export function leaveSharedPlaylist(playlistId: string) {
   const st = useSpotifyDataStore.getState();
   const p: any = st.playlists.find((x) => x.id === playlistId);
   if (!p?.shared_id) return;
-  const unsub = subs.get(p.shared_id);
+  const code = String(p.shared_id);
+  const unsub = subs.get(code);
   unsub?.();
-  subs.delete(p.shared_id);
-  st.updatePlaylist(playlistId, { shared_id: undefined, collaborative: false } as any);
+  subs.delete(code);
+  lastSeen.delete(code);
+  members.delete(code);
+  docOwners.delete(code);
+  if (playlistId.startsWith(`shared-${code}`)) {
+    st.deletePlaylist(playlistId);
+  } else {
+    st.updatePlaylist(playlistId, { shared_id: undefined, collaborative: false } as any);
+  }
+  window.dispatchEvent(new CustomEvent('spotifree:shared-playlist', { detail: { code } }));
 }

@@ -89,6 +89,7 @@ import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../..
 import { deduplicateTracks } from '../../utils/trackDeduplication';
 import { PLAYLIST_SORTS, loadPlaylistSort, savePlaylistSort, sortPlaylistTracks, type PlaylistSortKey } from '../mobile/PlaylistTools';
 import { AddedByAvatar, SharedMembersRow, useSharedCode, useSharedMembers } from '../common/SharedPlaylistBits';
+import { CollaborativePlaylistControl } from '../common/CollaborativePlaylistControl';
 import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { ArtistTourSection } from '../common/ArtistTourSection';
 
@@ -2511,6 +2512,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 <path d="M12 6.05a1 1 0 0 1 1 1v7.486l1.793-1.793a1 1 0 1 1 1.414 1.414L12 18.364l-4.207-4.207a1 1 0 1 1 1.414-1.414L11 14.536V7.05a1 1 0 0 1 1-1" />
               </svg>
             </button>
+
+            {/* Collaborative Playlist Control (activar / copiar invitación / cerrar acceso si eres creador) */}
+            {!isLikedPlaylist && !isArtist && !isAlbum && !isFolder && (canManagePlaylist || sharedCode) && (
+              <CollaborativePlaylistControl playlist={dynamicPlaylist} sharedCode={sharedCode} />
+            )}
 
             {/* More options (...) */}
             <button

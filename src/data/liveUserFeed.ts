@@ -22,7 +22,7 @@ export interface FeedShelf {
 export const liveUserFeed: FeedShelf[] = [
   {
     id: 'shelf-novedades',
-    title: '¡Hoy es viernes de novedades!',
+    title: 'Novedades de la semana',
     hasSeeAll: true,
     cards: [
       {

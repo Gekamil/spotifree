@@ -11,6 +11,7 @@ export interface SharedPlaylistPreviewData {
   ownerId: string;
   ownerName: string;
   memberCount: number;
+  members?: Array<{ id: string; name: string; avatar?: string }>;
   tracks: Track[];
   collaborative: boolean;
   alreadyInLibrary: boolean;

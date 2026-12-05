@@ -1,12 +1,14 @@
 const STORAGE_PREFIX = 'spotifree_recent_playlists_ts';
+const PLAY_COUNTS_PREFIX = 'spotifree_playlist_play_counts';
 export const RECENT_PLAYLISTS_UPDATED_EVENT = 'spotifree_recent_playlists_updated';
+export const PLAYLIST_PLAYS_UPDATED_EVENT = 'spotifree_playlist_plays_updated';
 
-function getStorageKey(): string {
+function getStorageKey(prefix = STORAGE_PREFIX): string {
   try {
     const uid = window.localStorage.getItem('spotifree_active_user_id') || 'active';
-    return `${STORAGE_PREFIX}_${uid}`;
+    return `${prefix}_${uid}`;
   } catch {
-    return `${STORAGE_PREFIX}_active`;
+    return `${prefix}_active`;
   }
 }
 
@@ -83,4 +85,40 @@ export function sortPlaylistsByRecentUsage<T extends { id: string; uri?: string 
       return a.idx - b.idx;
     })
     .map((x) => x.item);
+}
+
+export function getPlaylistPlayCounts(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(getStorageKey(PLAY_COUNTS_PREFIX));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Increments direct play count for a playlist/context so "most listened" home shortcuts stay live. */
+export function recordPlaylistPlayCount(playlistId?: string | null, amount = 1): void {
+  const cleanId = cleanRecentPlaylistKey(playlistId);
+  if (!cleanId || typeof window === 'undefined') return;
+  try {
+    const counts = getPlaylistPlayCounts();
+    counts[cleanId] = Math.max(0, Number(counts[cleanId] || 0)) + amount;
+    if (playlistId && playlistId !== cleanId) {
+      counts[playlistId] = Math.max(0, Number(counts[playlistId] || 0)) + amount;
+    }
+    const entries = Object.entries(counts);
+    if (entries.length > 250) {
+      entries.sort((a, b) => Number(b[1]) - Number(a[1]));
+      window.localStorage.setItem(
+        getStorageKey(PLAY_COUNTS_PREFIX),
+        JSON.stringify(Object.fromEntries(entries.slice(0, 250)))
+      );
+    } else {
+      window.localStorage.setItem(getStorageKey(PLAY_COUNTS_PREFIX), JSON.stringify(counts));
+    }
+    window.dispatchEvent(new CustomEvent(PLAYLIST_PLAYS_UPDATED_EVENT, { detail: { id: cleanId } }));
+  } catch {}
 }

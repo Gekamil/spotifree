@@ -1,4 +1,5 @@
 import { useSpotifyDataStore, buildDynamicShelves, deduplicateUserPlaylists } from '../store/useSpotifyDataStore';
+import { normalizeHomeShelvesTitles } from '../utils/dynamicShelfTitle';
 import { usePlayerStore } from '../store/usePlayerStore';
 import type { Playlist, UserProfile, Track, SpotifyImage } from '../types/spotify';
 
@@ -101,7 +102,7 @@ export async function syncChromeSession(): Promise<boolean> {
   const msg =
     session.featuredMessage ||
     (new Date().getDay() === 5 ? '¡Hoy es viernes de novedades!' : 'Novedades populares');
-  const shelves = (session.shelves && session.shelves.length > 0)
+  const rawShelves = (session.shelves && session.shelves.length > 0)
     ? session.shelves
     : buildDynamicShelves(
         userProfile,
@@ -112,6 +113,7 @@ export async function syncChromeSession(): Promise<boolean> {
         (session as any).topArtists || [],
         session.recentlyPlayed || []
       );
+  const shelves = normalizeHomeShelvesTitles(rawShelves);
 
   const quickAccess = (session.quickAccess && session.quickAccess.length > 0)
     ? session.quickAccess.map((q: any) => ({

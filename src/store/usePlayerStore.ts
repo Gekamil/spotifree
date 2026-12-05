@@ -16,7 +16,7 @@ import { isNotInterested, markNotInterested } from '../utils/notInterested';
 import { showGlobalToast } from '../utils/globalToast';
 import { useUIStore } from './useUIStore';
 import { useSpotifyDataStore } from './useSpotifyDataStore';
-import { recordRecentPlaylistUsage } from '../utils/recentPlaylists';
+import { recordRecentPlaylistUsage, recordPlaylistPlayCount } from '../utils/recentPlaylists';
 
 export function matchTrackId(a?: string | null, b?: string | null): boolean {
   if (!a || !b) return false;
@@ -630,6 +630,7 @@ const store = create<PlayerState>((set, get) => ({
     const resolvedContextId = contextId !== undefined ? contextId : (state.currentContextId || hydratedTrack.album?.id);
     if (resolvedContextId) {
       recordRecentPlaylistUsage(resolvedContextId);
+      recordPlaylistPlayCount(resolvedContextId);
     }
 
     set({

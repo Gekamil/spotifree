@@ -34,7 +34,13 @@ import { AIDJView } from '../dj/AIDJView';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
 import { InteractiveMusicWaves } from '../dj/InteractiveMusicWaves';
 import { useAIDJStore } from '../../services/aiDJService';
-import { recordRecentPlaylistUsage, RECENT_PLAYLISTS_UPDATED_EVENT, sortPlaylistsByRecentUsage } from '../../utils/recentPlaylists';
+import { recordRecentPlaylistUsage, RECENT_PLAYLISTS_UPDATED_EVENT, sortPlaylistsByRecentUsage, getPlaylistPlayCounts, getRecentPlaylistTimestamps, PLAYLIST_PLAYS_UPDATED_EVENT } from '../../utils/recentPlaylists';
+import { computeDynamicHomeShortcuts } from '../../utils/homeShortcuts';
+import { normalizeHomeShelvesTitles } from '../../utils/dynamicShelfTitle';
+import { togglePlaylistPin } from '../../utils/playlistPin';
+import { shrinkImageFileToDataUrl } from '../../utils/imageUpload';
+import { useStatsStore } from '../../store/useStatsStore';
+import { PinIcon } from '../icons/SpotifyIcons';
 import { aiDJVoiceService } from '../../services/aiDJVoiceService';
 import type { Playlist } from '../../types/spotify';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
@@ -116,6 +122,18 @@ export const MobileLayout: React.FC = () => {
   const djCardTouchRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastDJCardTapRef = useRef<number>(0);
   const mobileScrollRef = useRef<HTMLDivElement>(null);
+  const editTargetFileInputRef = useRef<HTMLInputElement>(null);
+  const totalTracksPlayed = useStatsStore((s) => s.totalTracksPlayed);
+  const [shortcutUsageVersion, setShortcutUsageVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setShortcutUsageVersion((v) => v + 1);
+    window.addEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, bump);
+    window.addEventListener(PLAYLIST_PLAYS_UPDATED_EVENT, bump);
+    return () => {
+      window.removeEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, bump);
+      window.removeEventListener(PLAYLIST_PLAYS_UPDATED_EVENT, bump);
+    };
+  }, []);
 
   // Android Hardware Back & Gesture Navigation Handler
   useEffect(() => {
@@ -460,23 +478,22 @@ export const MobileLayout: React.FC = () => {
     setMobileTab('playlist');
   };
 
-  // Quick Access Shortcuts matching user's active session (always up to 8 cards for 2x4 grid)
+  // Quick Access Shortcuts: dynamically ranked by most-listened playlists, recency, pins & library order
   const shortcuts = useMemo(() => {
     if (!isAuthenticated) return [];
-    if (quickAccessCards && quickAccessCards.length > 0) {
-      const filtered = quickAccessCards
-        .filter((c) => {
-          if (!c || !c.id || !c.name) return false;
-          const name = c.name.trim().toLowerCase();
-          if (name === '' || /^(lista sin t[íi]tulo|untitled playlist|untitled|sin t[íi]tulo)$/i.test(name)) return false;
-          if (name.startsWith('lista sin t')) return false;
-          return true;
-        })
-        .slice(0, 8);
-      if (filtered.length >= 4) return filtered;
-    }
-    // Fallback to user's playlists to ensure 2x4 grid is always populated
+    const statsState = useStatsStore.getState();
     const deletedIds = getDeletedPlaylistIds();
+    const list = computeDynamicHomeShortcuts({
+      playlists,
+      quickAccessCards,
+      deletedIds,
+      recentTimestamps: getRecentPlaylistTimestamps(),
+      playCounts: getPlaylistPlayCounts(),
+      trackStats: statsState.tracks,
+      artistStats: statsState.artists,
+      limit: 8,
+    });
+    if (list.length > 0) return list;
     return playlists
       .filter((p) => !deletedIds.has(p.id) && !p.id.includes('collection:tracks') && p.type !== 'folder')
       .slice(0, 8)
@@ -486,7 +503,7 @@ export const MobileLayout: React.FC = () => {
         image: getPlaylistCover(p),
         color: '#282828',
       }));
-  }, [quickAccessCards, playlists, isAuthenticated]);
+  }, [quickAccessCards, playlists, isAuthenticated, totalTracksPlayed, shortcutUsageVersion, autoCoverVersion]);
 
   // Comprehensive shelves: Editorial / New Releases / Mixes first, matching Spotify Real Home
   const shelves = useMemo(() => {
@@ -552,11 +569,11 @@ export const MobileLayout: React.FC = () => {
     }
 
     if (homeFilter === 'musica') {
-      return withoutShortcuts(dedupeHomeShelves(list.filter((s) => !s.title.toLowerCase().includes('noticias') && !s.title.toLowerCase().includes('podcast')) as any) as typeof list);
+      return normalizeHomeShelvesTitles(withoutShortcuts(dedupeHomeShelves(list.filter((s) => !s.title.toLowerCase().includes('noticias') && !s.title.toLowerCase().includes('podcast')) as any) as typeof list));
     }
 
     // No playlist twice on Home
-    return withoutShortcuts(dedupeHomeShelves(list as any) as typeof list);
+    return normalizeHomeShelvesTitles(withoutShortcuts(dedupeHomeShelves(list as any) as typeof list));
   }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, sfMixes, sfArtists, shortcuts, autoCoverVersion, isAuthenticated]);
 
   const { visibleMobileShelves, mobileSpotlightItems } = useMemo(() => {
@@ -1404,8 +1421,9 @@ export const MobileLayout: React.FC = () => {
                           <span className="font-bold text-white text-[13px] leading-tight truncate block">
                             Canciones que te gustan
                           </span>
-                          <span className="text-[11px] text-[#b3b3b3] mt-0.5 truncate block">
-                            Playlist • {playlists.find((p) => p.id === 'liked-songs')?.tracks?.total || getCustomLikedSongs().length || 0} canciones
+                          <span className="text-[11px] text-[#b3b3b3] mt-0.5 flex items-center gap-1 truncate">
+                            <PinIcon size={11} className="text-[#1ed760] shrink-0" />
+                            <span className="truncate">Playlist • {playlists.find((p) => p.id === 'liked-songs')?.tracks?.total || getCustomLikedSongs().length || 0} canciones</span>
                           </span>
                         </div>
                       </div>
@@ -1499,8 +1517,11 @@ export const MobileLayout: React.FC = () => {
                                 </button>
                               )}
                             </div>
-                            <span className="text-[11px] text-[#b3b3b3] mt-0.5 truncate block">
-                              {isArt ? 'Artista' : `Playlist • ${pl.owner?.display_name || user?.display_name || 'Spotify'}`}
+                            <span className="text-[11px] text-[#b3b3b3] mt-0.5 flex items-center gap-1 truncate">
+                              {(pl as any).is_pinned && <PinIcon size={11} className="text-[#1ed760] shrink-0" />}
+                              <span className="truncate">
+                                {isArt ? 'Artista' : `Playlist • ${pl.owner?.display_name || user?.display_name || 'Spotify'}`}
+                              </span>
                             </span>
                           </div>
                         </div>
@@ -1574,8 +1595,9 @@ export const MobileLayout: React.FC = () => {
                         <span className="font-semibold text-white text-[15px] leading-tight truncate">
                           Canciones que te gustan
                         </span>
-                        <span className="text-[12px] text-[#b3b3b3] mt-0.5 leading-tight truncate">
-                          Playlist • {playlists.find((p) => p.id === 'liked-songs')?.tracks?.total || getCustomLikedSongs().length || 0} canciones
+                        <span className="text-[12px] text-[#b3b3b3] mt-0.5 leading-tight flex items-center gap-1.5 truncate">
+                          <PinIcon size={13} className="text-[#1ed760] shrink-0" />
+                          <span className="truncate">Playlist • {playlists.find((p) => p.id === 'liked-songs')?.tracks?.total || getCustomLikedSongs().length || 0} canciones</span>
                         </span>
                       </div>
                     </div>
@@ -1662,8 +1684,11 @@ export const MobileLayout: React.FC = () => {
                             <span className="font-semibold text-white text-[15px] leading-tight truncate">
                               {pl.name}
                             </span>
-                            <span className="text-[12px] text-[#b3b3b3] mt-0.5 leading-tight truncate">
-                              {isArt ? 'Artista' : `Playlist • ${pl.owner?.display_name || user?.display_name || 'Spotify'}`}
+                            <span className="text-[12px] text-[#b3b3b3] mt-0.5 leading-tight flex items-center gap-1.5 truncate">
+                              {(pl as any).is_pinned && <PinIcon size={13} className="text-[#1ed760] shrink-0" />}
+                              <span className="truncate">
+                                {isArt ? 'Artista' : `Playlist • ${pl.owner?.display_name || user?.display_name || 'Spotify'}`}
+                              </span>
                             </span>
                           </div>
                         </div>
@@ -1897,14 +1922,47 @@ export const MobileLayout: React.FC = () => {
               /* Inline Edit Mode */
               <div className="space-y-3.5 pt-1">
                 <div>
-                  <label className="text-[11px] font-bold text-[#b3b3b3] uppercase tracking-wider block mb-1">
-                    URL de la carátula
+                  <label className="text-[11px] font-bold text-[#b3b3b3] uppercase tracking-wider block mb-1.5">
+                    Foto de portada
                   </label>
+                  <div className="flex items-center gap-2 mb-2">
+                    <button
+                      type="button"
+                      onClick={() => editTargetFileInputRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 active:scale-95 text-white text-xs font-bold transition-all cursor-pointer shrink-0"
+                    >
+                      Subir foto del dispositivo
+                    </button>
+                    {editTargetCover && (
+                      <button
+                        type="button"
+                        onClick={() => setEditTargetCover('')}
+                        className="px-2.5 py-2 rounded-xl text-[#b3b3b3] hover:text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Quitar foto
+                      </button>
+                    )}
+                    <input
+                      ref={editTargetFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const dataUrl = await shrinkImageFileToDataUrl(file);
+                          setEditTargetCover(dataUrl);
+                        } catch {}
+                      }}
+                    />
+                  </div>
                   <input
                     type="text"
-                    value={editTargetCover}
+                    value={editTargetCover.startsWith('data:') ? '' : editTargetCover}
                     onChange={(e) => setEditTargetCover(e.target.value)}
-                    placeholder="https://..."
+                    placeholder="O pega URL de imagen (https://...)"
                     className="w-full h-10 px-3 bg-[#181818] text-white text-xs rounded-xl outline-none border border-white/15 focus:border-[#1ed760]"
                   />
                 </div>
@@ -1952,6 +2010,24 @@ export const MobileLayout: React.FC = () => {
               </div>
             ) : (
               <SheetList>
+                {playlistMenuTarget.id !== 'liked-songs' && !playlistMenuTarget.id.includes('collection:tracks') && (
+                  <SheetItem
+                    icon={
+                      <PinIcon
+                        size={20}
+                        className={(playlistMenuTarget as any).is_pinned ? 'text-[#1ed760]' : 'text-white'}
+                      />
+                    }
+                    label={(playlistMenuTarget as any).is_pinned ? 'Desfijar de tu biblioteca' : 'Fijar en tu biblioteca'}
+                    onClick={() => {
+                      const nextPinned = togglePlaylistPin(playlistMenuTarget.id);
+                      setToastMessage(nextPinned ? 'Fijada en tu biblioteca' : 'Desfijada de tu biblioteca');
+                      setPlaylistMenuTarget(null);
+                      setTimeout(() => setToastMessage(null), 2500);
+                    }}
+                  />
+                )}
+
                 <SheetItem icon={<QueueNativeIcon size={20} className="text-white" />} label="Añadir a la cola" onClick={handleAddToQueueTarget} />
 
                 <SheetItem

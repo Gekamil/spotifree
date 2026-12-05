@@ -28,6 +28,7 @@ import { deduplicateTracks } from '../utils/trackDeduplication';
 import { getPlaylistCover } from '../utils/playlistCover';
 import { buildDailyRotatingShelf } from '../services/recommendations';
 import { fetchDailyRotatingShelves } from '../services/recommendations';
+import { normalizeHomeShelvesTitles } from '../utils/dynamicShelfTitle';
 
 export const SPOTIFY_DJ_COVER_IMAGE =
   'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300"><defs><linearGradient id="djgrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="%231ed760"/><stop offset="50%" stop-color="%2300f2fe"/><stop offset="100%" stop-color="%231ed760"/></linearGradient></defs><rect width="300" height="300" fill="%230c52cc"/><circle cx="150" cy="150" r="80" fill="none" stroke="url(%23djgrad)" stroke-width="22" stroke-linecap="round"/><text x="150" y="270" text-anchor="middle" fill="white" font-family="sans-serif" font-weight="900" font-size="26" letter-spacing="4">DJ</text></svg>';
@@ -382,7 +383,7 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
 
 export function buildExtractedShelves(_userName: string = 'Para ti'): DynamicShelf[] {
   const dailyShelf = buildDailyRotatingShelf();
-  return [dailyShelf, ...DEFAULT_PUBLIC_SHELVES];
+  return normalizeHomeShelvesTitles([dailyShelf, ...DEFAULT_PUBLIC_SHELVES]);
 }
 
 export const DEFAULT_PUBLIC_PLAYLISTS: Playlist[] = [
@@ -688,7 +689,9 @@ export function slimTrackForStorage(t: any): any {
   if (t.preview_url) out.preview_url = t.preview_url;
   if (t.explicit) out.explicit = true;
   if (t.added_at) out.added_at = t.added_at;
-  if (t.added_by && typeof t.added_by === 'string') out.added_by = t.added_by;
+  if (t.added_by && (typeof t.added_by === 'string' || typeof t.added_by === 'object')) {
+    out.added_by = t.added_by;
+  }
   if (t.isLocal) out.isLocal = true;
   if (t.localUrl) out.localUrl = t.localUrl;
   if (t.audioUrl) out.audioUrl = t.audioUrl;
@@ -726,6 +729,9 @@ export function slimPlaylistForStorage(p: Playlist): Playlist {
   if ((p as any).custom_metadata_edited !== undefined) out.custom_metadata_edited = (p as any).custom_metadata_edited;
   if ((p as any).sfKind) out.sfKind = (p as any).sfKind;
   if ((p as any).madeFor) out.madeFor = (p as any).madeFor;
+  if ((p as any).shared_id) out.shared_id = (p as any).shared_id;
+  if ((p as any).collaborative !== undefined) out.collaborative = (p as any).collaborative;
+  if ((p as any).share_snapshot_id) out.share_snapshot_id = (p as any).share_snapshot_id;
   return out as Playlist;
 }
 
@@ -1545,7 +1551,7 @@ const store = create<SpotifyDataState>((set, get) => ({
       isAuthenticated: true,
       user: userOverride || session.user,
       playlists: mergeFreshSpotifyPlaylists(current.length ? current : savedPlaylists, freshPlaylists, imported),
-      dynamicShelves: session.shelves?.length ? session.shelves : get().dynamicShelves,
+      dynamicShelves: session.shelves?.length ? normalizeHomeShelvesTitles(session.shelves) : get().dynamicShelves,
       quickAccessCards: session.quickAccess?.length ? session.quickAccess : get().quickAccessCards,
       // The account's taste (Spotify's top artists / songs and recent plays) for its recommendations
       ...(Array.isArray(session.topArtists) && session.topArtists.length ? { topArtists: session.topArtists } : {}),
@@ -1645,7 +1651,7 @@ const store = create<SpotifyDataState>((set, get) => ({
           playlists: merged,
           playlistDetailsCache: cache,
           // Recommendations are Spotify's, not the user's: they are replaced every day
-          dynamicShelves: fresh.shelves && fresh.shelves.length > 0 ? fresh.shelves : get().dynamicShelves,
+          dynamicShelves: fresh.shelves && fresh.shelves.length > 0 ? normalizeHomeShelvesTitles(fresh.shelves) : normalizeHomeShelvesTitles(get().dynamicShelves),
           quickAccessCards: fresh.quickAccess && fresh.quickAccess.length ? fresh.quickAccess : get().quickAccessCards,
           // The account's taste for its Spotifree playlists
           ...(Array.isArray(fresh.topArtists) && fresh.topArtists.length ? { topArtists: fresh.topArtists } : {}),

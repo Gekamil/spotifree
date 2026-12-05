@@ -25,6 +25,15 @@ import { showGlobalToast } from '../../utils/globalToast';
 import { loginAsGuest } from '../../services/spotifreeAuth';
 import { selectDynamicSpotlightPicks, createSpotlightSessionSeed } from '../../utils/spotlightRecommendations';
 import { isTrackIgnoredOrDisliked } from '../../services/labsService';
+import { computeDynamicHomeShortcuts } from '../../utils/homeShortcuts';
+import { normalizeHomeShelvesTitles } from '../../utils/dynamicShelfTitle';
+import {
+  getPlaylistPlayCounts,
+  getRecentPlaylistTimestamps,
+  PLAYLIST_PLAYS_UPDATED_EVENT,
+  RECENT_PLAYLISTS_UPDATED_EVENT,
+} from '../../utils/recentPlaylists';
+import { useAutoCovers } from '../../utils/playlistCover';
 
 const DOMINANT_COLOR_CACHE = new Map<string, string>();
 
@@ -155,23 +164,35 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
   } = useSpotifyDataStore();
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
+  const totalTracksPlayed = useStatsStore((s) => s.totalTracksPlayed);
+  const autoCoverVersion = useAutoCovers((s) => s.version);
+  const [usageVersion, setUsageVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setUsageVersion((v) => v + 1);
+    window.addEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, bump);
+    window.addEventListener(PLAYLIST_PLAYS_UPDATED_EVENT, bump);
+    return () => {
+      window.removeEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, bump);
+      window.removeEventListener(PLAYLIST_PLAYS_UPDATED_EVENT, bump);
+    };
+  }, []);
 
   const currentShortcuts = useMemo(() => {
     if (!isAuthenticated) return [];
-    const raw = storeQuickAccess && storeQuickAccess.length > 0 ? storeQuickAccess : DEFAULT_SHORTCUTS;
-    return raw
-      .filter((item) => {
-        if (!item || !item.id || !item.name) return false;
-        const name = item.name.trim().toLowerCase();
-        if (name === '' || /^(lista sin t[íi]tulo|untitled playlist|untitled|sin t[íi]tulo)$/i.test(name)) return false;
-        if (name.startsWith('lista sin t')) return false;
-        return true;
-      })
-      .map((item) => ({
-        ...item,
-        color: resolveVibrantColor(item.id, item.name, item.color),
-      }));
-  }, [storeQuickAccess, isAuthenticated]);
+    const statsState = useStatsStore.getState();
+    return computeDynamicHomeShortcuts({
+      playlists,
+      quickAccessCards: storeQuickAccess,
+      fallbackShortcuts: DEFAULT_SHORTCUTS,
+      deletedIds: getDeletedPlaylistIds(),
+      recentTimestamps: getRecentPlaylistTimestamps(),
+      playCounts: getPlaylistPlayCounts(),
+      trackStats: statsState.tracks,
+      artistStats: statsState.artists,
+      limit: 8,
+    });
+  }, [playlists, storeQuickAccess, isAuthenticated, totalTracksPlayed, usageVersion, autoCoverVersion]);
   const shortcutIds = useMemo(() => new Set(currentShortcuts.map((s) => s.id)), [currentShortcuts]);
 
   // Keep background on the last hovered color smoothly
@@ -284,13 +305,15 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
     );
     const isDJCard = (c: { id: string; title?: string }) => isAIDJPlaylist({ id: c.id, name: c.title });
 
-    return base
-      .filter((s) => !s.title.toLowerCase().includes('pódcast') && !s.title.toLowerCase().includes('audiolibro'))
-      .map((shelf) => ({
-        ...shelf,
-        // Nothing already in the shortcuts at the top (no playlist shown twice)
-        cards: shelf.cards.filter((c) => !deletedIds.has(c.id) && !isDJCard(c) && !shortcutIds.has(c.id)),
-      }));
+    return normalizeHomeShelvesTitles(
+      base
+        .filter((s) => !s.title.toLowerCase().includes('pódcast') && !s.title.toLowerCase().includes('audiolibro'))
+        .map((shelf) => ({
+          ...shelf,
+          // Nothing already in the shortcuts at the top (no playlist shown twice)
+          cards: shelf.cards.filter((c) => !deletedIds.has(c.id) && !isDJCard(c) && !shortcutIds.has(c.id)),
+        }))
+    );
   }, [activeTab, dynamicShelves, user, playlists, featuredMessage, sfMixes, sfArtists, shortcutIds]);
 
   const handleQuickPlay = async (
