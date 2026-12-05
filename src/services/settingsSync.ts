@@ -26,6 +26,7 @@ export const SYNCED_SETTING_KEYS = [
   'spotifree_labs_enabled',
   'spotifree_taste_rating_enabled',
   'spotifree_labs_speed_enabled',
+  'spotifree_labs_lyrics_mode',
 ] as const;
 
 export interface SyncedSettings {

@@ -19,6 +19,7 @@ import {
 import { showGlobalToast } from '../../utils/globalToast';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { audioEngine } from '../../services/audioEngine';
+import { useEffectiveLyricsDisplayMode } from '../../services/labsService';
 
 export interface LyricLine {
   timeMs: number;
@@ -57,6 +58,7 @@ export function LyricsFullscreen(p: Props) {
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoScrolling = useRef(false);
   const karaoke = useKaraokeMode(p.track, p.open);
+  const lyricsDisplayMode = useEffectiveLyricsDisplayMode();
 
   const [showKaraokeSlider, setShowKaraokeSlider] = useState(false);
   const [syncPanelOpen, setSyncPanelOpen] = useState(false);
@@ -357,11 +359,13 @@ export function LyricsFullscreen(p: Props) {
                   p.onSeek(line.timeMs);
                   setFollowing(true);
                 }}
-                className={`text-[26px] leading-[1.25] font-bold mb-5 cursor-pointer transition-colors duration-200 ${
+                className={`text-[26px] leading-[1.25] font-bold mb-5 cursor-pointer transition-all duration-300 ${
                   syncPanelOpen ? 'px-3 py-1.5 -mx-3 rounded-xl border border-white/15 hover:bg-white/15' : ''
                 } ${
                   isCurrent
-                    ? karaoke.active
+                    ? lyricsDisplayMode === 'line' && karaoke.active
+                      ? 'text-[#1ed760] drop-shadow-[0_2px_18px_rgba(30,215,96,0.55)]'
+                      : karaoke.active
                       ? 'text-white drop-shadow-[0_2px_18px_rgba(255,255,255,0.75)]'
                       : 'text-white'
                     : isPast
@@ -369,7 +373,7 @@ export function LyricsFullscreen(p: Props) {
                     : 'text-black/55'
                 }`}
               >
-                {isCurrent && line.words.length > 0
+                {lyricsDisplayMode === 'word' && isCurrent && line.words.length > 0
                   ? line.words.map((w, wi) => (
                       <span
                         key={wi}

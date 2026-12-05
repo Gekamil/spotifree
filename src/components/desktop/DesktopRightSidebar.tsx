@@ -40,6 +40,7 @@ import { getTrackCoverUrl, resolveTrackCoversBatch, isPlaylistOrGenericCover } f
 import { handleImageError, DEFAULT_FALLBACK_COVER } from '../../utils/imageFallback';
 import { resolveSidebarArtistConcerts } from '../../services/artistTourService';
 import { useSpotifreeMixes } from '../../services/spotifreeMixes';
+import { useEffectiveLyricsDisplayMode } from '../../services/labsService';
 import { MusicVideoCard } from '../common/MusicVideoCard';
 
 interface DesktopRightSidebarProps {
@@ -362,6 +363,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
   const [, setLyricSyncVersion] = useState(0);
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
   const karaoke = useKaraokeMode(currentTrack, activeRightSidebar === 'lyrics');
+  const lyricsDisplayMode = useEffectiveLyricsDisplayMode();
 
   useEffect(() => {
     const onOffsetChange = () => setLyricSyncVersion((v) => v + 1);
@@ -1045,11 +1047,13 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                           key={`preview-${displayStart + idx}-${line.timeMs}`}
                           className={`leading-snug tracking-tight transition-all duration-300 ${
                             isCurrent
-                              ? 'font-black text-[18px] text-white scale-101'
+                              ? lyricsDisplayMode === 'line'
+                                ? 'font-black text-[18px] text-white scale-101 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]'
+                                : 'font-black text-[18px] text-white scale-101'
                               : 'font-bold text-[16px] text-white/50'
                           }`}
                         >
-                          {isCurrent && line.words.length > 0 ? (
+                          {lyricsDisplayMode === 'word' && isCurrent && line.words.length > 0 ? (
                             line.words.map((w, wIdx) => {
                               const vocalMs = syncProgress;
                               const isSung = vocalMs >= w.timeMs;
@@ -1594,7 +1598,13 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                         data-line-index={idx}
                         className={`transition-all duration-300 flex flex-wrap items-baseline gap-x-1.5 ${
                           isCurrent
-                            ? 'scale-102 text-2xl font-black py-1'
+                            ? `scale-102 text-2xl font-black py-1 ${
+                                lyricsDisplayMode === 'line'
+                                  ? karaoke.active
+                                    ? 'text-[#1ed760] drop-shadow-[0_2px_14px_rgba(30,215,96,0.55)]'
+                                    : 'text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.4)]'
+                                  : ''
+                              }`
                             : 'text-white/40 text-xl font-bold hover:text-white/80 py-0.5'
                         }`}
                       >
@@ -1616,7 +1626,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                           }`}
                           title={syncPanelOpen ? 'Tocar para sincronizar aqui' : 'Ir a este momento'}
                         >
-                        {isCurrent && line.words.length > 0
+                        {lyricsDisplayMode === 'word' && isCurrent && line.words.length > 0
                           ? line.words.map((w, wIdx) => {
                               const vocalMs = syncProgress;
                               const isWordSung = vocalMs >= w.timeMs;

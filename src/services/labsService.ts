@@ -3,6 +3,8 @@ import type { Track } from '../types/spotify';
 import { getActiveUserId } from '../utils/userStorage';
 import { isNotInterested } from '../utils/notInterested';
 
+export type LyricsDisplayMode = 'word' | 'line';
+
 const KEYS = {
   labs: 'spotifree_labs_enabled',
   speedEnabled: 'spotifree_labs_speed_enabled',
@@ -13,6 +15,7 @@ const KEYS = {
   spatialX: 'spotifree_spatial_x',
   spatialY: 'spotifree_spatial_y',
   tasteEnabled: 'spotifree_taste_rating_enabled',
+  lyricsMode: 'spotifree_labs_lyrics_mode',
 } as const;
 
 function tasteLikesKey(userId?: string): string {
@@ -109,6 +112,15 @@ function writeStorage(key: string, value: string): void {
   } catch {}
 }
 
+function readLyricsMode(): LyricsDisplayMode {
+  try {
+    if (typeof window === 'undefined') return 'word';
+    return window.localStorage.getItem(KEYS.lyricsMode) === 'line' ? 'line' : 'word';
+  } catch {
+    return 'word';
+  }
+}
+
 function normalizeText(s?: string | null): string {
   return (s || '')
     .toLowerCase()
@@ -146,6 +158,7 @@ export interface LabsState {
   spatialX: number; // -1 (Izquierda) .. +1 (Derecha)
   spatialY: number; // -1 (Detrás) .. +1 (Delante)
   tasteRatingEnabled: boolean;
+  lyricsDisplayMode: LyricsDisplayMode;
   likedTasteKeys: string[];
   dislikedTasteKeys: string[];
 
@@ -161,6 +174,7 @@ export interface LabsState {
   setSpatialPosition: (x: number, y: number) => void;
   resetSpatialPosition: () => void;
   setTasteRatingEnabled: (enabled: boolean) => void;
+  setLyricsDisplayMode: (mode: LyricsDisplayMode) => void;
   toggleTasteLike: (track: Track) => 'like' | null;
   markTasteDislike: (track: Track) => 'dislike' | null;
   clearTrackDislike: (track: Track) => void;
@@ -201,6 +215,7 @@ export const useLabsStore = create<LabsState>((set, get) => ({
   spatialX: readNum(KEYS.spatialX, 0, -1, 1),
   spatialY: readNum(KEYS.spatialY, 0, -1, 1),
   tasteRatingEnabled: readBool(KEYS.tasteEnabled, false),
+  lyricsDisplayMode: readLyricsMode(),
   likedTasteKeys: readStringArray(tasteLikesKey()),
   dislikedTasteKeys: readStringArray(tasteDislikesKey()),
 
@@ -291,6 +306,12 @@ export const useLabsStore = create<LabsState>((set, get) => ({
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('spotifree:taste-rating-changed', { detail: { enabled } }));
     }
+  },
+
+  setLyricsDisplayMode: (mode) => {
+    const normalized: LyricsDisplayMode = mode === 'line' ? 'line' : 'word';
+    writeStorage(KEYS.lyricsMode, normalized);
+    set({ lyricsDisplayMode: normalized });
   },
 
   toggleTasteLike: (track) => {
@@ -397,7 +418,8 @@ if (typeof window !== 'undefined') {
     const labsEnabled = readBool(KEYS.labs, false);
     const tasteRatingEnabled = readBool(KEYS.tasteEnabled, false);
     const speedControlEnabled = readBool(KEYS.speedEnabled, true);
-    useLabsStore.setState({ labsEnabled, tasteRatingEnabled, speedControlEnabled });
+    const lyricsDisplayMode = readLyricsMode();
+    useLabsStore.setState({ labsEnabled, tasteRatingEnabled, speedControlEnabled, lyricsDisplayMode });
     syncAudioEngineSnapshot(useLabsStore.getState());
   });
 }
@@ -441,4 +463,13 @@ export function getEffectiveSpatialSettings(): { mono: boolean; spatialEnabled: 
     x: st.spatialX,
     y: st.spatialY,
   };
+}
+
+export function getEffectiveLyricsDisplayMode(): LyricsDisplayMode {
+  const st = useLabsStore.getState();
+  return st.labsEnabled && st.lyricsDisplayMode === 'line' ? 'line' : 'word';
+}
+
+export function useEffectiveLyricsDisplayMode(): LyricsDisplayMode {
+  return useLabsStore((s) => (s.labsEnabled && s.lyricsDisplayMode === 'line' ? 'line' : 'word'));
 }

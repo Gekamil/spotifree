@@ -41,7 +41,7 @@ import {
 import { useKaraokeMode } from '../../utils/useKaraokeMode';
 import { findExactCover, getTrackCoverUrl, persistTrackCover, isPlaylistOrGenericCover } from '../../utils/trackCovers';
 import { fetchTrackCanvas } from '../../services/spotifyApi';
-import { useLabsStore, openSpeedControlSheet, isTrackDisliked } from '../../services/labsService';
+import { useLabsStore, openSpeedControlSheet, isTrackDisliked, useEffectiveLyricsDisplayMode } from '../../services/labsService';
 import { useDragToDismiss } from '../../hooks/useDragToDismiss';
 import { useAIDJStore } from '../../services/aiDJService';
 import { SpotifyDJVisualizer } from '../dj/SpotifyDJVisualizer';
@@ -512,6 +512,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
     track: currentTrack,
     isKaraoke: karaokeModal.active,
   });
+  const lyricsDisplayMode = useEffectiveLyricsDisplayMode();
 
   const activeLineIndex = syncedLines.length > 0
     ? syncedLines.findIndex((line, i) => {
@@ -1068,7 +1069,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                       className="cursor-pointer inline-block active:opacity-75 transition-opacity"
                       title="Ir a este momento"
                     >
-                      {isCurrent && line.words.length > 0 ? (
+                      {lyricsDisplayMode === 'word' && isCurrent && line.words.length > 0 ? (
                         line.words.map((w, wIdx) => {
                           const vocalMs = vocalProgressMs;
                           const isWordSung = vocalMs >= w.timeMs;

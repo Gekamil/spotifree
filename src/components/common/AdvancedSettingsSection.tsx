@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { getRecentAtEnd, getShuffleAlgorithm, setRecentAtEnd, setShuffleAlgorithm, type ShuffleAlgorithm } from '../../utils/shuffleOrder';
-import { useLabsStore } from '../../services/labsService';
+import { useLabsStore, type LyricsDisplayMode } from '../../services/labsService';
 import { clearAllNotInterested, getNotInterestedCount } from '../../utils/notInterested';
 import { SpatialAudioPad } from './SpatialAudioPad';
 
@@ -14,6 +14,20 @@ const OPTIONS: Array<{ id: ShuffleAlgorithm; title: string; desc: string }> = [
     id: 'random',
     title: 'Aleatorio clásico',
     desc: 'Un orden al azar, sin más. Puede repetir artista seguido.',
+  },
+];
+
+const LYRICS_DISPLAY_OPTIONS: Array<{ id: LyricsDisplayMode; title: string; badge?: string; desc: string }> = [
+  {
+    id: 'word',
+    title: 'Palabra por palabra',
+    badge: 'Predeterminado',
+    desc: 'Ilumina cada palabra al compás de la voz en letras sincronizadas.',
+  },
+  {
+    id: 'line',
+    title: 'Frase por frase (estilo Spotify)',
+    desc: 'Destaca la frase completa activa igual que el diseño clásico de Spotify y el minirreproductor web.',
   },
 ];
 
@@ -36,6 +50,8 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
     setSpatialEnabled,
     tasteRatingEnabled,
     setTasteRatingEnabled,
+    lyricsDisplayMode,
+    setLyricsDisplayMode,
     dislikedTasteKeys,
     clearAllDislikes,
   } = useLabsStore();
@@ -299,6 +315,54 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
             </div>
           </div>
         )}
+
+        {/* Labs Feature 5: Lyrics Highlight Mode */}
+        {labsEnabled && (
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 py-3.5 border-b border-white/5 animate-in fade-in">
+            <div className="space-y-0.5 max-w-md">
+              <span className="text-sm font-semibold text-white">Estilo de letra sincronizada</span>
+              <p className="text-xs text-[#a7a7a7] leading-relaxed">
+                Elige cómo se ilumina la letra allí donde se muestra (vista previa, panel lateral y pantalla completa).
+              </p>
+            </div>
+            <div role="radiogroup" aria-label="Estilo de letra sincronizada" className="flex flex-col gap-2 shrink-0 sm:min-w-[280px] sm:max-w-xs">
+              {LYRICS_DISPLAY_OPTIONS.map((opt) => {
+                const on = lyricsDisplayMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => setLyricsDisplayMode(opt.id)}
+                    className={`flex items-start gap-2.5 p-2 rounded-lg transition-colors cursor-pointer text-left ${
+                      on ? 'bg-white/10' : 'hover:bg-white/5'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                        on ? 'border-[#1ed760]' : 'border-[#727272]'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full bg-[#1ed760] transition-transform duration-200 ${on ? 'scale-100' : 'scale-0'}`} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-white">{opt.title}</span>
+                        {opt.badge && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[2px] bg-white/10 text-[#b3b3b3]">
+                            {opt.badge}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#a7a7a7] leading-tight block mt-0.5">{opt.desc}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -495,6 +559,52 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
                 </button>
               </div>
             )}
+          </div>
+
+          {/* Estilo de letra sincronizada */}
+          <div className="rounded-xl bg-[#181818] p-4 space-y-3">
+            <div>
+              <p className="text-[15px] font-bold text-white">Estilo de letra sincronizada</p>
+              <p className="text-[12px] text-[#a7a7a7] mt-0.5">
+                Elige cómo se ilumina la letra donde se muestra (tarjeta de letras y pantalla completa).
+              </p>
+            </div>
+            <div role="radiogroup" aria-label="Estilo de letra sincronizada" className="space-y-2">
+              {LYRICS_DISPLAY_OPTIONS.map((opt) => {
+                const on = lyricsDisplayMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => setLyricsDisplayMode(opt.id)}
+                    className={`w-full text-left flex items-start gap-3 p-2.5 rounded-lg transition-colors cursor-pointer ${
+                      on ? 'bg-white/10' : 'hover:bg-white/5'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                        on ? 'border-[#1ed760]' : 'border-[#727272]'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full bg-[#1ed760] transition-transform duration-200 ${on ? 'scale-100' : 'scale-0'}`} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-white">{opt.title}</span>
+                        {opt.badge && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-[2px] bg-white/10 text-[#b3b3b3]">
+                            {opt.badge}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs text-[#a7a7a7] block mt-0.5 leading-snug">{opt.desc}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
