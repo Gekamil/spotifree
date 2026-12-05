@@ -94,9 +94,12 @@ test('Saved Spotify-imported playlists allow editing details and keep edited met
   assert.equal(preserved.images[0].url, 'data:image/jpeg;base64,abc', 'Custom edited cover must survive Spotify sync');
 });
 
-test('MusicVideoCard removes outer card box and 3-dots button while keeping click-to-play and clean metadata', () => {
+test('MusicVideoCard is borderless at rest, highlights with play icon on hover, removes 3-dots, and supports fullscreen inline playback', () => {
   const mv = fs.readFileSync(path.join(ROOT, 'src/components/common/MusicVideoCard.tsx'), 'utf8');
-  assert.ok(!mv.includes('rounded-xl bg-[#1f1f1f]'), 'MusicVideoCard must not render outer grey card frame');
+  assert.ok(!mv.includes('rounded-xl bg-[#1f1f1f]'), 'MusicVideoCard must not render static outer grey box at rest');
+  assert.ok(mv.includes('hover:bg-[#1f1f1f]'), 'MusicVideoCard must show subtle highlight container only on hover');
+  assert.ok(mv.includes('opacity-0 group-hover/mv:opacity-100'), 'Play icon must only appear on hover like Spotify');
+  assert.ok(mv.includes('requestFullscreen'), 'MusicVideoCard must support fullscreen playback toggle');
   assert.ok(!mv.includes('Más opciones del videoclip'), 'MusicVideoCard must not render 3-dots button');
   assert.ok(mv.includes('Vídeos musicales relacionados'), 'MusicVideoCard must keep section heading');
   assert.ok(mv.includes('setPlayingInline(true)'), 'Clicking thumbnail or title must still start video playback');
