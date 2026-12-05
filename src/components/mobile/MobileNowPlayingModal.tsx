@@ -1849,7 +1849,9 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                     <div className="py-12 text-center text-[#b3b3b3] space-y-2">
                       <p className="text-sm font-semibold text-white">No hay más canciones en la cola</p>
                       <p className="text-xs text-white/50 max-w-xs mx-auto">
-                        La reproducción continuará automáticamente con recomendaciones similares de Spotify.
+                        {shuffleMode === 'smart'
+                          ? 'El aleatorio inteligente añadirá recomendaciones similares automáticamente.'
+                          : 'Has llegado al final de las canciones de esta lista.'}
                       </p>
                     </div>
                   );

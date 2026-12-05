@@ -562,14 +562,22 @@ const store = create<PlayerState>((set, get) => ({
         activeQueue = [hydratedTrack, ...others];
       } else {
         const filteredClickQueue = isClickFromActiveQueue
-          ? newQueue.filter((t) => !isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+          ? newQueue.filter(
+              (t) =>
+                (state.shuffleMode === 'smart' || !isSmartOrInjectedTrack(t)) &&
+                (!isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+            )
           : rawOriginal;
         activeQueue = filteredClickQueue.map(hydrateTrackCoverSync);
       }
     } else {
       const exists = state.queue.some((t) => t && (t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id)));
       const cleanedStateQueue = state.queue
-        .filter((t) => !isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+        .filter(
+          (t) =>
+            (state.shuffleMode === 'smart' || !isSmartOrInjectedTrack(t)) &&
+            (!isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+        )
         .map(hydrateTrackCoverSync);
       if (!exists && hydratedTrack) {
         activeQueue = [hydratedTrack, ...cleanedStateQueue];
@@ -695,19 +703,6 @@ const store = create<PlayerState>((set, get) => ({
     const incomingOrig = Array.isArray(session?.originalQueue) ? session.originalQueue.filter((t) => t && t.id) : [];
     if (!hasCurrent && incomingQueue.length === 0 && incomingOrig.length === 0) return;
 
-    const safeCurrent = hasCurrent && session.currentTrack
-      ? hydrateTrackCoverSync(sanitizeTrack(session.currentTrack))
-      : null;
-    const rawQueue = incomingQueue.length > 0
-      ? deduplicateTracks(incomingQueue.map(hydrateTrackCoverSync))
-      : (safeCurrent ? [safeCurrent] : []);
-    const hasCurrentInQueue = safeCurrent ? rawQueue.some((t) => matchTrackId(t.id, safeCurrent.id)) : true;
-    const finalQueue = safeCurrent && !hasCurrentInQueue ? [safeCurrent, ...rawQueue] : rawQueue;
-
-    const rawOrig = incomingOrig.length > 0
-      ? deduplicateTracks(incomingOrig.map(hydrateTrackCoverSync))
-      : finalQueue;
-
     const shuffleMode: 'off' | 'all' | 'smart' =
       session.shuffleMode === 'smart' || session.shuffleMode === 'all'
         ? session.shuffleMode
@@ -715,6 +710,22 @@ const store = create<PlayerState>((set, get) => ({
         ? 'all'
         : 'off';
     const isShuffle = shuffleMode !== 'off';
+
+    const safeCurrent = hasCurrent && session.currentTrack
+      ? hydrateTrackCoverSync(sanitizeTrack(session.currentTrack))
+      : null;
+    const rawQueueFiltered = incomingQueue.filter(
+      (t) => shuffleMode === 'smart' || !isSmartOrInjectedTrack(t)
+    );
+    const rawQueue = rawQueueFiltered.length > 0
+      ? deduplicateTracks(rawQueueFiltered.map(hydrateTrackCoverSync))
+      : (safeCurrent ? [safeCurrent] : []);
+    const hasCurrentInQueue = safeCurrent ? rawQueue.some((t) => matchTrackId(t.id, safeCurrent.id)) : true;
+    const finalQueue = safeCurrent && !hasCurrentInQueue ? [safeCurrent, ...rawQueue] : rawQueue;
+
+    const rawOrig = incomingOrig.length > 0
+      ? deduplicateTracks(incomingOrig.filter((t) => !isSmartOrInjectedTrack(t)).map(hydrateTrackCoverSync))
+      : finalQueue;
     const repeatMode: 'off' | 'all' | 'one' =
       session.repeatMode === 'one' || session.repeatMode === 'all' ? session.repeatMode : 'off';
 
@@ -825,10 +836,11 @@ const store = create<PlayerState>((set, get) => ({
 
       const currentIndex = findTrackIndexInQueue(queue, currentTrack);
       const isActuallyAtEndOfQueue = currentIndex >= queue.length - 1;
+      const activeShuffleMode = get().shuffleMode;
 
-      // Autoplay similar songs ONLY if we are legitimately at the very end of the playlist / queue
-      const isAutoplay = typeof window !== 'undefined' ? window.localStorage.getItem('spotifree_autoplay') !== 'false' : true;
-      if (isAutoplay && currentTrack && isActuallyAtEndOfQueue) {
+      // Only Smart Shuffle adds new recommended songs when reaching the end of a playlist;
+      // sequential ("off") and normal shuffle ("all") play strictly the playlist's own tracks.
+      if (activeShuffleMode === 'smart' && currentTrack && isActuallyAtEndOfQueue) {
         get().triggerAutoplaySimilar(currentTrack);
         return;
       }
@@ -839,24 +851,11 @@ const store = create<PlayerState>((set, get) => ({
         return;
       }
 
-      // Autoplay is OFF: advance to next user playlist or restart current playlist from track 0
-      const playlists = (typeof window !== 'undefined' && (window as any).__useSpotifyDataStore?.getState?.()?.playlists) || [];
-      const currentPlaylistIdx = playlists.findIndex((p: any) => p.id === currentContextId);
-
-      if (playlists.length > 1 && currentPlaylistIdx >= 0 && currentPlaylistIdx < playlists.length - 1) {
-        const nextPlaylist = playlists[currentPlaylistIdx + 1];
-        const tracks = nextPlaylist.tracks?.items || [];
-        if (tracks.length > 0) {
-          get().playTrack(tracks[0], tracks, nextPlaylist.id);
-          return;
-        }
+      // End of playlist in 'off' or 'all' (with repeat off): stop cleanly without adding songs
+      const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
+      if (engine && typeof engine.pause === 'function') {
+        try { engine.pause(); } catch {}
       }
-
-      if (queue.length > 0) {
-        get().playTrack(queue[0], queue, currentContextId || undefined);
-        return;
-      }
-
       set({ isPlaying: false, progressMs: 0 });
       return;
     }
@@ -877,6 +876,8 @@ const store = create<PlayerState>((set, get) => ({
   },
 
   triggerAutoplaySimilar: async (track: Track) => {
+    const startContextId = get().currentContextId;
+    if (get().shuffleMode !== 'smart') return;
     try {
       const { fetchRecommendations } = await import('../services/spotifyApi');
       const seedArtist = track.artists?.[0]?.name;
@@ -912,6 +913,7 @@ const store = create<PlayerState>((set, get) => ({
       );
 
       if (validTracks.length > 0) {
+        if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;
         const toAdd = validTracks.slice(0, 10).map((t) => ({
           ...t,
           isAutoplayRecommendation: true,
@@ -936,6 +938,8 @@ const store = create<PlayerState>((set, get) => ({
   },
 
   triggerSmartShuffleRecommendation: async (track: Track) => {
+    const startContextId = get().currentContextId;
+    if (get().shuffleMode !== 'smart') return;
     try {
       const existingIds = new Set(get().queue.map((t) => t.id));
       existingIds.add(track.id);
@@ -990,6 +994,7 @@ const store = create<PlayerState>((set, get) => ({
       }
 
       if (bestCandidate) {
+        if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;
         const smartTrack: Track = {
           ...bestCandidate,
           isSmartRecommendation: true,
@@ -1007,6 +1012,8 @@ const store = create<PlayerState>((set, get) => ({
   },
 
   populateSmartShuffleRecommendations: async (baseTracks?: Track[]) => {
+    const startContextId = get().currentContextId;
+    if (get().shuffleMode !== 'smart') return;
     try {
       const currentQ = get().queue;
       const cleanTracks = (baseTracks || currentQ).filter((t: any) => !t.isSmartRecommendation);
@@ -1156,6 +1163,7 @@ const store = create<PlayerState>((set, get) => ({
         ...finalUpcoming,
       ] : finalUpcoming;
 
+      if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;
       set({ queue: finalQueue });
     } catch (e) {
       console.warn('[SmartShuffle] Error populating recommendations:', e);
