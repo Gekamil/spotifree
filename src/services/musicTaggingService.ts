@@ -19,7 +19,7 @@ import { getCustomLikedSongs } from '../utils/userStorage';
 import { isStrictArtistMatch, parseArtistNames, trackMatchesArtist } from '../utils/trackArtists';
 import { resolveClientSideRealFeature, calculateHarmonicCompatibility } from '../utils/audioFeatures';
 import { isNotInterested } from '../utils/notInterested';
-import { isTrackDisliked } from './labsService';
+import { isTrackDisliked, isTrackIgnoredOrDisliked } from './labsService';
 
 export type MusicHashtag =
   | '#reggaeton'
@@ -1361,7 +1361,7 @@ export async function getInitialDJLibraryRemix(count: number = 15): Promise<Trac
   const seenIds = new Set<string>();
 
   const collect = (t: Track) => {
-    if (!t || !t.id || seenIds.has(t.id)) return;
+    if (!t || !t.id || seenIds.has(t.id) || isTrackIgnoredOrDisliked(t)) return;
     seenIds.add(t.id);
     allUserTracks.push(t);
   };
@@ -1393,7 +1393,7 @@ export async function getInitialDJLibraryRemix(count: number = 15): Promise<Trac
     const shuffledUser = [...allUserTracks].sort(() => Math.random() - 0.5);
     // Instant return if user already has enough tracks, avoiding slow network searches
     if (shuffledUser.length >= count) {
-      return filterMusicTracksOnly(shuffledUser).slice(0, count);
+      return filterMusicTracksOnly(shuffledUser).filter((t) => !isTrackIgnoredOrDisliked(t)).slice(0, count);
     }
     const userQuota = Math.min(Math.floor(count * 0.75), shuffledUser.length);
     const result: Track[] = shuffledUser.slice(0, userQuota);
@@ -1418,6 +1418,7 @@ export async function getInitialDJLibraryRemix(count: number = 15): Promise<Trac
     for (const items of searchResults) {
       for (const t of items) {
         if (result.length >= count) break;
+        if (!t || !t.id || isTrackIgnoredOrDisliked(t)) continue;
         if (!resultSetIds.has(t.id)) {
           resultSetIds.add(t.id);
           result.push(t);
@@ -1434,7 +1435,7 @@ export async function getInitialDJLibraryRemix(count: number = 15): Promise<Trac
       }
     }
 
-    return filterMusicTracksOnly(result).slice(0, count).sort(() => Math.random() - 0.5);
+    return filterMusicTracksOnly(result).filter((t) => !isTrackIgnoredOrDisliked(t)).slice(0, count).sort(() => Math.random() - 0.5);
   }
 
   // Fallback to dominant hashtag if library is completely empty

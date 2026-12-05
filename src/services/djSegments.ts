@@ -14,6 +14,7 @@ import { searchSpotify } from './spotifyApi';
 import { useLanguageStore } from '../utils/i18n';
 import { AUTHENTIC_FLAGSHIP_TRACKS, getDominantUserHashtag } from './musicTaggingService';
 import { getVideoIdFromCache } from './audioEngine';
+import { isTrackIgnoredOrDisliked } from './labsService';
 
 export type DJSegmentKind = 'heavy-rotation' | 'throwback' | 'artist-focus' | 'discovery' | 'liked' | 'request';
 
@@ -67,7 +68,7 @@ export function collectUserLibrary(): LibraryEntry[] {
 
   const bySig = new Map<string, LibraryEntry>();
   const add = (t: Track | null | undefined, liked = false) => {
-    if (!t || !t.id || !t.name || isNonMusicOrNoise(t)) return;
+    if (!t || !t.id || !t.name || isNonMusicOrNoise(t) || isTrackIgnoredOrDisliked(t)) return;
     const sig = sigOf(t);
     const existing = bySig.get(sig);
     if (existing) {
@@ -217,7 +218,9 @@ async function searchArtistTracks(artist: string, limit = 8): Promise<Track[]> {
     const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
     const res = await Promise.race([searchPromise, timeoutPromise]);
     const items: Track[] = (res as any)?.tracks?.items || [];
-    return filterMusicTracksOnly(items).filter((t) => (t.artists || []).some((a) => (a.name || '').toLowerCase() === artist.toLowerCase())).slice(0, limit);
+    return filterMusicTracksOnly(items)
+      .filter((t) => !isTrackIgnoredOrDisliked(t) && (t.artists || []).some((a) => (a.name || '').toLowerCase() === artist.toLowerCase()))
+      .slice(0, limit);
   } catch {
     return [];
   }
@@ -385,7 +388,7 @@ export async function fetchSmartDJRecommendations(
     } catch {}
   }
 
-  return filterMusicTracksOnly(recs).slice(0, targetCount);
+  return filterMusicTracksOnly(recs).filter((t) => !isTrackIgnoredOrDisliked(t)).slice(0, targetCount);
 }
 
 /**

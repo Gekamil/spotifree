@@ -18,6 +18,10 @@ import {
 } from './musicTaggingService';
 import { useStatsStore } from '../store/useStatsStore';
 import { isNonMusicOrNoise, filterMusicTracksOnly } from '../utils/trackFilter';
+import { isTrackIgnoredOrDisliked } from './labsService';
+
+const filterPlayableDJ = (tracks: Track[]): Track[] =>
+  filterMusicTracksOnly(tracks).filter((t) => !isTrackIgnoredOrDisliked(t));
 import { getCustomLikedSongs } from '../utils/userStorage';
 import { searchSpotify, fetchPlaylistRecommendations } from './spotifyApi';
 import { fetchLyricsUnified, parseEnhancedLyrics } from '../utils/lyricsService';
@@ -952,7 +956,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
       let segments: DJSegment[] = [];
       try {
         const built = await buildSegmentedDJSet({ userName: cleanName });
-        tracks = filterMusicTracksOnly(built.tracks);
+        tracks = filterPlayableDJ(built.tracks);
         segments = built.segments;
       } catch (e) {
         console.warn('[AIDJ] Segmented set failed, using library remix:', e);
@@ -961,7 +965,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
 
       if (tracks.length < 3) {
         try {
-          tracks = filterMusicTracksOnly(await getInitialDJLibraryRemix(15));
+          tracks = filterPlayableDJ(await getInitialDJLibraryRemix(15));
         } catch (e) {
           console.warn('[AIDJ] Remix fallback failed:', e);
         }
@@ -974,14 +978,14 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
           const { playlists, playlistDetailsCache } = useSpotifyDataStore.getState();
           for (const pl of playlists) {
             if (pl.tracks?.items?.length) {
-              tracks.push(...filterMusicTracksOnly(pl.tracks.items));
+              tracks.push(...filterPlayableDJ(pl.tracks.items));
               if (tracks.length >= 10) break;
             }
           }
           if (tracks.length === 0) {
             Object.values(playlistDetailsCache).forEach((pl: any) => {
               if (pl?.tracks?.items?.length) {
-                tracks.push(...(filterMusicTracksOnly(pl.tracks.items as Track[]) as Track[]));
+                tracks.push(...filterPlayableDJ(pl.tracks.items as Track[]));
               }
             });
           }
@@ -1324,7 +1328,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
 
     const addTrack = (t: Track) => {
       if (t && t.id && !seenIds.has(t.id)) {
-        if (isNonMusicOrNoise(t)) return;
+        if (isNonMusicOrNoise(t) || isTrackIgnoredOrDisliked(t)) return;
         seenIds.add(t.id);
         const art =
           t.album?.images?.[0]?.url ||
@@ -1404,7 +1408,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
             searchSpotify(cleanedSongQuery),
             new Promise<null>((r) => setTimeout(() => r(null), 3000)),
           ]);
-          const candidateList: Track[] = filterMusicTracksOnly(searchRes?.tracks || []);
+          const candidateList: Track[] = filterPlayableDJ(searchRes?.tracks || []);
           if (candidateList.length > 0) {
             const firstCand = candidateList[0];
             const candTitle = (firstCand.name || '').toLowerCase();
@@ -1456,7 +1460,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
           validCandidates.map((gt: any) => resolveRecommendedTrack(String(gt.title), String(gt.artist || '')))
         );
         resolved.forEach((t) => {
-          if (t && !isNonMusicOrNoise(t)) groqCandidates.push(t);
+          if (t && !isNonMusicOrNoise(t) && !isTrackIgnoredOrDisliked(t)) groqCandidates.push(t);
         });
       }
 
@@ -1464,7 +1468,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
       if (spotifyRecs.length + groqCandidates.length < 6 && artistName) {
         try {
           const sRes = await searchSpotify(`${artistName} exitos similares`);
-          searchSimilar = filterMusicTracksOnly(sRes?.tracks || []);
+          searchSimilar = filterPlayableDJ(sRes?.tracks || []);
         } catch {}
       }
 
@@ -1496,8 +1500,8 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
         ...allUserTracks.filter(isNotTargetSong),
       ]);
 
-      const similarTracks = filterMusicTracksOnly(rawSimilar).slice(0, 10);
-      const finalSet = [songTarget, ...similarTracks];
+      const similarTracks = filterPlayableDJ(rawSimilar).slice(0, 10);
+      const finalSet = filterPlayableDJ([songTarget, ...similarTracks]);
 
       let customSpeech = groqResult?.speech ? cleanTextForNaturalTTS(groqResult.speech) : '';
       if (!customSpeech || !customSpeech.toLowerCase().includes(songTitle.toLowerCase().slice(0, 8))) {
@@ -1623,7 +1627,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
         );
         const matched: Track[] = [];
         for (const match of resolved) {
-          if (match && !matched.some((m) => m.name.toLowerCase() === match.name.toLowerCase())) {
+          if (match && !isTrackIgnoredOrDisliked(match) && !matched.some((m) => m.name.toLowerCase() === match.name.toLowerCase())) {
             matched.push(match);
           }
         }
@@ -1642,7 +1646,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
       finalSet = hashtagSet.length >= 8 ? hashtagSet : (allUserTracks.length > 0 ? allUserTracks.slice(0, 15) : hashtagSet);
     }
 
-    finalSet = filterMusicTracksOnly(finalSet);
+    finalSet = filterPlayableDJ(finalSet);
 
     // The DJ always says what is about to play (the local lines did not name the song)
     const first = finalSet[0];
@@ -1741,13 +1745,13 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
       // New blocks from the library, skipping what already sounded in this session
       try {
         const built = await buildSegmentedDJSet({ userName: cleanName, exclude: previousIds });
-        nextSet = filterMusicTracksOnly(built.tracks);
+        nextSet = filterPlayableDJ(built.tracks);
         segments = built.segments.filter((s) => s.startIndex < nextSet.length);
       } catch {}
     }
     if (nextSet.length < 3) {
       const currentTag = state.currentHashtag || getDominantUserHashtag();
-      nextSet = filterMusicTracksOnly(await getCuratedSetForHashtag(currentTag, 15, previousIds));
+      nextSet = filterPlayableDJ(await getCuratedSetForHashtag(currentTag, 15, previousIds));
       const prevTitle = state.segments[0]?.title || state.currentSetTitle || (isEnglishUI() ? 'Your mix' : 'Tu mezcla');
       const speech = pickDynamicSpeech(
         'set_more',

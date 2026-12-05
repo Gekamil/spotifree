@@ -22,6 +22,7 @@ import {
   VideoSwitchNativeIcon,
   AudioSwitchNativeIcon,
   ShareNativeIcon,
+  TrashNativeIcon,
 } from '../icons/SpotifyNativeIcons';
 import { formatDuration } from '../../utils/formatters';
 import { openAudioSourceSheet } from '../../utils/audioSourceSheet';
@@ -233,7 +234,8 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
     }
   }, [currentTrack?.id, isMenuOpen]);
   const sleepActive = useSleepTimer((s) => s.endsAt !== null || Boolean(s.trackId));
-  const { labsEnabled, speedControlEnabled, tasteRatingEnabled, playbackSpeed } = useLabsStore();
+  const { labsEnabled, speedControlEnabled, tasteRatingEnabled, playbackSpeed, dislikedTasteKeys } = useLabsStore();
+  void dislikedTasteKeys;
   const dislikeCurrentTrack = usePlayerStore((s) => s.dislikeCurrentTrack);
   const [artistPicture, setArtistPicture] = useState<string | null>(null);
   const [isCanvasMode, setIsCanvasMode] = useState(false);
@@ -835,7 +837,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                     e.stopPropagation();
                     if (isCurrentDisliked) {
                       undoNotInterested(currentTrack);
-                      useLabsStore.getState().clearAllDislikes();
+                      useLabsStore.getState().clearTrackDislike(currentTrack);
                       showGlobalToast('Podremos volver a ponértela');
                     } else {
                       dislikeCurrentTrack();
@@ -1417,29 +1419,107 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                 </div>
               </button>
 
-              {/* 4: Ocultar en esta lista */}
-              <button
-                onClick={() => {
-                  const t = currentTrack;
-                  dismissMenu();
-                  if (isNotInterested(t)) {
-                    undoNotInterested(t);
-                    showGlobalToast('Podremos volver a ponértela');
-                  } else {
-                    dislikeCurrentTrack();
-                    showGlobalToast('Oculta en esta lista');
-                  }
-                }}
-                className="w-full flex items-center gap-4 py-3.5 px-2 rounded-xl text-white hover:bg-white/5 active:bg-white/10 transition-colors cursor-pointer"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="text-white shrink-0">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-                <div className="text-left flex-1 min-w-0">
-                  <p className="font-medium text-[16px] text-white">Ocultar en esta lista</p>
-                </div>
-              </button>
+              {/* 4: Ocultar en esta lista / No me gusta */}
+              {(() => {
+                const isMenuTrackDisliked = Boolean(isNotInterested(currentTrack) || isTrackDisliked(currentTrack));
+                return (
+                  <>
+                    <button
+                      onClick={() => {
+                        const t = currentTrack;
+                        dismissMenu();
+                        if (isMenuTrackDisliked) {
+                          undoNotInterested(t);
+                          useLabsStore.getState().clearTrackDislike(t);
+                          showGlobalToast('Podremos volver a ponértela');
+                        } else {
+                          dislikeCurrentTrack();
+                          showGlobalToast('Oculta en esta lista');
+                        }
+                      }}
+                      className="w-full flex items-center gap-4 py-3.5 px-2 rounded-xl text-white hover:bg-white/5 active:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={isMenuTrackDisliked ? 'text-[#ff5c5c] shrink-0' : 'text-white shrink-0'}>
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                      <div className="text-left flex-1 min-w-0">
+                        <p className="font-medium text-[16px] text-white">
+                          {isMenuTrackDisliked ? 'Dejar de ocultar esta canción' : 'Ocultar en esta lista'}
+                        </p>
+                      </div>
+                    </button>
+
+                    {tasteRatingEnabled && (
+                      <button
+                        onClick={() => {
+                          const t = currentTrack;
+                          dismissMenu();
+                          if (isMenuTrackDisliked) {
+                            undoNotInterested(t);
+                            useLabsStore.getState().clearTrackDislike(t);
+                            showGlobalToast('Podremos volver a ponértela');
+                          } else {
+                            dislikeCurrentTrack();
+                          }
+                        }}
+                        className="w-full flex items-center gap-4 py-3.5 px-2 rounded-xl text-white hover:bg-white/5 active:bg-white/10 transition-colors cursor-pointer"
+                      >
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill={isMenuTrackDisliked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={isMenuTrackDisliked ? 'text-[#ff5c5c] shrink-0' : 'text-white shrink-0'}>
+                          <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
+                        </svg>
+                        <div className="text-left flex-1 min-w-0">
+                          <p className="font-medium text-[16px] text-white">
+                            {isMenuTrackDisliked ? 'Ya no te disgusta' : 'No me gusta esta canción'}
+                          </p>
+                        </div>
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+
+              {/* Eliminar de la playlist actual si viene de una lista editable/propia/Spotify */}
+              {(() => {
+                const ctxId = currentContextId || (currentTrack as any)?.playlistId || '';
+                const cleanCtx = ctxId.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+                const canRemoveFromPl = Boolean(
+                  cleanCtx &&
+                  cleanCtx !== 'liked-songs' &&
+                  cleanCtx !== 'user-liked-songs' &&
+                  cleanCtx !== 'tracks' &&
+                  !ctxId.includes('collection:tracks') &&
+                  !ctxId.startsWith('art-') &&
+                  !ctxId.startsWith('artist-') &&
+                  !ctxId.startsWith('alb-') &&
+                  !ctxId.startsWith('album-') &&
+                  ctxId !== 'dj-session' &&
+                  ctxId !== 'search-suggestions' &&
+                  ctxId !== 'recommended'
+                );
+                if (!canRemoveFromPl) return null;
+                return (
+                  <button
+                    onClick={() => {
+                      const t = currentTrack;
+                      dismissMenu();
+                      useSpotifyDataStore.getState().removeTrackFromPlaylist(ctxId, t.id, t);
+                      if (cleanCtx !== ctxId) {
+                        useSpotifyDataStore.getState().removeTrackFromPlaylist(cleanCtx, t.id, t);
+                      }
+                      (usePlayerStore.getState() as any).removeTrackFromPlaylistQueue?.(t);
+                      showGlobalToast('Canción eliminada de la playlist');
+                      usePlayerStore.getState().nextTrack();
+                    }}
+                    className="w-full flex items-center gap-4 py-3.5 px-2 rounded-xl text-[#ff5c5c] hover:bg-white/5 active:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <TrashNativeIcon size={22} className="text-[#ff5c5c] shrink-0" />
+                    <div className="text-left flex-1 min-w-0">
+                      <p className="font-semibold text-[16px] text-[#ff5c5c]">Eliminar de esta playlist</p>
+                    </div>
+                  </button>
+                );
+              })()}
 
               {/* 5: Añadir a la cola */}
               <button

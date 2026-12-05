@@ -25,16 +25,16 @@ import {
 import { useUIStore } from '../store/useUIStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useStatsStore } from '../store/useStatsStore';
-import { useLabsStore } from './labsService';
+import { useLabsStore, applyRemoteTasteRatingData, exportTasteRatingData } from './labsService';
 import { useAIDJStore } from './aiDJService';
 import { audioEngine } from './audioEngine';
-import { getRemovedTrackIdsForPlaylist, getSharedPlaylistById, getActiveUserId, setActiveUserId, clearActiveUserId } from '../utils/userStorage';
+import { getRemovedTrackIdsForPlaylist, getSharedPlaylistById, getActiveUserId, setActiveUserId, clearActiveUserId, filterRemovedTracksFromList, exportRemovedTracksMap, applyRemoteRemovedTracksMap } from '../utils/userStorage';
 import { deduplicateTracks } from '../utils/trackDeduplication';
 import { applyRemoteSettings } from './settingsSync';
 import { applyRemotePlayback, resetPlaybackSyncCoordinator } from './playbackSync';
 import { clearNativePlaybackBackup } from './nativeMedia';
 import { resetSpotifreeMixes, refreshSpotifreeMixes } from './spotifreeMixes';
-import { resetNotInterestedCache } from '../utils/notInterested';
+import { resetNotInterestedCache, applyRemoteNotInterestedData, exportNotInterestedData } from '../utils/notInterested';
 import { notifyRecentSearchesUpdated, getRecentSearches } from '../utils/recentSearches';
 import { showGlobalToast } from '../utils/globalToast';
 import { create } from 'zustand';
@@ -122,6 +122,8 @@ function hasRemoteLibraryChanges(
     const localTotal = localMatch.tracks?.total ?? localItems.length;
 
     if (cloudItems.length > localItems.length) return true;
+    if (cloudItems.length > 0 && cloudItems.length < localItems.length) return true;
+    if (cloudTotal === 0 && cloudItems.length === 0 && localItems.length > 0) return true;
     if (cloudTotal > localTotal) return true;
     if ((cp.name || '') !== (localMatch.name || '')) return true;
     if ((cp.description || '') !== (localMatch.description || '')) return true;
@@ -305,8 +307,14 @@ export function mergeAccountPlaylists(
 
   const processList = (list: Playlist[]) => {
     if (!Array.isArray(list)) return;
-    for (const p of list) {
-      if (!p?.id || isDeleted(p.id)) continue;
+    for (const rawP of list) {
+      if (!rawP?.id || isDeleted(rawP.id)) continue;
+      const filteredItems = Array.isArray(rawP.tracks?.items)
+        ? filterRemovedTracksFromList(rawP.id, rawP.tracks.items)
+        : undefined;
+      const p: Playlist = filteredItems !== undefined
+        ? { ...rawP, tracks: { ...rawP.tracks, total: filteredItems.length, items: filteredItems } }
+        : rawP;
       const c = cleanPid(p.id);
       const existing = map.get(p.id) || (c ? map.get(c) : undefined);
       if (!existing) {
@@ -315,7 +323,8 @@ export function mergeAccountPlaylists(
       } else {
         const existingCount = existing.tracks?.items?.length || 0;
         const incomingCount = p.tracks?.items?.length || 0;
-        if (incomingCount > existingCount) {
+        // Only fill a stub from secondary; never let stale secondary tracks overwrite primary's removals/edits
+        if (existingCount === 0 && incomingCount > 0) {
           map.set(p.id, p);
           if (c) map.set(c, p);
         }
@@ -848,6 +857,23 @@ export async function syncSpotifreeAccount(
       if (!merged.stats) (merged as any).stats = {};
       (merged as any).stats.listeningStats = localStatsExport;
     }
+    if (hasPlaylistsInPayload || hasLikesInPayload) {
+      const removedMap = exportRemovedTracksMap();
+      if (Object.keys(removedMap).length > 0) {
+        if (!merged.stats) (merged as any).stats = {};
+        (merged as any).stats.removedTracksByPlaylist = removedMap;
+      }
+      const tasteData = exportTasteRatingData();
+      if (tasteData.updatedAt > 0 || tasteData.dislikedTasteKeys.length > 0 || tasteData.likedTasteKeys.length > 0) {
+        if (!merged.stats) (merged as any).stats = {};
+        (merged as any).stats.tasteRating = tasteData;
+      }
+      const notIntData = exportNotInterestedData();
+      if (notIntData.updatedAt > 0 || notIntData.keys.length > 0) {
+        if (!merged.stats) (merged as any).stats = {};
+        (merged as any).stats.notInterested = notIntData;
+      }
+    }
   } catch {}
 
   // 0. Persist synchronously to localStorage BEFORE async network Firestore save
@@ -954,9 +980,14 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
   } catch {}
   try {
     useLabsStore.getState().loadTasteKeysForUser(userId);
+    if (st.tasteRating) applyRemoteTasteRatingData(st.tasteRating);
   } catch {}
   try {
     resetNotInterestedCache();
+    if (st.notInterested) applyRemoteNotInterestedData(st.notInterested);
+  } catch {}
+  try {
+    if (st.removedTracksByPlaylist) applyRemoteRemovedTracksMap(st.removedTracksByPlaylist);
   } catch {}
 
   // If switching accounts: stop audio and reset player if no remote playback
@@ -1202,14 +1233,21 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
         slimClean.forEach((p) => {
           if (p && p.id) {
             const c = cleanPid(p.id);
-            const incomingCount = p.tracks?.items?.length || 0;
-            const existingCount = cacheObj[p.id]?.tracks?.items?.length || 0;
-            if (incomingCount > 0 || existingCount === 0) {
-              cacheObj[p.id] = p;
+            const cleanedItems = Array.isArray(p.tracks?.items)
+              ? filterRemovedTracksFromList(p.id, p.tracks.items)
+              : [];
+            const incomingCount = cleanedItems.length;
+            const existingItems = cacheObj[p.id]?.tracks?.items;
+            const existingCount = existingItems?.length || 0;
+            if (Array.isArray(p.tracks?.items) && (incomingCount > 0 || (p.tracks?.total ?? 0) === 0 || existingCount === 0)) {
+              cacheObj[p.id] = { ...p, tracks: { total: incomingCount, items: cleanedItems } };
+            } else if (existingCount > 0 && Array.isArray(existingItems)) {
+              const filteredExisting = filterRemovedTracksFromList(p.id, existingItems);
+              cacheObj[p.id] = { ...cacheObj[p.id], tracks: { total: filteredExisting.length, items: filteredExisting } };
             }
-            if (incomingCount > 0 && isPreservedListForStorage(p) && c) {
+            if (Array.isArray(p.tracks?.items) && isPreservedListForStorage(p) && c) {
               try {
-                window.localStorage.setItem(`spotifree_playlist_tracks_${c}`, JSON.stringify(p.tracks.items));
+                window.localStorage.setItem(`spotifree_playlist_tracks_${c}`, JSON.stringify(cleanedItems));
               } catch {}
             }
           }
@@ -1234,7 +1272,12 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
           });
 
           const rawExisting = window.localStorage.getItem(`spotifree_custom_liked_songs_${userId}`);
-          let existingLiked: any[] = rawExisting ? JSON.parse(rawExisting) : [];
+          const existingLikedRaw: any[] = rawExisting ? JSON.parse(rawExisting) : [];
+          const existingLiked: any[] = existingLikedRaw.filter((t) => {
+            const c = (t?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+            const sig = t?.name && t?.artists?.[0]?.name ? `sig:${t.name.toLowerCase().trim()}::${t.artists[0].name.toLowerCase().trim()}` : '';
+            return !likedRemovedSet.has(t?.id) && !likedRemovedSet.has(c) && (!sig || !likedRemovedSet.has(sig));
+          });
           // Preserve existing liked tracks if cleanLikedItems is smaller
           const mergedLiked = cleanLikedItems.length >= existingLiked.length
             ? cleanLikedItems
@@ -1308,10 +1351,19 @@ export function reconcileAccountWithLocalSnapshot(
     ...(Array.isArray(localSaved.deletedPlaylistIds) ? localSaved.deletedPlaylistIds : []),
   ]);
 
-  // Two-way merge playlists so no playlist created on mobile or locally is lost
+  const hasNewerLocal = localTs > cloudTs;
+  try {
+    applyRemoteRemovedTracksMap((baseCloudAcc as any)?.stats?.removedTracksByPlaylist);
+    applyRemoteTasteRatingData((baseCloudAcc as any)?.stats?.tasteRating);
+    applyRemoteNotInterestedData((baseCloudAcc as any)?.stats?.notInterested);
+  } catch {}
+
+  // Two-way merge playlists so newer edits/removals win and no playlist is lost
   const cloudPlaylists = Array.isArray(baseCloudAcc.playlists) ? baseCloudAcc.playlists : [];
   const localPlaylists = Array.isArray(localSaved.playlists) ? localSaved.playlists : [];
-  const mergedPlaylists = mergeAccountPlaylists(cloudPlaylists, localPlaylists, deletedSet);
+  const mergedPlaylists = hasNewerLocal
+    ? mergeAccountPlaylists(localPlaylists, cloudPlaylists, deletedSet)
+    : mergeAccountPlaylists(cloudPlaylists, localPlaylists, deletedSet);
 
   // Two-way merge liked tracks
   const likedRemovedSet = getRemovedTrackIdsForPlaylist('liked-songs');
@@ -1322,7 +1374,6 @@ export function reconcileAccountWithLocalSnapshot(
     return !likedRemovedSet.has(id) && !likedRemovedSet.has(c);
   });
 
-  const hasNewerLocal = localTs > cloudTs;
   const hasLocalPlaylistsMissingInCloud = localPlaylists.some(
     (lp) => lp && lp.id && !cloudPlaylists.some((cp) => cp && cp.id === lp.id) && !deletedSet.has(lp.id)
   );
@@ -1515,6 +1566,9 @@ export function initAuthListener(): () => void {
 
         const cloudPlaylists = Array.isArray(fresh.playlists) ? fresh.playlists : [];
         const localPlaylists = Array.isArray(currentLocal?.playlists) ? currentLocal.playlists : [];
+        const remoteRemovedChanged = applyRemoteRemovedTracksMap((fresh as any)?.stats?.removedTracksByPlaylist);
+        applyRemoteTasteRatingData((fresh as any)?.stats?.tasteRating);
+        applyRemoteNotInterestedData((fresh as any)?.stats?.notInterested);
         const cloudDeletedIds = Array.isArray(fresh.deletedPlaylistIds) ? fresh.deletedPlaylistIds : [];
         const localDeletedIds = Array.isArray(currentLocal?.deletedPlaylistIds) ? currentLocal.deletedPlaylistIds : [];
 
@@ -1543,13 +1597,15 @@ export function initAuthListener(): () => void {
         const cloudLikes = Array.isArray(fresh.likedTracks) ? fresh.likedTracks : [];
         const localLikes = Array.isArray(currentLocal?.likedTracks) ? currentLocal.likedTracks : [];
 
-        const hasCloudLibraryDiff = hasRemoteLibraryChanges(
-          cloudPlaylists,
-          localPlaylists,
-          cloudLikes,
-          localLikes,
-          deletedSet
-        );
+        const hasCloudLibraryDiff =
+          remoteRemovedChanged ||
+          hasRemoteLibraryChanges(
+            cloudPlaylists,
+            localPlaylists,
+            cloudLikes,
+            localLikes,
+            deletedSet
+          );
         const hasLocalMissingInCloud = localPlaylists.some((lp) => {
           if (!lp?.id) return false;
           const c = cleanPid(lp.id);
@@ -1606,7 +1662,7 @@ export function initAuthListener(): () => void {
           updatedAt: Math.max(fresh.updatedAt || Date.now(), localTs),
         };
 
-        if (firstSnapshot || libraryActuallyChanged || storeOutOfSync || freshTs > localTs) {
+        if (firstSnapshot || libraryActuallyChanged || storeOutOfSync || freshTs > localTs || remoteRemovedChanged) {
           saveCurrentSpotifreeAccount(freshAcc);
           applyAccountToAppStores(freshAcc);
         }

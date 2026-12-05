@@ -23,6 +23,9 @@ export const SYNCED_SETTING_KEYS = [
   'spotifree_car_lyrics',
   'spotifree_source_overrides',
   'spotifree_dj_voice_choice',
+  'spotifree_labs_enabled',
+  'spotifree_taste_rating_enabled',
+  'spotifree_labs_speed_enabled',
 ] as const;
 
 export interface SyncedSettings {

@@ -25,8 +25,24 @@ const storeKey = () => {
     return 'spotifree_not_interested_active';
   }
 };
+const tsKey = () => `${storeKey()}_ts`;
 
 let cache: { key: string; set: Set<string> } | null = null;
+let pushNotInterestedTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleNotInterestedSync(keys: string[], updatedAt: number): void {
+  if (typeof window === 'undefined') return;
+  if (pushNotInterestedTimer) clearTimeout(pushNotInterestedTimer);
+  pushNotInterestedTimer = setTimeout(() => {
+    import('../services/spotifreeAuth')
+      .then(({ getSavedSpotifreeAccount, syncSpotifreeAccount }) => {
+        const acc = getSavedSpotifreeAccount();
+        if (!acc?.uid) return;
+        syncSpotifreeAccount({ stats: { notInterested: { keys, updatedAt } } }).catch(() => {});
+      })
+      .catch(() => {});
+  }, 600);
+}
 
 export function resetNotInterestedCache(): void {
   cache = null;
@@ -41,10 +57,45 @@ function load(): Set<string> {
   cache = { key: k, set };
   return set;
 }
-function save(set: Set<string>) {
+function save(set: Set<string>, syncRemote = true) {
+  const keys = [...set].slice(-2000);
+  const now = Date.now();
   try {
-    localStorage.setItem(storeKey(), JSON.stringify([...set].slice(-2000)));
+    localStorage.setItem(storeKey(), JSON.stringify(keys));
+    if (syncRemote) localStorage.setItem(tsKey(), String(now));
   } catch {}
+  if (syncRemote) scheduleNotInterestedSync(keys, now);
+}
+
+export function exportNotInterestedData(): { keys: string[]; updatedAt: number } {
+  const keys = [...load()].slice(-2000);
+  let updatedAt = 0;
+  try {
+    updatedAt = Number(localStorage.getItem(tsKey()) || 0);
+  } catch {}
+  return { keys, updatedAt };
+}
+
+export function applyRemoteNotInterestedData(remote?: { keys?: string[]; updatedAt?: number } | null): boolean {
+  if (typeof window === 'undefined' || !remote || !Array.isArray(remote.keys)) return false;
+  try {
+    const localTs = Number(localStorage.getItem(tsKey()) || 0);
+    const remoteTs = Number(remote.updatedAt || 0);
+    if (localTs > 0 && remoteTs <= localTs) return false;
+    const cleanKeys = remote.keys.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(-2000);
+    const nextSet = new Set(cleanKeys);
+    const prevSet = load();
+    const changed = nextSet.size !== prevSet.size || cleanKeys.some((k) => !prevSet.has(k));
+    localStorage.setItem(storeKey(), JSON.stringify(cleanKeys));
+    if (remoteTs > 0) localStorage.setItem(tsKey(), String(remoteTs));
+    cache = { key: storeKey(), set: nextSet };
+    if (changed) {
+      window.dispatchEvent(new CustomEvent('spotifree:not-interested'));
+    }
+    return changed;
+  } catch {
+    return false;
+  }
 }
 
 export function isNotInterested(t: Pick<Track, 'name' | 'artists'> | null | undefined): boolean {

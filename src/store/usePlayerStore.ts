@@ -384,6 +384,7 @@ interface PlayerState {
   toggleRepeat: () => void;
   toggleLike: (trackId: string, trackObj?: Track) => void;
   dislikeCurrentTrack: () => void;
+  removeTrackFromPlaylistQueue: (track: Track) => void;
   addToQueue: (tracks: Track | Track[]) => void;
   setQueue: (tracks: Track[]) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
@@ -442,16 +443,45 @@ const store = create<PlayerState>((set, get) => ({
     ...(name !== undefined ? { currentContextName: name } : {}),
   }),
 
+  removeTrackFromPlaylistQueue: (track: Track) => {
+    if (!track) return;
+    const clean = (track.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    const targetName = (track.name || '').toLowerCase().trim();
+    const targetArt = (track.artists?.[0]?.name || '').toLowerCase().trim();
+    const keepTrack = (t?: Track | null) => {
+      if (!t) return false;
+      const tc = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+      if (t.id === track.id || (clean && (tc === clean || t.id === `spotify:track:${clean}`))) return false;
+      if (targetName && (t.name || '').toLowerCase().trim() === targetName) {
+        const ta = (t.artists?.[0]?.name || '').toLowerCase().trim();
+        if (!targetArt || !ta || ta === targetArt) return false;
+      }
+      return true;
+    };
+    set((s) => ({
+      queue: s.queue.filter(keepTrack),
+      originalQueue: s.originalQueue.filter(keepTrack),
+      playedInShuffle: s.playedInShuffle.filter((id) => id !== track.id && id !== clean),
+    }));
+    if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
+  },
+
   dislikeCurrentTrack: () => {
     const { currentTrack, repeatMode } = get();
     if (!currentTrack) return;
     markNotInterested(currentTrack);
     useLabsStore.getState().markTasteDislike(currentTrack);
     showGlobalToast('No volveremos a ponerte esta canción');
+    const nextCandidate = get().getNextTrack();
+    get().removeTrackFromPlaylistQueue(currentTrack);
     if (repeatMode === 'one') {
       set({ repeatMode: 'off' });
     }
-    get().nextTrack();
+    if (nextCandidate && nextCandidate.id !== currentTrack.id) {
+      get().playTrack(nextCandidate);
+    } else {
+      get().nextTrack();
+    }
   },
 
   addToQueue: (tracks: Track | Track[]) => {
@@ -521,21 +551,30 @@ const store = create<PlayerState>((set, get) => ({
       : (newQueue || state.queue)
     ).filter((t: any) => !isSmartOrInjectedTrack(t));
 
-    const rawOriginal = deduplicateTracks(baseSource).map(hydrateTrackCoverSync);
+    const isExcludedTrack = (t?: Track | null) => Boolean(t && (isNotInterested(t) || isTrackDisliked(t)));
+    const rawOriginal = deduplicateTracks(baseSource)
+      .filter((t) => !isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+      .map(hydrateTrackCoverSync);
     let activeQueue: Track[];
     if (newQueue) {
       if (state.isShuffle) {
         const others = shuffleTracks(rawOriginal.filter((t) => t.id !== hydratedTrack.id), lastPlayedAt);
         activeQueue = [hydratedTrack, ...others];
       } else {
-        activeQueue = (isClickFromActiveQueue ? newQueue : rawOriginal).map(hydrateTrackCoverSync);
+        const filteredClickQueue = isClickFromActiveQueue
+          ? newQueue.filter((t) => !isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+          : rawOriginal;
+        activeQueue = filteredClickQueue.map(hydrateTrackCoverSync);
       }
     } else {
       const exists = state.queue.some((t) => t && (t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id)));
+      const cleanedStateQueue = state.queue
+        .filter((t) => !isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
+        .map(hydrateTrackCoverSync);
       if (!exists && hydratedTrack) {
-        activeQueue = [hydratedTrack, ...state.queue.map(hydrateTrackCoverSync)];
+        activeQueue = [hydratedTrack, ...cleanedStateQueue];
       } else {
-        activeQueue = state.queue.map(hydrateTrackCoverSync);
+        activeQueue = cleanedStateQueue;
       }
     }
 
@@ -919,6 +958,7 @@ const store = create<PlayerState>((set, get) => ({
               if (!c?.id || existingIds.has(c.id)) return false;
               const cTitle = (c.name || '').toLowerCase().trim();
               if (existingTitles.has(cTitle)) return false;
+              if (isNotInterested(c) || isTrackDisliked(c)) return false;
               return true;
             });
           }
@@ -940,6 +980,7 @@ const store = create<PlayerState>((set, get) => ({
                 if (!c?.id || existingIds.has(c.id)) return false;
                 const cTitle = (c.name || '').toLowerCase().trim();
                 if (existingTitles.has(cTitle)) return false;
+                if (isNotInterested(c) || isTrackDisliked(c)) return false;
                 return true;
               });
             }
@@ -1014,6 +1055,7 @@ const store = create<PlayerState>((set, get) => ({
                 if (!item?.id || existingIds.has(item.id)) continue;
                 const cleanTitle = (item.name || '').toLowerCase().trim();
                 if (existingTitles.has(cleanTitle)) continue;
+                if (isNotInterested(item) || isTrackDisliked(item)) continue;
 
                 existingIds.add(item.id);
                 existingTitles.add(cleanTitle);
@@ -1046,6 +1088,7 @@ const store = create<PlayerState>((set, get) => ({
                 if (!item?.id || existingIds.has(item.id)) continue;
                 const cleanTitle = (item.name || '').toLowerCase().trim();
                 if (existingTitles.has(cleanTitle)) continue;
+                if (isNotInterested(item) || isTrackDisliked(item)) continue;
 
                 existingIds.add(item.id);
                 existingTitles.add(cleanTitle);
@@ -1123,7 +1166,7 @@ const store = create<PlayerState>((set, get) => ({
     const { queue, currentTrack, repeatMode, preselectedNextTrackId } = get();
     if (queue.length === 0) return null;
 
-    const isExcluded = (t?: Track | null) => !t || isNotInterested(t) || (isTasteRatingActive() && isTrackDisliked(t));
+    const isExcluded = (t?: Track | null) => Boolean(!t || isNotInterested(t) || isTrackDisliked(t));
 
     if (repeatMode === 'one' && currentTrack && !isExcluded(currentTrack)) {
       return currentTrack;
@@ -1178,17 +1221,25 @@ const store = create<PlayerState>((set, get) => ({
       return Array(count).fill(currentTrack);
     }
 
+    const isExcluded = (t?: Track | null) => Boolean(!t || isNotInterested(t) || isTrackDisliked(t));
     const currentIndex = findTrackIndexInQueue(queue, currentTrack);
     const result: Track[] = [];
 
     if (currentIndex >= 0) {
-      for (let i = 1; i <= count; i++) {
-        const targetIdx = currentIndex + i;
+      let step = 1;
+      const maxSteps = queue.length * 2;
+      while (result.length < count && step <= maxSteps) {
+        const targetIdx = currentIndex + step;
+        step++;
         if (targetIdx < queue.length) {
-          result.push(queue[targetIdx]);
+          const cand = queue[targetIdx];
+          if (!isExcluded(cand)) result.push(cand);
         } else if (repeatMode === 'all') {
           const wrapIdx = (targetIdx - queue.length) % queue.length;
-          result.push(queue[wrapIdx]);
+          const cand = queue[wrapIdx];
+          if (!isExcluded(cand)) result.push(cand);
+        } else {
+          break;
         }
       }
       if (result.length > 0) return result;

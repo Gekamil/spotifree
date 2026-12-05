@@ -20,6 +20,8 @@ import { useUIStore } from '../../store/useUIStore';
 import { showGlobalToast } from '../../utils/globalToast';
 import { isFollowingArtist, toggleFollowArtist } from '../../utils/artistFollow';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
+import { useLabsStore, isTrackIgnoredOrDisliked } from '../../services/labsService';
+import { undoNotInterested } from '../../utils/notInterested';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
 import { formatDuration, stripHtml, sanitizePlaylistDescription, formatAddedAt, parseAddedAtTimestamp, backfillAddedAtFromRemote } from '../../utils/formatters';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
@@ -175,6 +177,19 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
   const { openContextMenu, openEditPlaylistModal, openAddToPlaylistModal, setActiveMainTab } = useUIStore();
   const { user, playlists: allUserPlaylists } = useSpotifyDataStore();
+  const { tasteRatingEnabled, dislikedTasteKeys } = useLabsStore();
+  const [, setDislikeVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setDislikeVersion((v) => v + 1);
+    window.addEventListener('spotifree:not-interested', bump);
+    window.addEventListener('spotifree:not-interested-cleared', bump);
+    return () => {
+      window.removeEventListener('spotifree:not-interested', bump);
+      window.removeEventListener('spotifree:not-interested-cleared', bump);
+    };
+  }, []);
+  void tasteRatingEnabled;
+  void dislikedTasteKeys;
   useAutoCovers((s) => s.version); // repaint when the songs' collage is ready
   const [isDownloaded, setIsDownloaded] = useState<boolean>(() => isPlaylistDownloaded(playlist.id));
   const [isDownloading, setIsDownloading] = useState(false);
@@ -528,17 +543,15 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           return !removedSet.has(t.id) && !removedSet.has(c) && (!sig || !removedSet.has(sig));
         };
         const filtered = updated.tracks.items.filter(isNotRemoved);
-        if (filtered.length > 0) {
-          setDynamicTracks(filtered);
-          setDynamicPlaylist((prev) => ({
-            ...prev,
-            ...updated,
-            id: playlist.id,
-            tracks: { total: filtered.length, items: filtered },
-          }));
-          setLoading(false);
-          setNetworkError(false);
-        }
+        setDynamicTracks(filtered);
+        setDynamicPlaylist((prev) => ({
+          ...prev,
+          ...updated,
+          id: playlist.id,
+          tracks: { total: filtered.length, items: filtered },
+        }));
+        setLoading(false);
+        setNetworkError(false);
       }
     };
 
@@ -548,7 +561,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       if (
         (dynamicPlaylist.id === updatedId || cleanCurrent === updatedCleanId) &&
         updatedPlaylist?.tracks?.items &&
-        updatedPlaylist.tracks.items.length > 0
+        Array.isArray(updatedPlaylist.tracks.items)
       ) {
         const removedSet = getRemovedTrackIdsForPlaylist(cleanCurrent);
         const isNotRemoved = (t: Track) => {
@@ -557,17 +570,15 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           return !removedSet.has(t.id) && !removedSet.has(c) && (!sig || !removedSet.has(sig));
         };
         const filtered = updatedPlaylist.tracks.items.filter(isNotRemoved);
-        if (filtered.length > 0) {
-          setDynamicTracks(filtered);
-          setDynamicPlaylist((prev) => ({
-            ...prev,
-            ...updatedPlaylist,
-            id: playlist.id,
-            tracks: { total: filtered.length, items: filtered },
-          }));
-          setLoading(false);
-          setNetworkError(false);
-        }
+        setDynamicTracks(filtered);
+        setDynamicPlaylist((prev) => ({
+          ...prev,
+          ...updatedPlaylist,
+          id: playlist.id,
+          tracks: { total: filtered.length, items: filtered },
+        }));
+        setLoading(false);
+        setNetworkError(false);
       }
     };
 
@@ -1195,11 +1206,14 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             setLoading(false);
             if (pendingPlayAllRef.current) {
               pendingPlayAllRef.current = false;
-              const isShuffleActive = shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
-              const start = isShuffleActive && artistTracks.length > 1
-                ? artistTracks[Math.floor(Math.random() * artistTracks.length)]
-                : artistTracks[0];
-              playTrack(start, artistTracks, playlist.id);
+              const playableArtistTracks = artistTracks.filter((t) => !isTrackIgnoredOrDisliked(t));
+              if (playableArtistTracks.length > 0) {
+                const isShuffleActive = shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
+                const start = isShuffleActive && playableArtistTracks.length > 1
+                  ? playableArtistTracks[Math.floor(Math.random() * playableArtistTracks.length)]
+                  : playableArtistTracks[0];
+                playTrack(start, playableArtistTracks, playlist.id);
+              }
             }
             artistTracks.slice(0, 3).forEach((t) => {
               const q = `${t.name} ${t.artists?.[0]?.name || ''}`.trim();
@@ -1805,18 +1819,23 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       togglePlay();
       return;
     }
+    const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
+    if (playableTracks.length === 0) {
+      showGlobalToast('Todas las canciones de esta lista están marcadas como No me gusta');
+      return;
+    }
     const isShuffleActive = shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
     let startTrack: Track;
-    if (isShuffleActive && tracksWithPlaylistId.length > 1) {
-      const rndIdx = Math.floor(Math.random() * tracksWithPlaylistId.length);
-      startTrack = tracksWithPlaylistId[rndIdx];
+    if (isShuffleActive && playableTracks.length > 1) {
+      const rndIdx = Math.floor(Math.random() * playableTracks.length);
+      startTrack = playableTracks[rndIdx];
     } else {
-      startTrack = tracksWithPlaylistId[0];
+      startTrack = playableTracks[0];
     }
     // Pass clean un-shuffled playlist tracks as context so originalQueue is preserved for toggling shuffle off
-    playTrack(startTrack, tracksWithPlaylistId, playlist.id);
+    playTrack(startTrack, playableTracks, playlist.id);
     if (shuffleMode === 'smart') {
-      usePlayerStore.getState().populateSmartShuffleRecommendations(tracksWithPlaylistId);
+      usePlayerStore.getState().populateSmartShuffleRecommendations(playableTracks);
     }
   };
 
@@ -1824,11 +1843,16 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     if (currentTrack?.id === track.id || matchTrackId(currentTrack?.id, track.id)) {
       togglePlay();
     } else {
+      if (isTrackIgnoredOrDisliked(track)) {
+        showGlobalToast('Canción marcada como No me gusta (puedes reactivarla con su icono)');
+        return;
+      }
+      const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
       const clickedTrack = { ...track, playlistId: playlist.id };
-      const clickedIndex = findTrackIndexInQueue(tracksWithPlaylistId, track);
+      const clickedIndex = findTrackIndexInQueue(playableTracks, track);
       const sequentialQueue = clickedIndex >= 0
-        ? [...tracksWithPlaylistId.slice(clickedIndex), ...tracksWithPlaylistId.slice(0, clickedIndex)]
-        : tracksWithPlaylistId;
+        ? [...playableTracks.slice(clickedIndex), ...playableTracks.slice(0, clickedIndex)]
+        : playableTracks;
       playTrack(clickedTrack, sequentialQueue, playlist.id);
     }
   };
@@ -1985,8 +2009,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     showGlobalToast(`Reproduciendo ${item.name}...`);
     try {
       const res = await fetchAlbumTracks(item.id, item.name, dynamicPlaylist.name, item.cover || undefined);
-      if (res.tracks && res.tracks.length > 0) {
-        playTrack(res.tracks[0], res.tracks, item.id, item.name);
+      const playableAlb = (res.tracks || []).filter((t) => !isTrackIgnoredOrDisliked(t));
+      if (playableAlb.length > 0) {
+        playTrack(playableAlb[0], playableAlb, item.id, item.name);
         return;
       }
     } catch {}
@@ -1999,7 +2024,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(pl.id)}`);
       if (res.ok) {
         const data = await res.json();
-        const items = Array.isArray(data?.tracks?.items) ? data.tracks.items : [];
+        const items = (Array.isArray(data?.tracks?.items) ? data.tracks.items : []).filter((t: Track) => !isTrackIgnoredOrDisliked(t));
         if (items.length > 0) {
           playTrack(items[0], items, pl.id, pl.name);
           return;
@@ -2857,6 +2882,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               const isThisTrackPlaying = isPlaying && currentTrack?.id === track.id;
               const isThisTrackSelected = currentTrack?.id === track.id;
               const isLiked = isTrackLiked(track.id, track);
+              const isDisliked = isTrackIgnoredOrDisliked(track);
 
               const cleanId = (track.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
               const feat: AudioFeature =
@@ -2921,7 +2947,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                     </div>
 
                     {/* Track Title + Artists */}
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
+                    <div className={`flex items-center gap-3 min-w-0 pr-2 ${isDisliked ? 'opacity-55' : ''}`}>
                       {!isCompact && (
                         <TrackArtwork
                           src={trackCovers[track.id] || getTrackCoverUrl(track, dynamicPlaylist.images?.[0]?.url)}
@@ -2934,11 +2960,29 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                         <div className="flex items-center gap-2 min-w-0">
                           <p
                             className={`text-sm font-semibold truncate ${
-                              isThisTrackPlaying ? 'text-[#1ed760]' : 'text-white'
+                              isThisTrackPlaying ? 'text-[#1ed760]' : isDisliked ? 'text-[#a7a7a7] line-through decoration-white/30' : 'text-white'
                             }`}
                           >
                             {track.name}
                           </p>
+                          {isDisliked && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                undoNotInterested(track);
+                                useLabsStore.getState().clearTrackDislike(track);
+                                showGlobalToast('Podremos volver a ponértela');
+                              }}
+                              title="Canción marcada como No me gusta (clic para reactivar)"
+                              aria-label="Canción marcada como No me gusta"
+                              className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#ff5c5c]/20 text-[#ff5c5c] hover:bg-[#ff5c5c]/30 shrink-0 cursor-pointer transition-colors"
+                            >
+                              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
+                              </svg>
+                            </button>
+                          )}
                           {track.scVariant && track.scVariant !== 'official_like' && track.scVariantLabel && (
                             <span className="shrink-0 rounded-[2px] px-1.5 py-0.5 text-[9px] font-semibold bg-white/10 text-[#b3b3b3]">
                               {track.scVariantLabel}

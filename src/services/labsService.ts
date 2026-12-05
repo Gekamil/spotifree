@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Track } from '../types/spotify';
 import { getActiveUserId } from '../utils/userStorage';
+import { isNotInterested } from '../utils/notInterested';
 
 const KEYS = {
   labs: 'spotifree_labs_enabled',
@@ -22,6 +23,38 @@ function tasteLikesKey(userId?: string): string {
 function tasteDislikesKey(userId?: string): string {
   const uid = (userId || getActiveUserId() || 'guest').trim();
   return `spotifree_taste_dislikes_${uid}`;
+}
+
+function tasteSyncTsKey(userId?: string): string {
+  const uid = (userId || getActiveUserId() || 'guest').trim();
+  return `spotifree_taste_ts_${uid}`;
+}
+
+let pushTasteTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleTasteCloudSync(likedTasteKeys: string[], dislikedTasteKeys: string[], updatedAt: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(tasteSyncTsKey(), String(updatedAt));
+  } catch {}
+  if (pushTasteTimer) clearTimeout(pushTasteTimer);
+  pushTasteTimer = setTimeout(() => {
+    import('./spotifreeAuth')
+      .then(({ getSavedSpotifreeAccount, syncSpotifreeAccount }) => {
+        const acc = getSavedSpotifreeAccount();
+        if (!acc?.uid) return;
+        syncSpotifreeAccount({
+          stats: {
+            tasteRating: {
+              likedTasteKeys: likedTasteKeys.slice(-2000),
+              dislikedTasteKeys: dislikedTasteKeys.slice(-2000),
+              updatedAt,
+            },
+          },
+        }).catch(() => {});
+      })
+      .catch(() => {});
+  }, 600);
 }
 
 export const SPEED_SHEET_EVENT = 'spotifree:open-speed-sheet';
@@ -130,6 +163,7 @@ export interface LabsState {
   setTasteRatingEnabled: (enabled: boolean) => void;
   toggleTasteLike: (track: Track) => 'like' | null;
   markTasteDislike: (track: Track) => 'dislike' | null;
+  clearTrackDislike: (track: Track) => void;
   clearAllDislikes: () => void;
 }
 
@@ -281,6 +315,7 @@ export const useLabsStore = create<LabsState>((set, get) => ({
     writeStorage(tasteLikesKey(), JSON.stringify(nextLikes));
     writeStorage(tasteDislikesKey(), JSON.stringify(nextDislikes));
     set({ likedTasteKeys: nextLikes, dislikedTasteKeys: nextDislikes });
+    scheduleTasteCloudSync(nextLikes, nextDislikes, Date.now());
     return result;
   },
 
@@ -294,14 +329,83 @@ export const useLabsStore = create<LabsState>((set, get) => ({
     writeStorage(tasteLikesKey(), JSON.stringify(nextLikes));
     writeStorage(tasteDislikesKey(), JSON.stringify(nextDislikes));
     set({ likedTasteKeys: nextLikes, dislikedTasteKeys: nextDislikes });
+    scheduleTasteCloudSync(nextLikes, nextDislikes, Date.now());
     return 'dislike';
   },
 
+  clearTrackDislike: (track) => {
+    const sigs = getTrackTasteSignatures(track);
+    if (sigs.length === 0) return;
+    const state = get();
+    const nextDislikes = state.dislikedTasteKeys.filter((s) => !sigs.includes(s));
+    if (nextDislikes.length === state.dislikedTasteKeys.length) return;
+    writeStorage(tasteDislikesKey(), JSON.stringify(nextDislikes));
+    set({ dislikedTasteKeys: nextDislikes });
+    scheduleTasteCloudSync(state.likedTasteKeys, nextDislikes, Date.now());
+  },
+
   clearAllDislikes: () => {
+    const state = get();
     writeStorage(tasteDislikesKey(), '[]');
     set({ dislikedTasteKeys: [] });
+    scheduleTasteCloudSync(state.likedTasteKeys, [], Date.now());
   },
 }));
+
+export function exportTasteRatingData(): { likedTasteKeys: string[]; dislikedTasteKeys: string[]; updatedAt: number } {
+  const st = useLabsStore.getState();
+  let updatedAt = 0;
+  try {
+    if (typeof window !== 'undefined') {
+      updatedAt = Number(window.localStorage.getItem(tasteSyncTsKey()) || 0);
+    }
+  } catch {}
+  return {
+    likedTasteKeys: st.likedTasteKeys.slice(-2000),
+    dislikedTasteKeys: st.dislikedTasteKeys.slice(-2000),
+    updatedAt,
+  };
+}
+
+export function applyRemoteTasteRatingData(
+  remote?: { likedTasteKeys?: string[]; dislikedTasteKeys?: string[]; updatedAt?: number } | null
+): void {
+  if (typeof window === 'undefined' || !remote) return;
+  const remoteTs = Number(remote.updatedAt || 0);
+  let localTs = 0;
+  try {
+    localTs = Number(window.localStorage.getItem(tasteSyncTsKey()) || 0);
+  } catch {}
+  if (localTs > 0 && remoteTs <= localTs) return;
+
+  const st = useLabsStore.getState();
+  const nextLikes = Array.isArray(remote.likedTasteKeys)
+    ? remote.likedTasteKeys.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(-2000)
+    : st.likedTasteKeys;
+  const nextDislikes = Array.isArray(remote.dislikedTasteKeys)
+    ? remote.dislikedTasteKeys.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(-2000)
+    : st.dislikedTasteKeys;
+
+  writeStorage(tasteLikesKey(), JSON.stringify(nextLikes));
+  writeStorage(tasteDislikesKey(), JSON.stringify(nextDislikes));
+  if (remoteTs > 0) writeStorage(tasteSyncTsKey(), String(remoteTs));
+  useLabsStore.setState({ likedTasteKeys: nextLikes, dislikedTasteKeys: nextDislikes });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('spotifree:settings-synced', () => {
+    const labsEnabled = readBool(KEYS.labs, false);
+    const tasteRatingEnabled = readBool(KEYS.tasteEnabled, false);
+    const speedControlEnabled = readBool(KEYS.speedEnabled, true);
+    useLabsStore.setState({ labsEnabled, tasteRatingEnabled, speedControlEnabled });
+    syncAudioEngineSnapshot(useLabsStore.getState());
+  });
+}
+
+export function isTrackIgnoredOrDisliked(track?: Track | null): boolean {
+  if (!track) return false;
+  return Boolean(isNotInterested(track) || isTrackDisliked(track));
+}
 
 export function isTasteRatingActive(): boolean {
   return useLabsStore.getState().tasteRatingEnabled;

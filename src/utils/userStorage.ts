@@ -212,6 +212,9 @@ export function saveCustomLikedSong(track: Track, userId?: string, currentTracks
         } catch {}
       }
     }
+    try {
+      window.localStorage.setItem('spotifree_removed_tracks_ts_liked-songs', String(Date.now()));
+    } catch {}
 
     const key = getUserLikedSongsKey(userId);
     const current = currentTracksContext && currentTracksContext.length > 0
@@ -298,6 +301,9 @@ export function removeCustomLikedSong(trackId: string, userId?: string, trackObj
       if (sig && !blacklist.includes(sig)) blacklist.push(sig);
       window.localStorage.setItem(bKey, JSON.stringify(blacklist));
     }
+    try {
+      window.localStorage.setItem('spotifree_removed_tracks_ts_liked-songs', String(Date.now()));
+    } catch {}
 
     // Remove from spotifree_liked_tracks array
     const rawLikedTracks = window.localStorage.getItem('spotifree_liked_tracks');
@@ -451,6 +457,9 @@ export function saveCustomTrackToStorage(
         } catch {}
       }
     }
+    try {
+      if (cleanPl) window.localStorage.setItem(`spotifree_removed_tracks_ts_${cleanPl}`, String(Date.now()));
+    } catch {}
 
     const key = targetId && targetId !== 'guest' && targetId !== 'spotify-user'
       ? `spotifree_playlist_tracks_${targetId}_${cleanPl}`
@@ -550,6 +559,9 @@ export function removeCustomTrackFromStorage(
       if (sig && !blacklist.includes(sig)) blacklist.push(sig);
       window.localStorage.setItem(bKey, JSON.stringify(blacklist));
     }
+    try {
+      if (cleanPl) window.localStorage.setItem(`spotifree_removed_tracks_ts_${cleanPl}`, String(Date.now()));
+    } catch {}
 
     // 3. Update cached playlist object in user_imported_playlists
     const rawImported = window.localStorage.getItem('user_imported_playlists');
@@ -749,6 +761,179 @@ export function getRemovedTrackIdsForPlaylist(playlistId: string): Set<string> {
     return set;
   } catch {}
   return new Set();
+}
+
+export interface RemoteRemovedTracksEntry {
+  ids: string[];
+  updatedAt: number;
+}
+
+const LIKED_BLACKLIST_KEYS = [
+  'spotifree_removed_tracks_liked-songs',
+  'spotifree_removed_tracks_user-liked-songs',
+  'spotifree_removed_tracks_collection:tracks',
+  'spotifree_removed_tracks_collection-tracks',
+  'spotifree_removed_tracks_tracks',
+];
+
+function canonicalRemovedPlaylistKey(rawPid: string): string {
+  const cleanPl = (rawPid || '').replace(/^spotify:playlist:/i, '').split('?')[0].trim();
+  if (
+    cleanPl === 'liked-songs' ||
+    cleanPl === 'tracks' ||
+    cleanPl === 'collection:tracks' ||
+    cleanPl === 'collection-tracks' ||
+    cleanPl === 'user-liked-songs'
+  ) {
+    return 'liked-songs';
+  }
+  return cleanPl;
+}
+
+export function filterRemovedTracksFromList(playlistId: string, items: Track[]): Track[] {
+  if (!Array.isArray(items) || items.length === 0 || !playlistId) return Array.isArray(items) ? items : [];
+  const removedSet = getRemovedTrackIdsForPlaylist(playlistId);
+  if (removedSet.size === 0) return items;
+  return items.filter((t) => {
+    if (!t) return false;
+    const c = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    const sig = t.name && t.artists?.[0]?.name
+      ? `sig:${t.name.toLowerCase().trim()}::${t.artists[0].name.toLowerCase().trim()}`
+      : '';
+    return (
+      !removedSet.has(t.id) &&
+      (!c || !removedSet.has(c)) &&
+      (!c || !removedSet.has(`spotify:track:${c}`)) &&
+      (!sig || !removedSet.has(sig))
+    );
+  });
+}
+
+export function exportRemovedTracksMap(): Record<string, RemoteRemovedTracksEntry> {
+  const out: Record<string, RemoteRemovedTracksEntry> = {};
+  if (typeof window === 'undefined') return out;
+  try {
+    const prefix = 'spotifree_removed_tracks_';
+    const tsPrefix = 'spotifree_removed_tracks_ts_';
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(prefix) || k.startsWith(tsPrefix)) continue;
+      const rawPid = k.slice(prefix.length);
+      const canon = canonicalRemovedPlaylistKey(rawPid);
+      if (!canon) continue;
+      const rawVal = window.localStorage.getItem(k);
+      let list: string[] = [];
+      try {
+        const parsed = rawVal ? JSON.parse(rawVal) : [];
+        if (Array.isArray(parsed)) list = parsed.filter((x): x is string => typeof x === 'string' && x.length > 0);
+      } catch {}
+      const ts = Number(window.localStorage.getItem(`${tsPrefix}${canon}`) || 0) || 0;
+      const prev = out[canon];
+      if (!prev) {
+        if (list.length > 0 || ts > 0) {
+          out[canon] = { ids: Array.from(new Set(list)).slice(-2000), updatedAt: ts };
+        }
+      } else {
+        const mergedIds = Array.from(new Set([...prev.ids, ...list])).slice(-2000);
+        out[canon] = { ids: mergedIds, updatedAt: Math.max(prev.updatedAt, ts) };
+      }
+    }
+  } catch {}
+  return out;
+}
+
+export function applyRemoteRemovedTracksMap(
+  remoteMap?: Record<string, RemoteRemovedTracksEntry | string[]> | null
+): boolean {
+  if (typeof window === 'undefined' || !remoteMap || typeof remoteMap !== 'object') return false;
+  let anyChanged = false;
+  try {
+    const tsPrefix = 'spotifree_removed_tracks_ts_';
+    for (const [rawPid, entry] of Object.entries(remoteMap)) {
+      const canon = canonicalRemovedPlaylistKey(rawPid);
+      if (!canon) continue;
+      const remoteIds = Array.isArray(entry)
+        ? entry.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : Array.isArray(entry?.ids)
+        ? entry.ids.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : [];
+      const remoteTs = Array.isArray(entry) ? 0 : Number(entry?.updatedAt || 0);
+      const localTs = Number(window.localStorage.getItem(`${tsPrefix}${canon}`) || 0);
+
+      if (localTs > 0 && remoteTs > 0 && remoteTs <= localTs) {
+        continue;
+      }
+
+      const targetKeys = canon === 'liked-songs'
+        ? LIKED_BLACKLIST_KEYS
+        : [`spotifree_removed_tracks_${canon}`, `spotifree_removed_tracks_spotify:playlist:${canon}`];
+
+      let nextIds: string[];
+      if (remoteTs > 0 && remoteTs > localTs) {
+        nextIds = Array.from(new Set(remoteIds)).slice(-2000);
+        window.localStorage.setItem(`${tsPrefix}${canon}`, String(remoteTs));
+      } else {
+        const existingSet = getRemovedTrackIdsForPlaylist(canon);
+        nextIds = Array.from(new Set([...existingSet, ...remoteIds])).slice(-2000);
+      }
+
+      for (const tk of targetKeys) {
+        const prevRaw = window.localStorage.getItem(tk);
+        let prevArr: string[] = [];
+        try {
+          prevArr = prevRaw ? JSON.parse(prevRaw) : [];
+        } catch {}
+        if (JSON.stringify(prevArr) !== JSON.stringify(nextIds)) {
+          window.localStorage.setItem(tk, JSON.stringify(nextIds));
+          anyChanged = true;
+        }
+      }
+    }
+
+    if (anyChanged) {
+      // Prune cached copies on this device so removed tracks vanish immediately across imported/extracted caches
+      try {
+        const rawImp = window.localStorage.getItem('user_imported_playlists');
+        if (rawImp) {
+          const parsed = JSON.parse(rawImp);
+          if (Array.isArray(parsed)) {
+            const nextImp = parsed.map((p: any) =>
+              p?.id && Array.isArray(p?.tracks?.items)
+                ? (() => {
+                    const filtered = filterRemovedTracksFromList(p.id, p.tracks.items);
+                    return filtered.length !== p.tracks.items.length
+                      ? { ...p, tracks: { total: filtered.length, items: filtered } }
+                      : p;
+                  })()
+                : p
+            );
+            window.localStorage.setItem('user_imported_playlists', JSON.stringify(nextImp));
+          }
+        }
+      } catch {}
+
+      try {
+        const rawExtracted = window.localStorage.getItem('spotify_extracted_session');
+        if (rawExtracted) {
+          const parsed = JSON.parse(rawExtracted);
+          if (Array.isArray(parsed?.playlists)) {
+            parsed.playlists = parsed.playlists.map((p: any) =>
+              p?.id && Array.isArray(p?.tracks?.items)
+                ? (() => {
+                    const filtered = filterRemovedTracksFromList(p.id, p.tracks.items);
+                    return filtered.length !== p.tracks.items.length
+                      ? { ...p, tracks: { total: filtered.length, items: filtered } }
+                      : p;
+                  })()
+                : p
+            );
+            window.localStorage.setItem('spotify_extracted_session', JSON.stringify(parsed));
+          }
+        }
+      } catch {}
+    }
+  } catch {}
+  return anyChanged;
 }
 
 export const SHARED_PLAYLISTS_KEY = 'spotifree_shared_playlists';

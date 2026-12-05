@@ -366,7 +366,7 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({ onSelectPlaylistBy
                     e.stopPropagation();
                     if (isCurrentDisliked) {
                       undoNotInterested(currentTrack);
-                      useLabsStore.getState().clearAllDislikes();
+                      useLabsStore.getState().clearTrackDislike(currentTrack);
                       showGlobalToast('Podremos volver a ponértela');
                     } else {
                       dislikeCurrentTrack();

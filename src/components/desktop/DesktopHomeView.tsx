@@ -24,6 +24,7 @@ import { fetchPlaylistDetails } from '../../services/spotifyApi';
 import { showGlobalToast } from '../../utils/globalToast';
 import { loginAsGuest } from '../../services/spotifreeAuth';
 import { selectDynamicSpotlightPicks, createSpotlightSessionSeed } from '../../utils/spotlightRecommendations';
+import { isTrackIgnoredOrDisliked } from '../../services/labsService';
 
 const DOMINANT_COLOR_CACHE = new Map<string, string>();
 
@@ -334,8 +335,10 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
         .map((t: any) => ({ ...t, playlistId: card.id }));
 
     const playResolvedItems = (rawItems: any[], contextNameHint?: string) => {
-      const items = unwrapTracks(rawItems);
-      if (items.length === 0) return false;
+      const unwrapped = unwrapTracks(rawItems);
+      if (unwrapped.length === 0) return false;
+      const playable = unwrapped.filter((t: any) => !isTrackIgnoredOrDisliked(t));
+      const items = playable.length > 0 ? playable : unwrapped;
       const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
       playTrack(start, items, card.id, contextNameHint || card.name);
       return true;
@@ -811,9 +814,14 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
                         return;
                       }
                       if (featuredTrack && cardTracks && cardTracks.length > 0) {
-                        const queueWithContext = cardTracks.map((t) => ({ ...t, playlistId: card.id }));
-                        const target = { ...featuredTrack, playlistId: card.id };
-                        playTrack(target, queueWithContext, card.id);
+                        const queueWithContext = cardTracks
+                          .filter((t) => !isTrackIgnoredOrDisliked(t))
+                          .map((t) => ({ ...t, playlistId: card.id }));
+                        const effectiveFeatured = isTrackIgnoredOrDisliked(featuredTrack) && queueWithContext.length > 0
+                          ? queueWithContext[0]
+                          : featuredTrack;
+                        const target = { ...effectiveFeatured, playlistId: card.id };
+                        playTrack(target, queueWithContext.length > 0 ? queueWithContext : [target], card.id);
                         return;
                       }
                       handleQuickPlay(undefined, { id: card.id, name: card.title, image: card.image });

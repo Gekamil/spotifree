@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useUIStore } from '../../store/useUIStore';
 import { confirmDialog } from '../common/ConfirmDialog';
 import { openPlaylistVersions } from '../common/PlaylistVersionsDialog';
@@ -18,7 +18,7 @@ import {
   isRemoteSyncableSpotifyPlaylist,
   buildPreservedSyncPlaylist,
 } from '../../utils/syntheticPlaylist';
-import { useLabsStore, openSpeedControlSheet, isTasteRatingActive } from '../../services/labsService';
+import { useLabsStore, openSpeedControlSheet, isTasteRatingActive, isTrackDisliked } from '../../services/labsService';
 import { isNotInterested, markNotInterested, undoNotInterested } from '../../utils/notInterested';
 import { PinIcon } from '../icons/SpotifyIcons';
 import { AddTrackNativeIcon, CheckTrackNativeIcon, TrashNativeIcon } from '../icons/SpotifyNativeIcons';
@@ -32,9 +32,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
   const { toggleLike, likedTrackIds } = usePlayerStore(
     useShallow((s) => ({ toggleLike: s.toggleLike, likedTrackIds: s.likedTrackIds }))
   );
+  const { labsEnabled, speedControlEnabled, playbackSpeed, tasteRatingEnabled, dislikedTasteKeys } = useLabsStore();
+  void dislikedTasteKeys;
   const { playlists, deletePlaylist, user } = useSpotifyDataStore();
   const menuRef = useRef<HTMLDivElement>(null);
   const [creditsTrack, setCreditsTrack] = useState<any | null>(null);
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -183,12 +186,27 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     );
   }, [playlists]);
 
+  const effectivePlaylistId =
+    contextMenu.playlistId ||
+    (targetTrack as any)?.playlistId ||
+    usePlayerStore.getState().currentContextId ||
+    '';
+  const cleanEffectivePlaylistId = effectivePlaylistId
+    .replace(/^spotify:(playlist|album):/i, '')
+    .split('?')[0]
+    .trim();
+
   const isCurrentPlaylistCustom = Boolean(
-    contextMenu.playlistId &&
-    contextMenu.playlistId !== 'liked-songs' &&
-    contextMenu.playlistId !== 'tracks' &&
-    !contextMenu.playlistId.includes('collection:tracks') &&
-    !contextMenu.playlistId.startsWith('art-')
+    effectivePlaylistId &&
+    effectivePlaylistId !== 'liked-songs' &&
+    effectivePlaylistId !== 'user-liked-songs' &&
+    effectivePlaylistId !== 'tracks' &&
+    !effectivePlaylistId.includes('collection:tracks') &&
+    !effectivePlaylistId.startsWith('art-') &&
+    !effectivePlaylistId.startsWith('artist-') &&
+    effectivePlaylistId !== 'dj-session' &&
+    effectivePlaylistId !== 'search-suggestions' &&
+    effectivePlaylistId !== 'recommended'
   );
 
   const handleAddTrackToSpecificPlaylist = (targetPlId: string) => {
@@ -221,11 +239,31 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
   };
 
   const handleRemoveTrackFromCurrentPlaylist = () => {
-    if (contextMenu.playlistId && contextMenu.trackId) {
-      useSpotifyDataStore.getState().removeTrackFromPlaylist(contextMenu.playlistId, contextMenu.trackId, targetTrack || undefined);
+    if (effectivePlaylistId && contextMenu.trackId) {
+      useSpotifyDataStore.getState().removeTrackFromPlaylist(effectivePlaylistId, contextMenu.trackId, targetTrack || undefined);
+      if (cleanEffectivePlaylistId && cleanEffectivePlaylistId !== effectivePlaylistId) {
+        useSpotifyDataStore.getState().removeTrackFromPlaylist(cleanEffectivePlaylistId, contextMenu.trackId, targetTrack || undefined);
+      }
+      if (targetTrack) {
+        const pSt = usePlayerStore.getState() as any;
+        const pCtxClean = (pSt.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+        if (pCtxClean && pCtxClean === cleanEffectivePlaylistId) {
+          pSt.removeTrackFromPlaylistQueue?.(targetTrack);
+        }
+      }
+      showGlobalToast('Canción eliminada de la lista');
     }
     closeContextMenu();
   };
+
+  useLayoutEffect(() => {
+    if (!contextMenu.isOpen || !menuRef.current) {
+      setMeasuredHeight(null);
+      return;
+    }
+    const h = menuRef.current.offsetHeight;
+    if (h > 0) setMeasuredHeight(h);
+  }, [contextMenu.isOpen, contextMenu.x, contextMenu.y, contextMenu.trackId, contextMenu.playlistId, isCurrentPlaylistCustom, tasteRatingEnabled, labsEnabled, speedControlEnabled, isTrackOffline]);
 
   if (!contextMenu.isOpen && !creditsTrack) return null;
 
@@ -401,8 +439,16 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
       ref={menuRef}
       className="fixed bg-[#282828] rounded-[6px] shadow-[0_16px_28px_rgba(0,0,0,0.65),0_6px_10px_rgba(0,0,0,0.45)] p-1 z-50 text-white select-none border border-white/[0.08] w-[286px] text-[13px] font-['SpotifyMixUI'] animate-in fade-in zoom-in-95 duration-100"
       style={{
-        top: Math.max(12, Math.min(contextMenu.y, window.innerHeight - (isTrackMenu ? 545 : 380))),
-        left: Math.max(12, Math.min(contextMenu.x, window.innerWidth - 300)),
+        top: Math.max(
+          10,
+          Math.min(
+            contextMenu.y,
+            typeof window !== 'undefined'
+              ? window.innerHeight - ((measuredHeight && measuredHeight > 120 ? measuredHeight : isTrackMenu ? 545 : 380) + 12)
+              : contextMenu.y
+          )
+        ),
+        left: Math.max(12, Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 300)),
       }}
     >
       {!isTrackMenu ? (
@@ -1157,10 +1203,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
                   </svg>
                   <span className="whitespace-nowrap">Copiar enlace de la canción</span>
                 </button>
-                {((targetTrack as any)?.playlistId || contextMenu.playlistId) && (
+                {((targetTrack as any)?.playlistId || effectivePlaylistId) && (
                   <button
                     onClick={async () => {
-                      const plId = (targetTrack as any)?.playlistId || contextMenu.playlistId;
+                      const plId = (targetTrack as any)?.playlistId || effectivePlaylistId;
                       closeContextMenu();
                       if (!plId) return;
                       const { createPlaylistShareLink } = await import('../../services/sharedPlaylists');
@@ -1269,7 +1315,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
             </button>
           )}
 
-          {useLabsStore.getState().labsEnabled && useLabsStore.getState().speedControlEnabled && (
+          {labsEnabled && speedControlEnabled && (
             <button
               onClick={() => {
                 openSpeedControlSheet();
@@ -1285,38 +1331,43 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
                 <span className="truncate whitespace-nowrap">Velocidad de reproducción</span>
               </div>
               <span className="text-[11px] font-medium text-[#b3b3b3] bg-white/10 px-2 py-0.5 rounded-full shrink-0">
-                {useLabsStore.getState().playbackSpeed === 1 ? '1x' : `${useLabsStore.getState().playbackSpeed.toFixed(2)}x`}
+                {playbackSpeed === 1 ? '1x' : `${playbackSpeed.toFixed(2)}x`}
               </span>
             </button>
           )}
 
-          {isTasteRatingActive() && targetTrack && (
-            <button
-              onClick={() => {
-                if (isNotInterested(targetTrack)) {
-                  undoNotInterested(targetTrack);
-                  showGlobalToast('Podremos volver a ponértela');
-                } else {
-                  if (usePlayerStore.getState().currentTrack?.id === targetTrack.id) {
-                    usePlayerStore.getState().dislikeCurrentTrack();
+          {(tasteRatingEnabled || isTasteRatingActive()) && targetTrack && (() => {
+            const isTargetDisliked = Boolean(isNotInterested(targetTrack) || isTrackDisliked(targetTrack));
+            return (
+              <button
+                onClick={() => {
+                  if (isTargetDisliked) {
+                    undoNotInterested(targetTrack);
+                    useLabsStore.getState().clearTrackDislike(targetTrack);
+                    showGlobalToast('Podremos volver a ponértela');
                   } else {
-                    markNotInterested(targetTrack);
-                    useLabsStore.getState().markTasteDislike(targetTrack);
+                    if (usePlayerStore.getState().currentTrack?.id === targetTrack.id) {
+                      usePlayerStore.getState().dislikeCurrentTrack();
+                    } else {
+                      markNotInterested(targetTrack);
+                      useLabsStore.getState().markTasteDislike(targetTrack);
+                      (usePlayerStore.getState() as any).removeTrackFromPlaylistQueue?.(targetTrack);
+                    }
+                    showGlobalToast('No volveremos a ponerte esta canción');
                   }
-                  showGlobalToast('No volveremos a ponerte esta canción');
-                }
-                closeContextMenu();
-              }}
-              className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] transition-colors text-left flex items-center gap-3 text-[13px] font-medium text-white/95 hover:text-[#ff5c5c] cursor-pointer"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[#b3b3b3]">
-                <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
-              </svg>
-              <span className="truncate whitespace-nowrap">
-                {isNotInterested(targetTrack) ? 'Ya no te disgusta' : 'No me gusta esta canción'}
-              </span>
-            </button>
-          )}
+                  closeContextMenu();
+                }}
+                className="w-full px-3 py-2 rounded-[2px] hover:bg-white/[0.09] transition-colors text-left flex items-center gap-3 text-[13px] font-medium text-white/95 hover:text-[#ff5c5c] cursor-pointer"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill={isTargetDisliked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={isTargetDisliked ? 'shrink-0 text-[#ff5c5c]' : 'shrink-0 text-[#b3b3b3]'}>
+                  <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3" />
+                </svg>
+                <span className="truncate whitespace-nowrap">
+                  {isTargetDisliked ? 'Ya no te disgusta' : 'No me gusta esta canción'}
+                </span>
+              </button>
+            );
+          })()}
         </div>
       )}
     </div>
