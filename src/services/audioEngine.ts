@@ -241,41 +241,62 @@ function normWords(s: string): string[] {
     .filter((w) => w.length >= 2 && !['feat', 'ft', 'the', 'con', 'and', 'los', 'las', 'del', 'remastered', 'version', 'remaster', 'audio', 'video', 'oficial', 'official'].includes(w));
 }
 
+function compactAlnum(s: string): string {
+  return (s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(/[^a-z0-9]/g, '');
+}
+
 /**
  * Is a YouTube video (title, channel, length) really this song?
- * Robust verification: matches song title and artist, recognizes official channels/Topic tracks,
- * and allows realistic duration tolerances (cinematic video intros/outros) while rejecting
- * genuine mismatches (different songs, 10-minute compilations, 30s clips).
+ * Trusts top-ranked candidate #1 by default and only flags 100%-certain mismatches
+ * (unrelated song title+artist, 30s preview clips, or long compilations/live medleys).
  */
 export function judgeSource(track: Track, ytTitle: string, ytAuthor: string, ytDurSec: number): { ok: boolean; reason: string } {
   const combinedYt = `${ytTitle} ${ytAuthor}`;
   const hay = new Set(normWords(combinedYt));
   const hayStr = normWords(combinedYt).join(' ');
+  const hayCompact = compactAlnum(combinedYt);
   const tWords = normWords(track.name || '');
+  const tCompact = compactAlnum(track.name || '');
   const aWords = (track.artists || []).flatMap((a) => normWords(a.name || ''));
+  const aCompactList = (track.artists || []).map((a) => compactAlnum(a.name || '')).filter((c) => c.length >= 2);
 
-  const titleHit = tWords.length === 0 || tWords.some((w) => hay.has(w) || hayStr.includes(w));
+  const titleHit =
+    tWords.length === 0 ||
+    tWords.some((w) => hay.has(w) || hayStr.includes(w)) ||
+    (tCompact.length >= 3 && hayCompact.includes(tCompact));
   const isTopicChannel = (ytAuthor || '').toLowerCase().includes('topic');
   const isVevo = (ytAuthor || '').toLowerCase().includes('vevo');
   const isOfficial = isTopicChannel || isVevo || combinedYt.toLowerCase().includes('official') || combinedYt.toLowerCase().includes('oficial');
-  const artistHit = aWords.length === 0 || aWords.some((w) => hay.has(w) || hayStr.includes(w)) || isTopicChannel;
+  const artistHit =
+    aWords.length === 0 ||
+    aWords.some((w) => hay.has(w) || hayStr.includes(w)) ||
+    aCompactList.some((ac) => hayCompact.includes(ac)) ||
+    isTopicChannel;
 
-  // Complete mismatch: neither title nor artist matched
+  // 100% mismatch: neither title nor artist matched at all
   if (!titleHit && !artistHit) return { ok: false, reason: 'otra canción' };
 
-  // Title completely absent with at least 2 distinct words, and not an official topic track
+  // Title completely absent with at least 2 distinct words, and not an official Topic track
   if (!titleHit && tWords.length >= 2 && !isTopicChannel) {
     return { ok: false, reason: 'título distinto' };
   }
 
-  // Duration check
+  // Only reject duration when genuinely certain it's a wrong cut (e.g. 30s snippet or 10-min video/loop)
   const spDur = (track.duration_ms || 0) / 1000;
-  if (spDur > 30 && ytDurSec > 30) {
+  if (spDur > 45 && ytDurSec > 20) {
     const diff = ytDurSec - spDur;
-    // When both title and artist strongly match (or official channel), allow up to ±65s (for video clips with story/intro/outro)
-    const maxExcess = (titleHit && artistHit) || isOfficial ? 65 : 40;
-    const maxDeficit = isOfficial ? -40 : -25;
+    const bothMatched = titleHit && artistHit;
+    const maxExcess = bothMatched || isOfficial ? Math.max(95, spDur * 0.85) : Math.max(60, spDur * 0.55);
+    const maxDeficit = -(bothMatched || isOfficial ? Math.max(60, spDur * 0.45) : Math.max(45, spDur * 0.35));
 
+    if (ytDurSec < spDur * 0.45 && spDur > 90) {
+      return { ok: false, reason: `vídeo ${Math.round(-diff)} s más corto` };
+    }
     if (diff > maxExcess) {
       return { ok: false, reason: `vídeo ${Math.round(diff)} s más largo (intro o videoclip)` };
     }
@@ -3322,7 +3343,17 @@ class AudioEngine {
       if (!target) {
         if (this.currentVideoId) this.failedVideoIds.add(this.currentVideoId);
         const cands = await this.fetchSourceCandidates(track);
-        target = cands.find((c) => c.match && !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId)?.videoId || null;
+        const firstVerified = cands.find(
+          (c) =>
+            c.match &&
+            !this.failedVideoIds.has(c.videoId) &&
+            c.videoId !== this.currentVideoId &&
+            judgeSource(track, c.title || '', c.artist || '', c.durationSec || 0).ok
+        );
+        target =
+          firstVerified?.videoId ||
+          cands.find((c) => c.match && !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId)?.videoId ||
+          null;
       }
       if (!target) return false;
       if (usePlayerStore.getState().currentTrack?.id !== trackId) return false; // song changed meanwhile
@@ -4571,12 +4602,16 @@ class AudioEngine {
     const cleanTrackRef = (trackId || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
     const isScTrack = Boolean(cleanTrackRef && /^sc-(\d+)(?:-dup-\d+)?$/.test(cleanTrackRef));
 
-    // A source the user chose by hand for this song always wins; then the one the app switched to
-    // by itself (after finding the first one didn't match the song)
-    const override = getSourceOverride(trackId) || getAutoSource(trackId);
+    // Check manual override first, then only trust saved auto-source if verified; otherwise default to #1 from resolver
+    const override = getSourceOverride(trackId);
     if (override && !this.failedVideoIds.has(override)) {
       if (isScTrack && override.startsWith('sc:')) return null;
       if (!override.startsWith('sc:')) return override;
+    }
+    const autoPick = isScTrack ? getAutoSource(trackId) : null;
+    if (autoPick && !this.failedVideoIds.has(autoPick)) {
+      if (isScTrack && autoPick.startsWith('sc:')) return null;
+      if (!autoPick.startsWith('sc:')) return autoPick;
     }
 
     if (isScTrack) {

@@ -723,6 +723,7 @@ export function slimPlaylistForStorage(p: Playlist): Playlist {
   if ((p as any).is_saved_in_library !== undefined) out.is_saved_in_library = (p as any).is_saved_in_library;
   if ((p as any).is_pinned !== undefined) out.is_pinned = (p as any).is_pinned;
   if ((p as any).is_new !== undefined) out.is_new = (p as any).is_new;
+  if ((p as any).custom_metadata_edited !== undefined) out.custom_metadata_edited = (p as any).custom_metadata_edited;
   if ((p as any).sfKind) out.sfKind = (p as any).sfKind;
   if ((p as any).madeFor) out.madeFor = (p as any).madeFor;
   return out as Playlist;

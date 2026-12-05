@@ -347,6 +347,22 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     return false;
   })();
 
+  const isAlbum = Boolean(
+    targetPlaylist &&
+    ((targetPlaylist as any).type === 'album' ||
+      targetPlaylist.id?.startsWith('alb-') ||
+      targetPlaylist.id?.startsWith('album-'))
+  );
+
+  const canEditPlaylist = Boolean(
+    targetPlaylist &&
+    !isLikedPlaylist &&
+    !isArtist &&
+    !isAlbum &&
+    !isFolder &&
+    (isUserCreatedPlaylist || isSavedInLibrary)
+  );
+
   const handleDeletePlaylist = () => {
     const plId = targetPlaylist?.id || contextMenu.playlistId;
     if (plId && isUserCreatedPlaylist && !isLikedPlaylist) {
@@ -367,7 +383,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
   };
 
   const handleEditData = () => {
-    if (targetPlaylist && isUserCreatedPlaylist && !isLikedPlaylist) {
+    if (targetPlaylist && canEditPlaylist) {
       openEditPlaylistModal(targetPlaylist);
     }
     closeContextMenu();
@@ -758,19 +774,20 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
             </button>
           )}
 
+          {canEditPlaylist && (
+            <button
+              onClick={handleEditData}
+              className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
+                <path d="M11.838.146a.5.5 0 0 1 .708 0l3.308 3.308a.5.5 0 0 1 0 .708L5.27 14.746l-4.5 1a.5.5 0 0 1-.601-.6l1-4.5L11.838.146zm.354 1.768L2.946 11.16l-.68 3.061 3.061-.68 9.246-9.246-2.381-2.381z" />
+              </svg>
+              <span className="truncate">Editar datos</span>
+            </button>
+          )}
+
           {isUserCreatedPlaylist && (
             <>
-              {/* 3. Editar datos (Pencil Icon) -> Opens Modal */}
-              <button
-                onClick={handleEditData}
-                className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" className="text-[#a7a7a7] shrink-0">
-                  <path d="M11.838.146a.5.5 0 0 1 .708 0l3.308 3.308a.5.5 0 0 1 0 .708L5.27 14.746l-4.5 1a.5.5 0 0 1-.601-.6l1-4.5L11.838.146zm.354 1.768L2.946 11.16l-.68 3.061 3.061-.68 9.246-9.246-2.381-2.381z" />
-                </svg>
-                <span className="truncate">Editar datos</span>
-              </button>
-
               {/* Invitar a colaborar (playlist colaborativa) */}
               <button
                 onClick={async () => {

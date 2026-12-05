@@ -97,6 +97,7 @@ export const EditPlaylistModal: React.FC = () => {
       // No photo of its own: the cover is made automatically from its songs
       images: coverUrl ? [{ url: coverUrl }] : [],
       is_new: false,
+      custom_metadata_edited: true,
     } as any);
     close();
   };

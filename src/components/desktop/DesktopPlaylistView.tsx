@@ -2036,6 +2036,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
   const themeColor = extractedThemeColor;
 
+  const safeStickyHex = /^#[0-9a-f]{6}$/i.test(themeColor) ? themeColor : '#121212';
+
   if (isDJ) {
     return (
       <AIDJView
@@ -2049,12 +2051,17 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     <div ref={containerRef} className="select-none min-h-full pb-20 relative bg-[#121212] animate-cascade-down">
       {/* Sticky Compact Header on Scroll */}
       <div
-        className={`sticky top-0 z-30 px-8 py-2.5 h-[58px] -mb-[58px] flex items-center justify-between transition-all duration-300 ${
+        className={`sticky top-0 z-30 px-8 py-2.5 h-[58px] -mb-[58px] flex items-center justify-between transition-opacity duration-200 will-change-[opacity] ${
           scrollY > (hasBanner ? 320 : 250)
-            ? 'opacity-100 backdrop-blur-xl border-b border-white/5 pointer-events-auto shadow-2xl'
+            ? 'opacity-100 pointer-events-auto shadow-[0_6px_18px_rgba(0,0,0,0.45)]'
             : 'opacity-0 pointer-events-none'
         }`}
-        style={{ backgroundColor: hasBanner ? '#121212F5' : `${themeColor}F5` }}
+        style={{
+          backgroundColor: hasBanner ? '#121212' : safeStickyHex,
+          backgroundImage: hasBanner
+            ? undefined
+            : 'linear-gradient(180deg, rgba(18, 18, 18, 0.52) 0%, rgba(18, 18, 18, 0.68) 100%)',
+        }}
       >
         <div className="flex items-center gap-4 min-w-0">
           <button
@@ -2719,14 +2726,17 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             {isAutomixActive && <span>BPM</span>}
             {isAutomixActive && <span>Tono</span>}
             <SortHeader label="Fecha en la que se añadió" active={sortKey === 'added'} desc={!sortDesc} onClick={() => onColumnSort('added')} />
-            <div className="flex justify-end pr-8">
-              <SortHeader
-                label={<ClockIcon size={16} />}
-                title="Duración"
-                active={sortKey === 'duration'}
-                desc={sortDesc}
-                onClick={() => onColumnSort('duration')}
-              />
+            <div className="flex items-center justify-end gap-3 pr-4">
+              <div className="w-10 flex items-center justify-end">
+                <SortHeader
+                  label={<ClockIcon size={16} />}
+                  title="Duración"
+                  active={sortKey === 'duration'}
+                  desc={sortDesc}
+                  onClick={() => onColumnSort('duration')}
+                />
+              </div>
+              <span className="w-6 shrink-0" aria-hidden="true" />
             </div>
           </div>
         )}

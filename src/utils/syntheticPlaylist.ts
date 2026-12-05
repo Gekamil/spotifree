@@ -130,16 +130,25 @@ export function buildPreservedSyncPlaylist(
       ? remote.owner
       : original.owner || remote?.owner;
 
+  const hasUserEditedMetadata = Boolean((original as any)?.custom_metadata_edited);
+
   return {
     ...(original as Playlist),
     ...(remote || {}),
     id: original.id,
-    name: !isSlugOrGenericName ? remoteName : original.name || remoteName || 'Playlist',
-    description: remote?.description || original.description || '',
-    images: hasOriginalImg ? (original.images as any) : hasRemoteImg ? remote.images : original.images || [],
+    name: hasUserEditedMetadata
+      ? (original.name || (!isSlugOrGenericName ? remoteName : 'Playlist'))
+      : (!isSlugOrGenericName ? remoteName : original.name || remoteName || 'Playlist'),
+    description: hasUserEditedMetadata
+      ? (original.description ?? remote?.description ?? '')
+      : (remote?.description || original.description || ''),
+    images: hasUserEditedMetadata && original.images
+      ? original.images
+      : (hasOriginalImg ? (original.images as any) : hasRemoteImg ? remote.images : original.images || []),
     color: remote?.color || original.color,
     owner: resolvedOwner,
     ...(isImportedSpotify || (original as any)?.is_custom ? { is_custom: true } : {}),
+    ...(hasUserEditedMetadata ? { custom_metadata_edited: true } : {}),
     tracks: {
       total: Math.max(remote?.tracks?.total || 0, mergedTracks.length),
       items: mergedTracks,

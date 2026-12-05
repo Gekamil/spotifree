@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Track } from '../../types/spotify';
 import { usePlayerStore } from '../../store/usePlayerStore';
-import { audioEngine, getSourceOverride, setSourceOverride, type SourceCandidate } from '../../services/audioEngine';
+import { audioEngine, getSourceOverride, setAutoSource, setSourceOverride, type SourceCandidate } from '../../services/audioEngine';
 import { AUDIO_SOURCE_EVENT } from '../../utils/audioSourceSheet';
 import { showGlobalToast } from '../../utils/globalToast';
 import { useLanguageStore } from '../../utils/i18n';
@@ -67,9 +67,11 @@ export default function AudioSourceSheet() {
     try {
       if (videoId === null) {
         setSourceOverride(track.id, null, query);
+        setAutoSource(track.id, null, query);
         setOverride(null);
         if (isCurrent) {
-          const best = (cands || []).find((c) => c.match)?.videoId;
+          const firstViable = cands?.[0] && cands[0].match !== false ? cands[0].videoId : undefined;
+          const best = firstViable || (cands || []).find((c) => c.match)?.videoId;
           if (best && best !== playingId) await audioEngine.switchSource(best, { reason: 'automática' });
         }
         showGlobalToast(en ? 'Audio source: automatic' : 'Fuente de audio: automática');

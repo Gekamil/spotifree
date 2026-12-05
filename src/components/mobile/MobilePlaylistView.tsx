@@ -1522,7 +1522,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       name: trimmedName,
       description: trimmedDesc,
       images: updatedImages,
-    };
+      custom_metadata_edited: true,
+    } as any;
 
     updatePlaylist(activePlaylist.id, updated);
     setActivePlaylist((prev) => ({ ...prev, ...updated }));
@@ -2837,7 +2838,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     }}
                   />
 
-                  {cleanId !== 'liked-songs' && cleanId !== 'collection:tracks' && (
+                  {(isSavedInLibrary || isOwnPlaylist) && !isAlbum && !isFolder && cleanId !== 'liked-songs' && cleanId !== 'collection:tracks' && (
                     <SheetItem
                       icon={<EditNativeIcon size={20} className="text-white" />}
                       label="Editar detalles de la playlist"
