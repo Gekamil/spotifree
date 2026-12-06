@@ -488,7 +488,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
   if (expandedShelf) {
     const shelfAmbientColor = resolveVibrantColor(expandedShelf.id, expandedShelf.title);
     return (
-      <div className="select-none min-h-full pb-20 relative bg-[#121212] spf-page-push">
+      <div className="select-none min-h-full pb-20 relative bg-[#121212]">
         {/* Only a soft tint at the top, like Spotify's "Mostrar todo" pages */}
         <div
           className="absolute inset-x-0 top-0 h-[300px] pointer-events-none"
@@ -522,7 +522,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
 
         {/* Grid that fills the width (no fixed columns, no empty half page) */}
         <div
-          className="relative z-10 grid gap-x-3 gap-y-2 px-4 lg:px-6 pt-2 spf-stagger"
+          className="relative z-10 grid gap-x-3 gap-y-2 px-4 lg:px-6 pt-2"
           style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(172px, 1fr))' }}
         >
           {expandedShelf.cards.map((card) => {
@@ -631,7 +631,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
             </>
           ) : (
             /* Filtered state: "Música" with clear button + attached "Siguiendo" sub-filter */
-            <div className="flex items-center gap-2 animate-in fade-in slide-in-from-left-2 duration-200">
+            <div className="flex items-center gap-2">
               {/* Active Musica parent button with 'x' icon */}
               <button
                 onClick={() => setActiveTab('todo')}
@@ -660,8 +660,8 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
         </div>
       </div>
 
-      {/* Main Home Content with Smooth Transition */}
-      <div key={activeTab} className="px-6 space-y-6 mt-1 animate-cascade-down">
+      {/* Main Home Content (static position on tab switch, zero vertical bounce) */}
+      <div className="px-6 space-y-6 mt-1">
         {/* Quick Access Shortcuts Grid */}
         {currentShortcuts && currentShortcuts.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">

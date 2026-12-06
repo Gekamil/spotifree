@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Playlist } from '../../types/spotify';
 import {
   closeCollaborativeAccess,
@@ -16,35 +17,56 @@ interface CollaborativePlaylistControlProps {
   playlist: Playlist;
   sharedCode?: string;
   compact?: boolean;
+  accentColor?: string;
 }
 
 export const CollaborativePlaylistControl: React.FC<CollaborativePlaylistControlProps> = ({
   playlist,
   sharedCode,
   compact = false,
+  accentColor,
 }) => {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const membersMap = useSharedMembers(sharedCode);
 
   useEffect(() => {
     if (!open) return;
+    const width = compact ? 256 : 288;
+    const syncPosition = () => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const maxLeft = Math.max(12, window.innerWidth - width - 12);
+      const clampedLeft = Math.min(Math.max(12, rect.left), maxLeft);
+      const top = Math.min(rect.bottom + 8, Math.max(12, window.innerHeight - 240));
+      setMenuPos({ top, left: clampedLeft });
+    };
+    syncPosition();
+
     const onOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return;
       }
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
     document.addEventListener('mousedown', onOutside);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', syncPosition);
+    window.addEventListener('scroll', syncPosition, true);
     return () => {
       document.removeEventListener('mousedown', onOutside);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', syncPosition);
+      window.removeEventListener('scroll', syncPosition, true);
     };
-  }, [open]);
+  }, [open, compact]);
 
   const ownerId = getSharedPlaylistOwnerId(sharedCode) || playlist?.owner?.id || myMemberId();
   const isCreator = isSharedPlaylistCreator(sharedCode, playlist);
@@ -149,11 +171,25 @@ export const CollaborativePlaylistControl: React.FC<CollaborativePlaylistControl
         )}
       </button>
 
-      {sharedCode && open && (
+      {sharedCode && open && menuPos && typeof document !== 'undefined' && createPortal(
         <div
+          ref={menuRef}
           role="menu"
           aria-label="Gestión de playlist colaborativa"
-          className={`absolute ${compact ? 'left-0 top-10 w-64' : 'left-0 top-10 w-72'} z-[90] rounded-xl bg-[#282828] border border-white/10 shadow-[0_18px_40px_rgba(0,0,0,0.65)] p-2 text-white font-['SpotifyMixUI'] animate-in fade-in zoom-in-95 duration-150`}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            top: menuPos.top,
+            left: menuPos.left,
+            width: compact ? 256 : 288,
+            zIndex: 9999,
+            backgroundColor: '#212121',
+            backgroundImage: accentColor
+              ? `linear-gradient(180deg, ${accentColor}38 0%, #212121 52%, #1a1a1a 100%)`
+              : undefined,
+          }}
+          className="rounded-xl bg-[#212121] border border-white/15 shadow-[0_22px_48px_rgba(0,0,0,0.85)] p-2 text-white font-['SpotifyMixUI']"
         >
           <div className="px-2.5 py-2 border-b border-white/10 space-y-2">
             <div className="flex items-center justify-between">
@@ -234,7 +270,8 @@ export const CollaborativePlaylistControl: React.FC<CollaborativePlaylistControl
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

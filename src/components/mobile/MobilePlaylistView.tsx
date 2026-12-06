@@ -2000,7 +2000,12 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           </button>
 
           {Boolean(sharedCode) && !isLikedPlaylist && !isArtist && !isAlbum && !isFolder && (
-            <CollaborativePlaylistControl playlist={activePlaylist} sharedCode={sharedCode} compact />
+            <CollaborativePlaylistControl
+              playlist={activePlaylist}
+              sharedCode={sharedCode}
+              compact
+              accentColor={extractedThemeColor}
+            />
           )}
 
           {/* Download button (compact beside share) */}

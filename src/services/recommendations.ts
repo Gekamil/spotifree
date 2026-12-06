@@ -409,7 +409,8 @@ async function buildYouTubeAlgorithmCard(
  */
 async function searchYouTubeHomePlaylists(
   seedTrack: { title: string; artist: string },
-  limit = 4
+  limit = 4,
+  onCachePlaylist?: (playlist: any) => void
 ): Promise<DynamicShelfCard[]> {
   if (typeof fetch !== 'function' || (!seedTrack?.title && !seedTrack?.artist)) return [];
   try {
@@ -417,19 +418,35 @@ async function searchYouTubeHomePlaylists(
       ? `${seedTrack.title} ${seedTrack.artist} playlist`
       : `${seedTrack.artist || seedTrack.title} playlist`;
     const res = await fetch(`/api/playlist?action=yt-playlists&q=${encodeURIComponent(q)}&limit=${limit}`, {
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined,
     });
     if (!res.ok) return [];
     const data = await res.json();
     const list = Array.isArray(data?.playlists) ? data.playlists : [];
-    return list
-      .filter((p: any) => p?.id && p?.title && p?.image)
-      .map((p: any) => ({
+    const cards: DynamicShelfCard[] = [];
+    for (const p of list) {
+      if (!p?.id || !p?.title || !p?.image) continue;
+      const trackItems = Array.isArray(p?.tracks?.items) ? p.tracks.items : [];
+      if (trackItems.length < 2) continue;
+      if (onCachePlaylist) {
+        onCachePlaylist({
+          id: String(p.id),
+          name: String(p.title),
+          description: String(p.subtitle || 'Playlist de YouTube'),
+          type: 'playlist',
+          images: [{ url: String(p.image) }],
+          owner: { display_name: String(p.owner || 'YouTube'), id: 'youtube' },
+          tracks: { total: trackItems.length, items: trackItems },
+        });
+      }
+      cards.push({
         id: String(p.id),
         title: String(p.title),
         subtitle: String(p.subtitle || 'Playlist de YouTube'),
         image: String(p.image),
-      }));
+      });
+    }
+    return cards;
   } catch {
     return [];
   }
@@ -459,7 +476,7 @@ export async function fetchCommunityAndYouTubeHomeShelf(
 
   const [spRes, ytListRes, ytChainRes] = await Promise.allSettled([
     searchSpotify(spQuery).catch(() => null),
-    searchYouTubeHomePlaylists(seedB, 5),
+    searchYouTubeHomePlaylists(seedB, 5, options?.onCachePlaylist),
     cleanUser ? buildYouTubeAlgorithmCard(day, cleanUser, seedA, options?.onCachePlaylist) : Promise.resolve(null),
   ]);
 
@@ -574,7 +591,7 @@ export async function fetchDailyRotatingShelves(
       cleanUser
         ? buildYouTubeAlgorithmCard(day, cleanUser, seedTrack, options?.onCachePlaylist)
         : Promise.resolve(null),
-      searchYouTubeHomePlaylists(seedTrack, 3),
+      searchYouTubeHomePlaylists(seedTrack, 3, options?.onCachePlaylist),
     ]);
 
     const liveData = liveDataRes.status === 'fulfilled' ? liveDataRes.value : null;

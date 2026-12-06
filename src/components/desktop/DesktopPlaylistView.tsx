@@ -2098,7 +2098,16 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   }
 
   return (
-    <div ref={containerRef} className="select-none min-h-full pb-20 relative bg-[#121212] animate-cascade-down">
+    <div ref={containerRef} className="select-none min-h-full pb-20 relative bg-[#121212]">
+      {!hasBanner && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[560px] z-0"
+          style={{
+            backgroundImage: `linear-gradient(180deg, ${safeStickyHex}BF 0%, ${safeStickyHex}75 36%, ${safeStickyHex}28 66%, rgba(18, 18, 18, 0) 100%)`,
+          }}
+        />
+      )}
       {/* Sticky Compact Header on Scroll */}
       <div
         className={`sticky top-0 z-30 px-8 py-2.5 h-[58px] -mb-[58px] flex items-center justify-between transition-opacity duration-200 will-change-[opacity] ${
@@ -2213,15 +2222,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           </div>
         </div>
       ) : (
-        /* Dynamic Reactive Hero Header with smooth gradient and atmospheric aura */
-        <div
-          className="px-8 pt-8 pb-6 flex items-end gap-6 relative transition-colors duration-700 overflow-hidden"
-          style={{
-            backgroundColor: themeColor,
-            backgroundImage: 'linear-gradient(180deg, rgba(18, 18, 18, 0.34) 0%, rgba(18, 18, 18, 0.58) 100%)',
-            transition: 'background-color 1s cubic-bezier(0.2, 0, 0, 1)',
-          }}
-        >
+        /* Dynamic Reactive Hero Header with seamless transparent background blending into single gradient */
+        <div className="px-8 pt-8 pb-6 flex items-end gap-6 relative z-10 overflow-hidden">
           {/* Subtle atmospheric tint (muted like Spotify desktop, never neon) */}
           <div
             className="absolute -top-24 -left-24 w-[600px] h-[600px] rounded-full pointer-events-none blur-[120px] opacity-15 z-0"
@@ -2400,22 +2402,21 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         </div>
       )}
 
-      {/* Seamless Lower Gradient Wash + Action Bar & Table */}
-      <div className="relative">
-        <div
-          aria-hidden="true"
-          className="absolute inset-x-0 top-0 h-[175px] pointer-events-none z-0 transition-colors duration-700"
-          style={{
-            backgroundColor: hasBanner ? '#121212' : themeColor,
-            backgroundImage: hasBanner
-              ? 'linear-gradient(180deg, rgba(18, 18, 18, 0.45) 0%, #121212 100%)'
-              : 'linear-gradient(180deg, rgba(18, 18, 18, 0.68) 0%, rgba(18, 18, 18, 0.92) 70%, #121212 100%)',
-          }}
-        />
+      {/* Seamless Lower Container + Action Bar & Table */}
+      <div className="relative z-10">
+        {hasBanner && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[180px] pointer-events-none z-0"
+            style={{
+              backgroundImage: 'linear-gradient(180deg, rgba(18, 18, 18, 0.55) 0%, #121212 100%)',
+            }}
+          />
+        )}
 
       {/* Action Bar */}
-      <div className="px-8 pt-6 pb-2 flex flex-col gap-4 transition-colors duration-500 relative z-10">
-        <div className="flex items-center justify-between">
+      <div className="px-8 pt-6 pb-2 flex flex-col gap-4 relative z-20">
+        <div className="flex items-center justify-between min-h-[56px]">
           <div className="flex items-center gap-5">
             {/* Play Button: Turntable Platter (Modo DJ) or Classic Big Green */}
             {isAutomixActive ? (
@@ -2560,7 +2561,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
             {/* Collaborative Playlist Control (solo visible en la barra superior cuando colaborativa está activa) */}
             {!isLikedPlaylist && !isArtist && !isAlbum && !isFolder && Boolean(sharedCode) && (
-              <CollaborativePlaylistControl playlist={dynamicPlaylist} sharedCode={sharedCode} />
+              <CollaborativePlaylistControl
+                playlist={dynamicPlaylist}
+                sharedCode={sharedCode}
+                accentColor={hasBanner ? undefined : safeStickyHex}
+              />
             )}
 
             {/* More options (...) */}

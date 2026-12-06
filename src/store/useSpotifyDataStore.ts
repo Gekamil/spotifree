@@ -1838,17 +1838,25 @@ const store = create<SpotifyDataState>((set, get) => ({
 
       set((s) => {
         let nextShelves = Array.isArray(s.dynamicShelves) ? [...s.dynamicShelves] : [];
+        let changed = false;
         for (const shelf of incoming) {
           const idx = nextShelves.findIndex((sh) => sh.id === shelf.id);
           if (idx >= 0) {
-            nextShelves[idx] = shelf;
+            const prevSig = (nextShelves[idx]?.cards || []).map((c) => c.id).join(',');
+            const nextSig = (shelf.cards || []).map((c) => c.id).join(',');
+            if (prevSig !== nextSig) {
+              nextShelves[idx] = shelf;
+              changed = true;
+            }
           } else if (shelf.id === 'shelf-daily-recommendations') {
             nextShelves = [shelf, ...nextShelves];
+            changed = true;
           } else {
             nextShelves.push(shelf);
+            changed = true;
           }
         }
-        return { dynamicShelves: nextShelves };
+        return changed ? { dynamicShelves: nextShelves } : s;
       });
     } catch {}
   },
@@ -2053,6 +2061,7 @@ const store = create<SpotifyDataState>((set, get) => ({
                 display_name: cloudAcc.displayName || session.user.display_name,
                 email: cloudAcc.email || session.user.email,
                 images: cloudAcc.avatarUrl ? [{ url: cloudAcc.avatarUrl }] : session.user.images,
+                bannerUrl: cloudAcc.bannerUrl || (session.user as any).bannerUrl || null,
                 followers: session.user.followers || { total: 0 },
               }
             : session.user;
@@ -2086,9 +2095,15 @@ const store = create<SpotifyDataState>((set, get) => ({
             }).catch(() => {});
           }
 
-          // Load per-user stats so profile stats are isolated per account
-          if (session.user?.id) {
-            try { useStatsStore.getState().loadStatsForUser(session.user.id); } catch {}
+          // Load per-user stats while preserving Cloud Account UID & stats when active
+          const statsTargetId = cloudAcc?.uid || cloudAcc?.email || session.user?.id;
+          if (statsTargetId) {
+            try {
+              useStatsStore.getState().loadStatsForUser(statsTargetId);
+              if (cloudAcc?.stats?.listeningStats) {
+                useStatsStore.getState().syncWithCloudStats(cloudAcc.stats.listeningStats);
+              }
+            } catch {}
           }
 
           // Daily automatic refresh with the saved cookie: Spotify's recommendations (home
@@ -2187,6 +2202,7 @@ const store = create<SpotifyDataState>((set, get) => ({
                 display_name: cloudAcc.displayName || session.user.display_name,
                 email: cloudAcc.email || session.user.email,
                 images: cloudAcc.avatarUrl ? [{ url: cloudAcc.avatarUrl }] : session.user.images,
+                bannerUrl: cloudAcc.bannerUrl || (session.user as any).bannerUrl || null,
                 followers: session.user.followers || { total: 0 },
               }
             : session.user;
@@ -2220,9 +2236,15 @@ const store = create<SpotifyDataState>((set, get) => ({
             }).catch(() => {});
           }
 
-          // Load per-user stats so profile stats are isolated per account
-          if (session.user?.id) {
-            try { useStatsStore.getState().loadStatsForUser(session.user.id); } catch {}
+          // Load per-user stats while preserving Cloud Account UID & stats when active
+          const statsTargetId = cloudAcc?.uid || cloudAcc?.email || session.user?.id;
+          if (statsTargetId) {
+            try {
+              useStatsStore.getState().loadStatsForUser(statsTargetId);
+              if (cloudAcc?.stats?.listeningStats) {
+                useStatsStore.getState().syncWithCloudStats(cloudAcc.stats.listeningStats);
+              }
+            } catch {}
           }
           return;
         }

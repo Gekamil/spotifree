@@ -281,19 +281,19 @@ export const DesktopLayout: React.FC = () => {
             className="flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain will-change-scroll relative"
           >
             {activeMainTab === 'home' && (
-              <div key="home" className="spf-page-enter min-h-full">
+              <div key="home" className="min-h-full">
                 <DesktopHomeView onSelectPlaylistById={handleSelectPlaylistById} />
               </div>
             )}
 
             {activeMainTab === 'search' && (
-              <div key="search" className="spf-page-enter min-h-full">
+              <div key="search" className="min-h-full">
                 <DesktopSearchView onSelectPlaylistById={handleSelectPlaylistById} />
               </div>
             )}
 
             {activeMainTab === 'playlist' && activePlaylist && (
-              <div key={`pl-${activePlaylist.id}`} className="spf-page-push min-h-full">
+              <div key={`pl-${activePlaylist.id}`} className="min-h-full">
                 <DesktopPlaylistView
                   key={activePlaylist.id}
                   playlist={activePlaylist}
@@ -303,31 +303,31 @@ export const DesktopLayout: React.FC = () => {
             )}
 
             {activeMainTab === 'local' && (
-              <div key="local" className="spf-page-push min-h-full">
+              <div key="local" className="min-h-full">
                 <LocalFilesView />
               </div>
             )}
 
             {activeMainTab === 'settings' && (
-              <div key="settings" className="spf-page-enter min-h-full">
+              <div key="settings" className="min-h-full">
                 <DesktopSettingsView />
               </div>
             )}
 
             {activeMainTab === 'guide' && (
-              <div key="guide" className="spf-page-enter min-h-full">
+              <div key="guide" className="min-h-full">
                 <DesktopGuideView />
               </div>
             )}
 
             {activeMainTab === 'license' && (
-              <div key="license" className="spf-page-enter min-h-full">
+              <div key="license" className="min-h-full">
                 <DesktopLicenseView />
               </div>
             )}
 
             {activeMainTab === 'profile' && (
-              <div key="profile" className="spf-page-enter min-h-full">
+              <div key="profile" className="min-h-full">
                 <DesktopProfileView
                   onSelectPlaylist={handleSelectPlaylist}
                   onSelectArtist={(artistName) => {

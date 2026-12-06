@@ -128,17 +128,54 @@ export const useStatsStore = create<StatsState>((set, get) => ({
   closeWrapped: () => set({ isWrappedOpen: false }),
 
   loadStatsForUser: (userId: string) => {
-    const loaded = loadSavedStats(userId);
+    const cleanId = String(userId || '').trim();
+    const curState = get();
+
+    let cloudStatsPayload: any = null;
+    let cloudUid: string | null = null;
+    if (typeof window !== 'undefined') {
+      try {
+        const rawCloud = window.localStorage.getItem('spotifree_current_cloud_account');
+        if (rawCloud) {
+          const acc = JSON.parse(rawCloud);
+          cloudUid = acc?.uid || acc?.email || null;
+          cloudStatsPayload = acc?.stats?.listeningStats || null;
+        }
+      } catch {}
+    }
+
+    const effectiveId = (cloudUid && cleanId && cloudUid !== cleanId && (curState.currentUserId === cloudUid || Boolean(cloudStatsPayload)))
+      ? cloudUid
+      : cleanId;
+
+    const loaded = loadSavedStats(effectiveId || null);
+    const legacy = effectiveId ? loadSavedStats(null) : { ...EMPTY_STATS };
+
+    const loadedScore = (loaded.totalSeconds || 0) + (loaded.totalTracksPlayed || 0) + Object.keys(loaded.artists || {}).length;
+    const legacyScore = (legacy.totalSeconds || 0) + (legacy.totalTracksPlayed || 0) + Object.keys(legacy.artists || {}).length;
+    const curScore = (curState.totalSeconds || 0) + (curState.totalTracksPlayed || 0) + Object.keys(curState.artists || {}).length;
+
+    // Never wipe active non-empty stats with zeros if a Spotify session alias loads 1s later
+    if (loadedScore === 0 && curScore > 0 && (!curState.currentUserId || curState.currentUserId === effectiveId || effectiveId === cloudUid)) {
+      persistStats(curState, effectiveId || curState.currentUserId);
+      if (cloudStatsPayload) get().syncWithCloudStats(cloudStatsPayload);
+      return;
+    }
+
+    const chosen = loadedScore > 0 ? loaded : (legacyScore > 0 ? legacy : loaded);
     set({
-      currentUserId: userId,
-      totalSeconds: loaded.totalSeconds,
-      totalTracksPlayed: loaded.totalTracksPlayed,
-      artists: loaded.artists,
-      tracks: loaded.tracks,
-      audioPersonality: loaded.audioPersonality,
-      daily: loaded.daily,
-      hourly: loaded.hourly,
+      currentUserId: effectiveId || curState.currentUserId,
+      totalSeconds: chosen.totalSeconds,
+      totalTracksPlayed: chosen.totalTracksPlayed,
+      artists: chosen.artists,
+      tracks: chosen.tracks,
+      audioPersonality: chosen.audioPersonality,
+      daily: chosen.daily,
+      hourly: chosen.hourly,
     });
+    if (cloudStatsPayload) {
+      get().syncWithCloudStats(cloudStatsPayload);
+    }
   },
 
   syncWithCloudStats: (cloudStats?: any) => {
