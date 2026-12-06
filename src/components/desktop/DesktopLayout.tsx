@@ -278,7 +278,7 @@ export const DesktopLayout: React.FC = () => {
         <main className="flex-1 bg-spotify-base rounded-lg flex flex-col overflow-hidden relative">
           <div
             ref={mainScrollRef}
-            className="flex-1 overflow-y-auto overflow-x-hidden relative"
+            className="flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain will-change-scroll relative"
           >
             {activeMainTab === 'home' && (
               <div key="home" className="spf-page-enter min-h-full">

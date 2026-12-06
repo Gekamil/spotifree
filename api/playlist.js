@@ -1198,6 +1198,104 @@ async function resolveYouTubePlaylist(listId) {
 }
 
 /**
+ * Searches real YouTube playlists matching a song, artist, or mood query
+ * so the Home page can surface & import playable YouTube community playlists.
+ */
+async function searchYouTubePlaylists(query, limit = 6) {
+  const cleanQ = String(query || '').trim();
+  if (!cleanQ) return [];
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: '2.20240101.01.00',
+            hl: 'es',
+            gl: 'ES',
+          },
+        },
+        query: cleanQ,
+        params: 'EgIQAw%3D%3D',
+      }),
+      signal: AbortSignal.timeout?.(4500),
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+
+    const results = [];
+    const seen = new Set();
+    const stack = [json];
+    while (stack.length > 0 && results.length < limit * 2) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+
+      if (node.playlistRenderer && typeof node.playlistRenderer === 'object') {
+        const pr = node.playlistRenderer;
+        const pid = String(pr.playlistId || '').trim();
+        const title = pr.title?.simpleText || pr.title?.runs?.map((r) => r.text).join('') || '';
+        const thumbArr = pr.thumbnails?.[0]?.thumbnails || pr.thumbnail?.thumbnails || [];
+        const rawImg = thumbArr[thumbArr.length - 1]?.url || '';
+        const author = pr.longBylineText?.runs?.[0]?.text || pr.shortBylineText?.runs?.[0]?.text || 'YouTube';
+        if (pid && title && /^(PL|OLAK5uy_)/i.test(pid) && !seen.has(pid)) {
+          seen.add(pid);
+          results.push({
+            id: `imported-yt-${pid}`,
+            playlistId: pid,
+            title,
+            subtitle: author ? `Playlist de YouTube · ${author}` : 'Playlist de YouTube',
+            image: rawImg.startsWith('//') ? `https:${rawImg}` : rawImg,
+            owner: author,
+          });
+        }
+      }
+
+      if (node.lockupViewModel && typeof node.lockupViewModel === 'object') {
+        const lk = node.lockupViewModel;
+        const pid = String(lk.contentId || '').trim();
+        const isPlaylist = lk.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' || /^(PL|OLAK5uy_)/i.test(pid);
+        if (isPlaylist && pid && !seen.has(pid)) {
+          const title = lk.metadata?.lockupMetadataViewModel?.title?.content || '';
+          const thumbSources =
+            lk.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image?.sources ||
+            lk.contentImage?.thumbnailViewModel?.image?.sources ||
+            [];
+          const rawImg = thumbSources[thumbSources.length - 1]?.url || '';
+          const rows = lk.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows || [];
+          const author = rows[0]?.parts?.[0]?.text?.content || 'YouTube';
+          if (title && rawImg) {
+            seen.add(pid);
+            results.push({
+              id: `imported-yt-${pid}`,
+              playlistId: pid,
+              title,
+              subtitle: author ? `Playlist de YouTube · ${author}` : 'Playlist de YouTube',
+              image: rawImg.startsWith('//') ? `https:${rawImg}` : rawImg,
+              owner: author,
+            });
+          }
+        }
+      }
+
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0; i--) stack.push(node[i]);
+      } else {
+        for (const k of Object.keys(node)) stack.push(node[k]);
+      }
+    }
+
+    return results.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Check if a playlist title is generic (e.g., liked songs, favorites, my playlist)
  * across English, Spanish, and other common languages with emojis/numbers stripped,
  * so it is never used as an irrelevant search query term.
@@ -1441,19 +1539,21 @@ async function getSpotifyRecommendations({
   seedTracks = '',
   seedSongs = '',
   existingKeys = '',
+  excludeIds = '',
+  excludeKeys = '',
+  seedOffset = 0,
+  source = '',
   cookie = '',
   limit = 10,
 }) {
   const auth = await getWebPlayerAuth(cookie).catch(() => ({ accessToken: '' }));
   const existingIdSet = new Set(
-    (seedTracks || '')
-      .split(',')
+    [...(seedTracks || '').split(','), ...(excludeIds || '').split(',')]
       .map((s) => s.replace(/^spotify:track:/i, '').trim())
       .filter(Boolean)
   );
   const existingKeySet = new Set(
-    String(existingKeys || '')
-      .split('||')
+    [...String(existingKeys || '').split('||'), ...String(excludeKeys || '').split('||')]
       .map((k) => k.trim().toLowerCase())
       .filter(Boolean)
   );
@@ -1462,6 +1562,7 @@ async function getSpotifyRecommendations({
     const k = normalizeRecKey(s.title, s.artist);
     if (k !== '::') existingKeySet.add(k);
   }
+  const preferYouTubeOnly = String(source || '').toLowerCase() === 'youtube';
 
   // Determine smart query terms based on playlist artists, sampled songs, and title
   const queryTerms = [];
@@ -1620,17 +1721,32 @@ async function getSpotifyRecommendations({
     relatedTracks.forEach((t, idx) => addCandidate(t, 'deezer-related', 30, idx));
   })();
 
-  const ytSeeds = parsedSeedSongs.length > 0
-    ? parsedSeedSongs.slice(0, 2)
-    : prioritizedArtists.slice(0, 1).map((a) => ({ title: a, artist: '' }));
+  const rotatedSeedSongs =
+    parsedSeedSongs.length > 1 && seedOffset > 0
+      ? [
+          ...parsedSeedSongs.slice(seedOffset % parsedSeedSongs.length),
+          ...parsedSeedSongs.slice(0, seedOffset % parsedSeedSongs.length),
+        ]
+      : parsedSeedSongs;
+
+  const ytSeeds = rotatedSeedSongs.length > 0
+    ? rotatedSeedSongs.slice(0, preferYouTubeOnly ? 4 : 2)
+    : prioritizedArtists.slice(0, preferYouTubeOnly ? 3 : 1).map((a) => ({ title: a, artist: '' }));
   const ytmRadioPromise = Promise.allSettled(
     ytSeeds.map(async (seed) => {
-      const ytTracks = await fetchYtmSeedRadioTracks(seed, 8);
-      ytTracks.forEach((t, idx) => addCandidate(t, 'youtube-radio', 32, idx));
+      const ytTracks = await fetchYtmSeedRadioTracks(seed, preferYouTubeOnly ? 14 : 8);
+      ytTracks.forEach((t, idx) => addCandidate(t, 'youtube-radio', preferYouTubeOnly ? 44 : 32, idx));
     })
   );
 
-  await Promise.allSettled([pathfinderPromise, deezerRelatedPromise, ytmRadioPromise]);
+  if (preferYouTubeOnly) {
+    await Promise.allSettled([ytmRadioPromise]);
+    if (candidateMap.size < limit) {
+      await Promise.allSettled([deezerRelatedPromise, pathfinderPromise]);
+    }
+  } else {
+    await Promise.allSettled([pathfinderPromise, deezerRelatedPromise, ytmRadioPromise]);
+  }
 
   // Direct Deezer / iTunes search fill if pool is small
   if (candidateMap.size < limit) {
@@ -1869,6 +1985,14 @@ export default async function handler(req, res) {
       }
     }
 
+    // ACTION: SEARCH YOUTUBE PLAYLISTS FOR HOME DISCOVERY & AUTO-IMPORT
+    if (action === 'yt-playlists') {
+      const q = url.searchParams.get('q') || '';
+      const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '6', 10) || 6, 1), 12);
+      const playlists = await searchYouTubePlaylists(q, limit);
+      return res.status(200).json({ success: true, playlists });
+    }
+
     // ACTION: RECOMMENDATIONS FOR PLAYLIST
     if (action === 'recommendations') {
       const playlistId = url.searchParams.get('id') || url.searchParams.get('playlistId') || '';
@@ -1877,6 +2001,10 @@ export default async function handler(req, res) {
       const seedTracks = url.searchParams.get('seedTracks') || url.searchParams.get('seeds') || '';
       const seedSongs = url.searchParams.get('seedSongs') || '';
       const existingKeys = url.searchParams.get('existingKeys') || '';
+      const excludeIds = url.searchParams.get('excludeIds') || '';
+      const excludeKeys = url.searchParams.get('excludeKeys') || '';
+      const seedOffset = parseInt(url.searchParams.get('seedOffset') || '0', 10) || 0;
+      const source = url.searchParams.get('source') || '';
       const cookie = req.headers['x-spotify-cookie'] || '';
       const limit = parseInt(url.searchParams.get('limit') || '8', 10);
 
@@ -1887,6 +2015,10 @@ export default async function handler(req, res) {
         seedTracks,
         seedSongs,
         existingKeys,
+        excludeIds,
+        excludeKeys,
+        seedOffset,
+        source,
         cookie,
         limit,
       });

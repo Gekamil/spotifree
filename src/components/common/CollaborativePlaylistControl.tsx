@@ -118,10 +118,10 @@ export const CollaborativePlaylistControl: React.FC<CollaborativePlaylistControl
         title={sharedCode ? 'Opciones de playlist colaborativa' : 'Invitar a colaborar'}
         className={`flex items-center gap-1.5 rounded-full transition-all cursor-pointer ${
           sharedCode
-            ? 'h-8 px-2.5 bg-[#1ed760]/15 text-[#1ed760] border border-[#1ed760]/40 hover:bg-[#1ed760]/25'
+            ? 'h-8 px-2.5 bg-black/55 hover:bg-black/75 text-white border border-white/15 shadow-sm active:scale-95'
             : compact
             ? 'p-1 text-white/80 hover:text-white active:scale-90'
-            : 'w-8 h-8 justify-center text-[#b3b3b3] hover:text-white hover:scale-106 active:scale-95'
+            : 'w-8 h-8 justify-center bg-black/45 hover:bg-black/70 text-[#b3b3b3] hover:text-white border border-white/10 active:scale-95'
         } ${busy ? 'opacity-60' : ''}`}
       >
         <svg width={compact ? 19 : 21} height={compact ? 19 : 21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -157,7 +157,7 @@ export const CollaborativePlaylistControl: React.FC<CollaborativePlaylistControl
         >
           <div className="px-2.5 py-2 border-b border-white/10 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#1ed760] uppercase tracking-wider">
+              <span className="text-xs font-bold text-white uppercase tracking-wider">
                 Playlist colaborativa
               </span>
               <span className="text-[11px] text-[#b3b3b3]">
@@ -195,7 +195,7 @@ export const CollaborativePlaylistControl: React.FC<CollaborativePlaylistControl
               }}
               className="w-full px-2.5 py-2 rounded-lg hover:bg-white/10 transition-colors flex items-center gap-2.5 text-left text-xs font-semibold text-white cursor-pointer"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#1ed760] shrink-0">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-white/85 shrink-0">
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                 <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
               </svg>

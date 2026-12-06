@@ -868,11 +868,25 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
   const recSeedOffsetRef = useRef(0);
   const recRequestIdRef = useRef(0);
+  const shownRecIdsRef = useRef<Set<string>>(new Set());
+  const shownRecKeysRef = useRef<Set<string>>(new Set());
 
   // Load multi-source ensemble recommendations tailored to actual songs inside this playlist
   const loadRecommendations = async (advanceSeed = false) => {
     const reqId = ++recRequestIdRef.current;
-    if (advanceSeed) recSeedOffsetRef.current += 1;
+    if (advanceSeed) {
+      recSeedOffsetRef.current += 1;
+      for (const s of popularSuggestions) {
+        const cid = String(s?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+        if (cid) shownRecIdsRef.current.add(cid);
+        const title = (s?.name || '').toLowerCase().trim();
+        const artist = (s?.artists?.[0]?.name || '').toLowerCase().trim();
+        if (title) shownRecKeysRef.current.add(`${title}::${artist}`);
+      }
+    } else {
+      shownRecIdsRef.current.clear();
+      shownRecKeysRef.current.clear();
+    }
     setIsLoadingSuggestions(true);
     try {
       const recs = await fetchPlaylistRecommendations(
@@ -880,10 +894,23 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         playlist.name,
         dynamicTracks,
         8,
-        { seedOffset: recSeedOffsetRef.current }
+        {
+          seedOffset: recSeedOffsetRef.current,
+          preferYouTube: advanceSeed,
+          excludeIds: Array.from(shownRecIdsRef.current),
+          excludeKeys: Array.from(shownRecKeysRef.current),
+        }
       );
       if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
-        setPopularSuggestions(filterMusicTracksOnly(recs));
+        const cleaned = filterMusicTracksOnly(recs);
+        for (const r of cleaned) {
+          const cid = String(r?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+          if (cid) shownRecIdsRef.current.add(cid);
+          const title = (r?.name || '').toLowerCase().trim();
+          const artist = (r?.artists?.[0]?.name || '').toLowerCase().trim();
+          if (title) shownRecKeysRef.current.add(`${title}::${artist}`);
+        }
+        setPopularSuggestions(cleaned);
       }
     } catch (err) {
       console.warn('[DesktopPlaylistView] loadRecommendations error:', err);
@@ -1877,22 +1904,44 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scrollY, setScrollY] = useState(0);
-
-  useEffect(() => {
-    const scrollParent = containerRef.current?.closest('.overflow-y-auto') || containerRef.current?.parentElement;
-    if (!scrollParent) return;
-    const handleScroll = () => {
-      setScrollY(scrollParent.scrollTop);
-    };
-    scrollParent.addEventListener('scroll', handleScroll, { passive: true });
-    return () => scrollParent.removeEventListener('scroll', handleScroll);
-  }, []);
+  const bannerImgRef = useRef<HTMLImageElement>(null);
+  const [isStickyHeaderVisible, setIsStickyHeaderVisible] = useState(false);
 
   const convertPhotosToBanners = useUIStore((s) => s.convertPhotosToBanners);
   const resolvedBanner = resolvePlaylistBanner(dynamicPlaylist) || undefined;
   const bannerImgUrl = resolvedBanner || (convertPhotosToBanners ? dynamicPlaylist.images?.[0]?.url : undefined);
   const hasBanner = Boolean(bannerImgUrl);
+
+  useEffect(() => {
+    const scrollParent = containerRef.current?.closest('.overflow-y-auto') || containerRef.current?.parentElement;
+    if (!scrollParent) return;
+    const threshold = hasBanner ? 320 : 250;
+    let rafId = 0;
+    let lastVisible = scrollParent.scrollTop > threshold;
+    setIsStickyHeaderVisible(lastVisible);
+
+    const syncScroll = () => {
+      rafId = 0;
+      const top = scrollParent.scrollTop;
+      const nextVisible = top > threshold;
+      if (nextVisible !== lastVisible) {
+        lastVisible = nextVisible;
+        setIsStickyHeaderVisible(nextVisible);
+      }
+      if (bannerImgRef.current && top <= 460) {
+        bannerImgRef.current.style.filter = `brightness(${Math.max(0.7, 1 - top / 500).toFixed(3)})`;
+        bannerImgRef.current.style.opacity = `${Math.max(0, 1 - top / 420).toFixed(3)}`;
+      }
+    };
+    const handleScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(syncScroll);
+    };
+    scrollParent.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      scrollParent.removeEventListener('scroll', handleScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [hasBanner]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2053,7 +2102,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       {/* Sticky Compact Header on Scroll */}
       <div
         className={`sticky top-0 z-30 px-8 py-2.5 h-[58px] -mb-[58px] flex items-center justify-between transition-opacity duration-200 will-change-[opacity] ${
-          scrollY > (hasBanner ? 320 : 250)
+          isStickyHeaderVisible
             ? 'opacity-100 pointer-events-auto shadow-[0_6px_18px_rgba(0,0,0,0.45)]'
             : 'opacity-0 pointer-events-none'
         }`}
@@ -2116,15 +2165,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           className="w-full h-[340px] lg:h-[380px] relative overflow-hidden flex flex-col justify-end select-none"
         >
           <img
+            ref={bannerImgRef}
             src={bannerImgUrl}
             alt={dynamicPlaylist.name}
             onError={handleImageError}
-            className="absolute inset-0 w-full h-full object-cover object-[center_12%] pointer-events-none"
-            style={{
-              filter: `brightness(${Math.max(0.7, 1 - scrollY / 500)})`,
-              opacity: Math.max(0, 1 - scrollY / 420),
-              transition: 'opacity 0.1s ease-out',
-            }}
+            className="absolute inset-0 w-full h-full object-cover object-[center_12%] pointer-events-none will-change-[opacity,filter]"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#121212] via-black/40 to-transparent pointer-events-none" />
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-transparent pointer-events-none" />
@@ -2513,8 +2558,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               </svg>
             </button>
 
-            {/* Collaborative Playlist Control (activar / copiar invitación / cerrar acceso si eres creador) */}
-            {!isLikedPlaylist && !isArtist && !isAlbum && !isFolder && (canManagePlaylist || sharedCode) && (
+            {/* Collaborative Playlist Control (solo visible en la barra superior cuando colaborativa está activa) */}
+            {!isLikedPlaylist && !isArtist && !isAlbum && !isFolder && Boolean(sharedCode) && (
               <CollaborativePlaylistControl playlist={dynamicPlaylist} sharedCode={sharedCode} />
             )}
 

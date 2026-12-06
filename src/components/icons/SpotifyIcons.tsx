@@ -136,6 +136,6 @@ export const ClockIcon: React.FC<IconProps> = ({ size = 16, className = "text-sp
 
 export const PinIcon: React.FC<IconProps> = ({ size = 12, className = "text-spotify-green", ...props }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" className={className} {...props}>
-    <path d="M8.5 1.5a1.5 1.5 0 0 0-3 0v1.793a1 1 0 0 1-.293.707L3.707 5.5A1 1 0 0 0 3 6.207V7.5a.5.5 0 0 0 .5.5H7v5.5a.5.5 0 0 0 1 0V8h3.5a.5.5 0 0 0 .5-.5V6.207a1 1 0 0 0-.293-.707l-1.5-1.5A1 1 0 0 1 10 3.293V1.5z" />
+    <path d="M8.822.797a2.72 2.72 0 0 1 3.847 0l2.534 2.533a2.72 2.72 0 0 1 0 3.848l-3.678 3.678-1.337 4.988-4.486-4.486L1.28 15.78a.75.75 0 0 1-1.06-1.06l4.422-4.422L.156 5.812l4.987-1.337z" />
   </svg>
 );

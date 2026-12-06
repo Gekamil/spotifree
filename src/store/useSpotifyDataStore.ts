@@ -23,11 +23,11 @@ import {
 } from '../utils/userAccounts';
 import { useStatsStore } from './useStatsStore';
 import { stripHtml } from '../utils/formatters';
-import { getCustomLikedSongs, getActiveUserId, removeCustomTrackFromStorage, getRemovedTrackIdsForPlaylist } from '../utils/userStorage';
+import { getCustomLikedSongs, getSavedCustomTracks, getActiveUserId, removeCustomTrackFromStorage, getRemovedTrackIdsForPlaylist } from '../utils/userStorage';
 import { deduplicateTracks } from '../utils/trackDeduplication';
 import { getPlaylistCover } from '../utils/playlistCover';
 import { buildDailyRotatingShelf } from '../services/recommendations';
-import { fetchDailyRotatingShelves } from '../services/recommendations';
+import { fetchCommunityAndYouTubeHomeShelf, fetchDailyRotatingShelves } from '../services/recommendations';
 import { normalizeHomeShelvesTitles } from '../utils/dynamicShelfTitle';
 
 export const SPOTIFY_DJ_COVER_IMAGE =
@@ -1802,30 +1802,52 @@ const store = create<SpotifyDataState>((set, get) => ({
       const state = get();
       if (!state.isAuthenticated) return;
       const userId = state.user?.id && state.user.id !== 'guest' ? state.user.id : 'guest';
+
+      const likedPl =
+        state.playlistDetailsCache['liked-songs'] ||
+        state.playlists.find((p) => p.id === 'liked-songs' || p.id.includes('collection:tracks'));
+      const likedItems = Array.isArray(likedPl?.tracks?.items) ? likedPl.tracks.items : [];
+      const customLiked = getSavedCustomTracks('liked-songs', true, state.user?.id);
+      const userSongPool = [...customLiked, ...likedItems, ...(state.topTracks || [])];
+
       const topArtists = [
         ...(state.topArtists || []).map((a: any) => a?.name).filter(Boolean),
-        ...(state.topTracks || []).map((t: any) => t?.artists?.[0]?.name).filter(Boolean),
+        ...userSongPool.map((t: any) => t?.artists?.[0]?.name).filter(Boolean),
       ];
-      const seedTracks = (state.topTracks || [])
+      const seedTracks = userSongPool
         .map((t: any) => ({ title: t?.name || '', artist: t?.artists?.[0]?.name || '' }))
         .filter((x: { title: string; artist: string }) => x.title && x.artist)
-        .slice(0, 6);
+        .slice(0, 12);
 
-      const enriched = await fetchDailyRotatingShelves(new Date(), {
+      const recOpts = {
         userId,
-        topArtists: [...new Set(topArtists)].slice(0, 5),
+        topArtists: [...new Set(topArtists)].slice(0, 8),
         seedTracks,
-        onCachePlaylist: (pl) => get().cachePlaylistDetails(pl),
-      });
-      if (!Array.isArray(enriched) || enriched.length === 0) return;
+        onCachePlaylist: (pl: Playlist) => get().cachePlaylistDetails(pl),
+      };
 
-      const updatedDaily = enriched[0];
+      const [enrichedRes, commShelfRes] = await Promise.allSettled([
+        fetchDailyRotatingShelves(new Date(), recOpts),
+        fetchCommunityAndYouTubeHomeShelf(new Date(), recOpts),
+      ]);
+
+      const enriched = enrichedRes.status === 'fulfilled' ? enrichedRes.value : [];
+      const commShelf = commShelfRes.status === 'fulfilled' ? commShelfRes.value : null;
+      const incoming = [...(Array.isArray(enriched) ? enriched : []), ...(commShelf ? [commShelf] : [])];
+      if (incoming.length === 0) return;
+
       set((s) => {
-        const cur = Array.isArray(s.dynamicShelves) ? s.dynamicShelves : [];
-        const hasDaily = cur.some((sh) => sh.id === updatedDaily.id);
-        const nextShelves = hasDaily
-          ? cur.map((sh) => (sh.id === updatedDaily.id ? updatedDaily : sh))
-          : [updatedDaily, ...cur];
+        let nextShelves = Array.isArray(s.dynamicShelves) ? [...s.dynamicShelves] : [];
+        for (const shelf of incoming) {
+          const idx = nextShelves.findIndex((sh) => sh.id === shelf.id);
+          if (idx >= 0) {
+            nextShelves[idx] = shelf;
+          } else if (shelf.id === 'shelf-daily-recommendations') {
+            nextShelves = [shelf, ...nextShelves];
+          } else {
+            nextShelves.push(shelf);
+          }
+        }
         return { dynamicShelves: nextShelves };
       });
     } catch {}

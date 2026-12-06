@@ -494,11 +494,25 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
   const recSeedOffsetRef = useRef(0);
   const recRequestIdRef = useRef(0);
+  const shownRecIdsRef = useRef<Set<string>>(new Set());
+  const shownRecKeysRef = useRef<Set<string>>(new Set());
 
   // Load multi-source ensemble recommendations tailored to actual songs inside this playlist
   const loadRecommendations = async (advanceSeed = false) => {
     const reqId = ++recRequestIdRef.current;
-    if (advanceSeed) recSeedOffsetRef.current += 1;
+    if (advanceSeed) {
+      recSeedOffsetRef.current += 1;
+      for (const s of popularSuggestions) {
+        const cid = String(s?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+        if (cid) shownRecIdsRef.current.add(cid);
+        const title = (s?.name || '').toLowerCase().trim();
+        const artist = (s?.artists?.[0]?.name || '').toLowerCase().trim();
+        if (title) shownRecKeysRef.current.add(`${title}::${artist}`);
+      }
+    } else {
+      shownRecIdsRef.current.clear();
+      shownRecKeysRef.current.clear();
+    }
     setIsLoadingSuggestions(true);
     try {
       const recs = await fetchPlaylistRecommendations(
@@ -506,10 +520,23 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         playlist.name,
         tracks,
         8,
-        { seedOffset: recSeedOffsetRef.current }
+        {
+          seedOffset: recSeedOffsetRef.current,
+          preferYouTube: advanceSeed,
+          excludeIds: Array.from(shownRecIdsRef.current),
+          excludeKeys: Array.from(shownRecKeysRef.current),
+        }
       );
       if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
-        setPopularSuggestions(filterMusicTracksOnly(recs));
+        const cleaned = filterMusicTracksOnly(recs);
+        for (const r of cleaned) {
+          const cid = String(r?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+          if (cid) shownRecIdsRef.current.add(cid);
+          const title = (r?.name || '').toLowerCase().trim();
+          const artist = (r?.artists?.[0]?.name || '').toLowerCase().trim();
+          if (title) shownRecKeysRef.current.add(`${title}::${artist}`);
+        }
+        setPopularSuggestions(cleaned);
       }
     } catch (err) {
       console.warn('[MobilePlaylistView] loadRecommendations error:', err);
@@ -1972,7 +1999,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             <ShareNativeIcon size={20} className="text-white/80 hover:text-white" />
           </button>
 
-          {(isOwnPlaylist || sharedCode) && canAddTracksToThisList && !isLikedPlaylist && !isArtist && !isAlbum && !isFolder && (
+          {Boolean(sharedCode) && !isLikedPlaylist && !isArtist && !isAlbum && !isFolder && (
             <CollaborativePlaylistControl playlist={activePlaylist} sharedCode={sharedCode} compact />
           )}
 
@@ -2921,7 +2948,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     }}
                   />
 
-                  {(isOwnPlaylist || sharedCode) && canAddTracksToThisList && !isLikedPlaylist && (
+                  {!isLikedPlaylist && !isArtist && !isAlbum && !isFolder && cleanId !== 'spotify-dj' && cleanId !== 'dj' && !(activePlaylist as any).is_dj && (
                     <>
                       <SheetItem
                         icon={
@@ -2931,8 +2958,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                             <path d="M19 8v6M16 11h6" />
                           </svg>
                         }
-                        label={sharedCode ? 'Copiar enlace de invitación' : 'Invitar a colaborar'}
-                        sublabel={sharedCode ? 'Comparte el enlace de esta playlist colaborativa' : 'Tus amigos podrán añadir y quitar canciones'}
+                        label={sharedCode ? 'Invitar a más personas' : 'Invitar a colaborar'}
+                        sublabel={sharedCode ? 'Copiar enlace de invitación colaborativa' : 'Cualquier amigo podrá añadir y quitar canciones'}
                         onClick={async () => {
                           setIsOptionsOpen(false);
                           const link = sharedCode ? inviteLink(sharedCode) : await shareAsCollaborative(activePlaylist.id).catch(() => null);
@@ -2942,7 +2969,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                           }
                           try {
                             await navigator.clipboard.writeText(link);
-                            showGlobalToast('Enlace de invitación copiado');
+                            showGlobalToast(sharedCode ? 'Enlace de invitación copiado' : 'Playlist colaborativa activada · Enlace copiado');
                           } catch {
                             showGlobalToast(link);
                           }
@@ -2957,7 +2984,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                               <path d="M18 6 6 18M6 6l12 12" />
                             </svg>
                           }
-                          label={isSharedPlaylistCreator(sharedCode, activePlaylist) ? 'Cerrar colaboración' : 'Salir de esta playlist colaborativa'}
+                          label={isSharedPlaylistCreator(sharedCode, activePlaylist) ? 'Cerrar colaboración' : 'Quitar de colaborar'}
                           sublabel={isSharedPlaylistCreator(sharedCode, activePlaylist) ? 'Quitar el acceso al resto de personas' : undefined}
                           onClick={async () => {
                             setIsOptionsOpen(false);

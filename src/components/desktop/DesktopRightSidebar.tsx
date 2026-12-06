@@ -380,10 +380,26 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
   // Scroll state for NPV floating header (diffused vignette at top -> solid dark bar on scroll)
   const [npvScrollTop, setNpvScrollTop] = useState(0);
   const npvScrollRef = useRef<HTMLDivElement>(null);
+  const npvLastClampedRef = useRef(0);
+  const npvRafRef = useRef(0);
+
+  const handleNpvScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (npvRafRef.current) return;
+    npvRafRef.current = requestAnimationFrame(() => {
+      npvRafRef.current = 0;
+      const next = el.scrollTop >= 80 ? 80 : Math.round(el.scrollTop);
+      if (next !== npvLastClampedRef.current) {
+        npvLastClampedRef.current = next;
+        setNpvScrollTop(next);
+      }
+    });
+  };
 
   useEffect(() => {
     setSyncPanelOpen(false);
     setInsightsModal('none');
+    npvLastClampedRef.current = 0;
     setNpvScrollTop(0);
     if (npvScrollRef.current) npvScrollRef.current.scrollTop = 0;
   }, [currentTrack?.id, activeRightSidebar]);
@@ -883,8 +899,8 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
           {/* Scrollable Content Body with Full-Bleed Edge-to-Edge Hero */}
           <div
             ref={npvScrollRef}
-            onScroll={(e) => setNpvScrollTop(e.currentTarget.scrollTop)}
-            className="flex-1 overflow-y-auto pb-4 space-y-4 font-['SpotifyMixUI']"
+            onScroll={handleNpvScroll}
+            className="flex-1 overflow-y-auto overscroll-y-contain pb-4 space-y-4 font-['SpotifyMixUI']"
           >
             {/* 1. Full-Bleed Edge-to-Edge Album Artwork / Canvas with Hover Illumination & Controls */}
             <div className="w-full min-h-[450px] h-[62vh] max-h-[600px] overflow-hidden bg-[#181818] relative">

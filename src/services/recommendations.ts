@@ -405,10 +405,125 @@ async function buildYouTubeAlgorithmCard(
 }
 
 /**
+ * Imports playable YouTube community playlists matching songs the user likes
+ */
+async function searchYouTubeHomePlaylists(
+  seedTrack: { title: string; artist: string },
+  limit = 4
+): Promise<DynamicShelfCard[]> {
+  if (typeof fetch !== 'function' || (!seedTrack?.title && !seedTrack?.artist)) return [];
+  try {
+    const q = seedTrack.artist && seedTrack.title
+      ? `${seedTrack.title} ${seedTrack.artist} playlist`
+      : `${seedTrack.artist || seedTrack.title} playlist`;
+    const res = await fetch(`/api/playlist?action=yt-playlists&q=${encodeURIComponent(q)}&limit=${limit}`, {
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.playlists) ? data.playlists : [];
+    return list
+      .filter((p: any) => p?.id && p?.title && p?.image)
+      .map((p: any) => ({
+        id: String(p.id),
+        title: String(p.title),
+        subtitle: String(p.subtitle || 'Playlist de YouTube'),
+        image: String(p.image),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fetches community playlists created by real Spotify users & imported YouTube playlists
+ * seeded from the songs and artists the user likes, ready for the Home feed.
+ */
+export async function fetchCommunityAndYouTubeHomeShelf(
+  date = new Date(),
+  options?: DailyRecommendationOptions
+): Promise<DynamicShelf | null> {
+  const day = todayRecommendationKey(date);
+  const cleanUser = options?.userId ? String(options.userId).trim() : '';
+  const seedInt = hashSeed(cleanUser ? `comm:${day}:${cleanUser}` : `comm:${day}`);
+  const topArtist = options?.topArtists?.[seedInt % Math.max(1, options?.topArtists?.length || 1)] || options?.topArtists?.[0] || '';
+  const seedA = options?.seedTracks?.[seedInt % Math.max(1, options?.seedTracks?.length || 1)] || {
+    title: topArtist ? `${topArtist} mix` : 'Top hits',
+    artist: topArtist || 'Feid',
+  };
+  const seedB = options?.seedTracks?.[(seedInt + 1) % Math.max(1, options?.seedTracks?.length || 1)] || seedA;
+
+  const spQuery = seedA.artist && seedA.title
+    ? `${seedA.title} ${seedA.artist}`
+    : (COMMUNITY_ROTATING_QUERIES[seedInt % COMMUNITY_ROTATING_QUERIES.length]);
+
+  const [spRes, ytListRes, ytChainRes] = await Promise.allSettled([
+    searchSpotify(spQuery).catch(() => null),
+    searchYouTubeHomePlaylists(seedB, 5),
+    cleanUser ? buildYouTubeAlgorithmCard(day, cleanUser, seedA, options?.onCachePlaylist) : Promise.resolve(null),
+  ]);
+
+  const spItems: any[] = spRes.status === 'fulfilled' ? (spRes.value?.playlists?.items || []) : [];
+  const sortedSp = [...spItems].sort((a, b) => {
+    const aUser = a?.owner?.id && a.owner.id.toLowerCase() !== 'spotify' ? 1 : 0;
+    const bUser = b?.owner?.id && b.owner.id.toLowerCase() !== 'spotify' ? 1 : 0;
+    return bUser - aUser;
+  });
+
+  const spCards: DynamicShelfCard[] = [];
+  const seen = new Set<string>();
+  for (const item of sortedSp) {
+    if (!item?.id || item.id.startsWith('search-') || seen.has(item.id)) continue;
+    const img = item.images?.[0]?.url;
+    if (!img) continue;
+    seen.add(item.id);
+    const ownerName = item.owner?.display_name || item.owner?.id || '';
+    spCards.push({
+      id: item.id,
+      title: item.name,
+      subtitle: ownerName ? `Lista de ${ownerName}` : (item.description?.replace(/<[^>]+>/g, '') || 'Playlist de la comunidad'),
+      image: img,
+    });
+    if (spCards.length >= 5) break;
+  }
+
+  const ytPlaylistCards = ytListRes.status === 'fulfilled' ? ytListRes.value.filter((c) => {
+    if (!c.id || seen.has(c.id)) return false;
+    seen.add(c.id);
+    return true;
+  }) : [];
+
+  const ytChainCard = ytChainRes.status === 'fulfilled' ? ytChainRes.value : null;
+  if (ytChainCard && !seen.has(ytChainCard.id)) {
+    seen.add(ytChainCard.id);
+    ytPlaylistCards.unshift(ytChainCard);
+  }
+
+  const combined: DynamicShelfCard[] = [];
+  const maxLen = Math.max(spCards.length, ytPlaylistCards.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (ytPlaylistCards[i]) combined.push(ytPlaylistCards[i]);
+    if (spCards[i]) combined.push(spCards[i]);
+  }
+
+  if (combined.length < 2) return null;
+
+  return {
+    id: 'shelf-community-youtube',
+    prefix: 'Comunidad y YouTube',
+    title: seedA.artist ? `Listas como ${seedA.artist}` : 'Descubiertas según tus me gusta',
+    subtitle: 'Playlists creadas por otros usuarios y listas importadas de YouTube según lo que te gusta',
+    type: 'featured',
+    hasSeeAll: true,
+    cards: combined.slice(0, 12),
+  };
+}
+
+/**
  * Asynchronously fetches and enriches daily shelves using multi-algorithm sources:
  * 1) User-seeded curated diversity
  * 2) Live Spotify community & Pop playlist search extractions
- * 3) YouTube Music sequential recommendation chains
+ * 3) YouTube Music sequential recommendation chains & imported YouTube playlists
  * Falls back safely to buildDailyRotatingShelf on any network/API failure.
  */
 export async function fetchDailyRotatingShelves(
@@ -438,33 +553,52 @@ export async function fetchDailyRotatingShelves(
   const curatedCards = [...baseShelf.cards];
   const seenIds = new Set(curatedCards.map((c) => c.id));
 
-  // 2. Query live community & Spotify playlists + YouTube sequence chain in parallel
+  // 2. Query live community Spotify playlists + YouTube playlists + YouTube sequence chain in parallel
   try {
     const seedInt = hashSeed(cleanUser ? `${day}:${cleanUser}` : day);
     const topArtist = options?.topArtists?.[0];
     const queryIdx = seedInt % COMMUNITY_ROTATING_QUERIES.length;
     const baseQuery = COMMUNITY_ROTATING_QUERIES[queryIdx];
-    const liveQuery = topArtist && seedInt % 2 === 0 ? `${topArtist} mix` : baseQuery;
     const seedTrack = options?.seedTracks?.[seedInt % Math.max(1, options?.seedTracks?.length || 1)] || {
       title: topArtist ? `${topArtist} hits` : 'Espresso',
       artist: topArtist || 'Sabrina Carpenter',
     };
+    const liveQuery = seedTrack.artist && seedTrack.title && seedInt % 2 === 0
+      ? `${seedTrack.artist} playlist`
+      : topArtist && seedInt % 2 === 0
+      ? `${topArtist} mix`
+      : baseQuery;
 
-    const [liveDataRes, ytCardRes] = await Promise.allSettled([
+    const [liveDataRes, ytCardRes, ytPlRes] = await Promise.allSettled([
       searchSpotify(liveQuery).catch(() => null),
       cleanUser
         ? buildYouTubeAlgorithmCard(day, cleanUser, seedTrack, options?.onCachePlaylist)
         : Promise.resolve(null),
+      searchYouTubeHomePlaylists(seedTrack, 3),
     ]);
 
     const liveData = liveDataRes.status === 'fulfilled' ? liveDataRes.value : null;
     const ytCard = ytCardRes.status === 'fulfilled' ? ytCardRes.value : null;
+    const ytImported = ytPlRes.status === 'fulfilled' ? ytPlRes.value : [];
 
-    const liveItems = liveData?.playlists?.items || [];
+    // Prioritize community-created Spotify playlists (owner.id !== 'spotify')
+    const rawItems = Array.isArray(liveData?.playlists?.items) ? [...liveData.playlists.items] : [];
+    const liveItems = rawItems.sort((a: any, b: any) => {
+      const aComm = a?.owner?.id && String(a.owner.id).toLowerCase() !== 'spotify' ? 1 : 0;
+      const bComm = b?.owner?.id && String(b.owner.id).toLowerCase() !== 'spotify' ? 1 : 0;
+      return bComm - aComm;
+    });
+
     const communityCards: DynamicShelfCard[] = [];
     if (ytCard && !seenIds.has(ytCard.id)) {
       seenIds.add(ytCard.id);
       communityCards.push(ytCard);
+    }
+    for (const ytPl of ytImported) {
+      if (!ytPl?.id || seenIds.has(ytPl.id)) continue;
+      seenIds.add(ytPl.id);
+      communityCards.push(ytPl);
+      if (communityCards.length >= 3) break;
     }
 
     for (const item of liveItems) {
@@ -473,20 +607,21 @@ export async function fetchDailyRotatingShelves(
       if (!image) continue;
 
       seenIds.add(item.id);
+      const ownerName = item.owner?.display_name || item.owner?.id || '';
       communityCards.push({
         id: item.id,
         title: item.name,
-        subtitle: item.description?.replace(/<[^>]+>/g, '') || (item.owner?.display_name ? `De ${item.owner.display_name}` : 'Playlist de la comunidad'),
+        subtitle: ownerName ? `De ${ownerName}` : (item.description?.replace(/<[^>]+>/g, '') || 'Playlist de la comunidad'),
         image,
       });
 
-      if (communityCards.length >= 5) break;
+      if (communityCards.length >= 6) break;
     }
 
     if (communityCards.length > 0) {
       const mergedShelf: DynamicShelf = {
         ...baseShelf,
-        cards: [...communityCards.slice(0, 3), ...curatedCards.slice(0, 5), ...communityCards.slice(3), ...curatedCards.slice(5)],
+        cards: [...communityCards.slice(0, 4), ...curatedCards.slice(0, 5), ...communityCards.slice(4), ...curatedCards.slice(5)],
       };
 
       const result = [mergedShelf];

@@ -460,10 +460,25 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
     }
     if (!scrollEl) return;
 
-    const syncScroll = () => setHomeScrollTop(scrollEl!.scrollTop);
+    let rafId = 0;
+    let lastClamped = -1;
+    const syncScroll = () => {
+      rafId = 0;
+      const next = scrollEl!.scrollTop >= 64 ? 64 : Math.round(scrollEl!.scrollTop);
+      if (next !== lastClamped) {
+        lastClamped = next;
+        setHomeScrollTop(next);
+      }
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(syncScroll);
+    };
     syncScroll();
-    scrollEl.addEventListener('scroll', syncScroll, { passive: true });
-    return () => scrollEl!.removeEventListener('scroll', syncScroll);
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scrollEl!.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, [isAuthenticated, isLoading, hasCachedContent, expandedShelf]);
 
   if (isAuthenticated && isLoading && !hasCachedContent) {

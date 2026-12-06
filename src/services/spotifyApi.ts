@@ -1166,7 +1166,8 @@ export function rankEnsembleRecommendations(
   candidateGroups: Array<{ method: string; weight?: number; tracks: Track[] }>,
   existingTracks: Track[] = [],
   preferredArtists: string[] = [],
-  limit = 8
+  limit = 8,
+  exclusions: { excludeIds?: string[]; excludeKeys?: string[] } = {}
 ): Track[] {
   const existingIds = new Set<string>();
   const existingKeys = new Set<string>();
@@ -1177,6 +1178,14 @@ export function rankEnsembleRecommendations(
       const key = normalizedPlaylistRecKey(t.name, t.artists?.[0]?.name || '');
       if (key !== '::') existingKeys.add(key);
     }
+  }
+  for (const id of exclusions.excludeIds || []) {
+    const clean = String(id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    if (clean) existingIds.add(clean);
+  }
+  for (const k of exclusions.excludeKeys || []) {
+    const norm = String(k || '').trim().toLowerCase();
+    if (norm && norm !== '::') existingKeys.add(norm);
   }
 
   const preferredSet = new Set(preferredArtists.map((a) => normalizePlaylistRecText(a)).filter(Boolean));
@@ -1267,12 +1276,17 @@ export async function fetchPlaylistRecommendations(
   playlistTitle: string,
   existingTracks: Track[] = [],
   limit = 8,
-  options: { seedOffset?: number } = {}
+  options: { seedOffset?: number; excludeIds?: string[]; excludeKeys?: string[]; preferYouTube?: boolean } = {}
 ): Promise<Track[]> {
+  const seedOffset = options.seedOffset ?? 0;
+  const preferYouTube = Boolean(options.preferYouTube || seedOffset > 0);
+  const excludeIds = (options.excludeIds || []).filter(Boolean);
+  const excludeKeys = (options.excludeKeys || []).filter(Boolean);
+
   const { seedSongs, weightedArtists, seedTrackIds, existingKeys } = samplePlaylistRecommendationSeeds(existingTracks, {
-    maxSongs: 4,
+    maxSongs: preferYouTube ? 5 : 4,
     maxArtists: 8,
-    seedOffset: options.seedOffset ?? 0,
+    seedOffset,
   });
 
   const candidateGroups: Array<{ method: string; weight?: number; tracks: Track[] }> = [];
@@ -1290,7 +1304,11 @@ export async function fetchPlaylistRecommendations(
       seedTracks: seedTrackIds.join(','),
       seedSongs: seedSongs.map((s) => `${s.title}::${s.artist}`).join('||'),
       existingKeys: existingKeys.slice(0, 60).join('||'),
-      limit: String(Math.max(limit + 4, 12)),
+      excludeIds: excludeIds.slice(-60).join(','),
+      excludeKeys: excludeKeys.slice(-60).join('||'),
+      seedOffset: String(seedOffset),
+      ...(preferYouTube ? { source: 'youtube' } : {}),
+      limit: String(Math.max(limit + 6, 14)),
       _t: String(Date.now()),
     });
 
@@ -1302,14 +1320,14 @@ export async function fetchPlaylistRecommendations(
       })
       .catch(() => [] as Track[]);
 
-    // Fan out up to 3 sampled playlist songs into YouTube Music's recommendation graph in parallel
-    const ytSeeds = seedSongs.slice(0, 3);
+    // Fan out sampled playlist songs into YouTube Music's recommendation graph in parallel
+    const ytSeeds = seedSongs.slice(0, preferYouTube ? 4 : 3);
     const ytSeedPromises = ytSeeds.map((seed) => {
       const ytParams = new URLSearchParams({
         action: 'recommendations',
         title: seed.title,
         artist: seed.artist,
-        limit: '8',
+        limit: preferYouTube ? '14' : '8',
       });
       if (seed.videoId) ytParams.set('videoId', seed.videoId);
       return fetch(`/api/audio?${ytParams.toString()}`)
@@ -1323,27 +1341,36 @@ export async function fetchPlaylistRecommendations(
 
     const [backendTracks, ...ytTracksPerSeed] = await Promise.all([playlistBackendPromise, ...ytSeedPromises]);
 
-    if (backendTracks.length > 0) {
-      candidateGroups.push({ method: 'playlist-backend-ensemble', weight: 28, tracks: backendTracks });
-    }
     ytTracksPerSeed.forEach((ytList, idx) => {
       if (ytList.length > 0) {
-        candidateGroups.push({ method: `youtube-radio-seed-${idx}`, weight: 30, tracks: ytList });
+        candidateGroups.push({
+          method: `youtube-radio-seed-${idx}`,
+          weight: preferYouTube ? 44 : 30,
+          tracks: ytList,
+        });
       }
     });
+    if (backendTracks.length > 0) {
+      candidateGroups.push({
+        method: 'playlist-backend-ensemble',
+        weight: preferYouTube ? 26 : 28,
+        tracks: backendTracks,
+      });
+    }
   } catch (err) {
     console.warn('[SpotifyApi] fetchPlaylistRecommendations ensemble error:', err);
   }
 
-  let ranked = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit);
+  const exclusions = { excludeIds, excludeKeys };
+  let ranked = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit, exclusions);
   if (ranked.length >= limit) return ranked;
 
   // Lightweight iTunes fallback from playlist artists/songs before curated emergency items
   if (weightedArtists.length > 0 || seedSongs.length > 0) {
     try {
-      const q = weightedArtists[0] || `${seedSongs[0]?.title || ''} ${seedSongs[0]?.artist || ''}`.trim();
+      const q = weightedArtists[seedOffset % Math.max(1, weightedArtists.length)] || `${seedSongs[0]?.title || ''} ${seedSongs[0]?.artist || ''}`.trim();
       if (q) {
-        const itRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=12`);
+        const itRes = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=15`);
         if (itRes.ok) {
           const itData = await itRes.json();
           const itTracks: Track[] = (itData.results || []).map((t: any) => ({
@@ -1360,7 +1387,7 @@ export async function fetchPlaylistRecommendations(
             added_at: 'Recomendada',
           }));
           candidateGroups.push({ method: 'itunes-discovery', weight: 18, tracks: itTracks });
-          ranked = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit);
+          ranked = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit, exclusions);
           if (ranked.length >= limit) return ranked;
         }
       }
@@ -1368,6 +1395,12 @@ export async function fetchPlaylistRecommendations(
   }
 
   if (ranked.length > 0) return ranked;
+
+  // If every single candidate was already shown before on a refresh, relax prior-shown filter as last resort
+  if (excludeIds.length > 0 || excludeKeys.length > 0) {
+    const relaxed = rankEnsembleRecommendations(candidateGroups, existingTracks, weightedArtists, limit);
+    if (relaxed.length > 0) return relaxed;
+  }
 
   // Emergency client-side fallback so recommendations NEVER display empty when offline
   const CURATED_FALLBACK: Track[] = [

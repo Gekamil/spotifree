@@ -23,6 +23,13 @@ import { isNotInterested, markNotInterested, undoNotInterested } from '../../uti
 import { PinIcon } from '../icons/SpotifyIcons';
 import { AddTrackNativeIcon, CheckTrackNativeIcon, TrashNativeIcon } from '../icons/SpotifyNativeIcons';
 import { togglePlaylistPin } from '../../utils/playlistPin';
+import {
+  closeCollaborativeAccess,
+  inviteLink,
+  isSharedPlaylistCreator,
+  leaveSharedPlaylist,
+  shareAsCollaborative,
+} from '../../services/sharedPlaylists';
 
 interface ContextMenuProps {
   onSelectPlaylistById?: (id: string, name?: string) => void;
@@ -777,62 +784,90 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
             </button>
           )}
 
+          {targetPlaylist &&
+            !isLikedPlaylist &&
+            !isArtist &&
+            !isAlbum &&
+            !isFolder &&
+            targetPlaylist.id !== 'liked-songs' &&
+            targetPlaylist.id !== 'collection:tracks' &&
+            targetPlaylist.id !== 'spotify-dj' &&
+            targetPlaylist.id !== 'dj' &&
+            !(targetPlaylist as any).is_dj && (() => {
+              const cleanMenuPl = (targetPlaylist.id || contextMenu.playlistId || '')
+                .replace(/^spotify:(playlist|album):/i, '')
+                .split('?')[0]
+                .trim();
+              const storeMatch: any = playlists.find((p) => p.id === targetPlaylist.id || p.id === cleanMenuPl);
+              const cacheMatch: any =
+                useSpotifyDataStore.getState().playlistDetailsCache[targetPlaylist.id] ||
+                useSpotifyDataStore.getState().playlistDetailsCache[cleanMenuPl];
+              const liveSharedId = String(
+                storeMatch?.shared_id || cacheMatch?.shared_id || (targetPlaylist as any)?.shared_id || ''
+              ).trim();
+
+              return (
+                <>
+                  {/* Invitar a colaborar (cualquier playlist, incluidas importadas de Spotify) */}
+                  <button
+                    onClick={async () => {
+                      const plId = targetPlaylist?.id || contextMenu.playlistId;
+                      closeContextMenu();
+                      if (!plId) return;
+                      const link = liveSharedId ? inviteLink(liveSharedId) : await shareAsCollaborative(plId).catch(() => null);
+                      if (!link) {
+                        showGlobalToast('No se ha podido crear la invitación');
+                        return;
+                      }
+                      try {
+                        await navigator.clipboard.writeText(link);
+                        showGlobalToast(liveSharedId ? 'Enlace de invitación copiado' : 'Playlist colaborativa activada · Enlace copiado');
+                      } catch {
+                        showGlobalToast(link);
+                      }
+                    }}
+                    className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#a7a7a7] shrink-0">
+                      <circle cx="9" cy="8" r="3.5" />
+                      <path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" />
+                      <path d="M19 8v6M16 11h6" />
+                    </svg>
+                    <span className="truncate">
+                      {liveSharedId ? 'Invitar a más personas' : 'Invitar a colaborar'}
+                    </span>
+                  </button>
+
+                  {liveSharedId && (
+                    <button
+                      onClick={async () => {
+                        const plId = targetPlaylist?.id || contextMenu.playlistId;
+                        closeContextMenu();
+                        if (!plId) return;
+                        if (isSharedPlaylistCreator(liveSharedId, storeMatch || targetPlaylist)) {
+                          const closed = await closeCollaborativeAccess(plId);
+                          showGlobalToast(closed ? 'Colaboración cerrada · Acceso quitado al resto' : 'No se pudo cerrar');
+                        } else {
+                          leaveSharedPlaylist(plId);
+                          showGlobalToast('Has salido de la playlist colaborativa');
+                        }
+                      }}
+                      className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-[#f87171]"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                      <span className="truncate">
+                        {isSharedPlaylistCreator(liveSharedId, storeMatch || targetPlaylist) ? 'Cerrar colaboración' : 'Quitar de colaborar'}
+                      </span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+
           {isUserCreatedPlaylist && (
             <>
-              {/* Invitar a colaborar (playlist colaborativa) */}
-              <button
-                onClick={async () => {
-                  const plId = targetPlaylist?.id || contextMenu.playlistId;
-                  closeContextMenu();
-                  if (!plId) return;
-                  const { shareAsCollaborative } = await import('../../services/sharedPlaylists');
-                  const link = await shareAsCollaborative(plId).catch(() => null);
-                  if (!link) {
-                    showGlobalToast('No se ha podido crear la invitación');
-                    return;
-                  }
-                  try {
-                    await navigator.clipboard.writeText(link);
-                    showGlobalToast('Enlace de invitación copiado');
-                  } catch {
-                    showGlobalToast(link);
-                  }
-                }}
-                className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-white"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#a7a7a7] shrink-0">
-                  <circle cx="9" cy="8" r="3.5" />
-                  <path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" />
-                  <path d="M19 8v6M16 11h6" />
-                </svg>
-                <span className="truncate">
-                  {(targetPlaylist as any)?.shared_id ? 'Copiar enlace de invitación' : 'Invitar a colaborar'}
-                </span>
-              </button>
-
-              {(targetPlaylist as any)?.shared_id && (
-                <button
-                  onClick={async () => {
-                    const plId = targetPlaylist?.id || contextMenu.playlistId;
-                    closeContextMenu();
-                    if (!plId) return;
-                    const { closeCollaborativeAccess, isSharedPlaylistCreator, leaveSharedPlaylist } = await import('../../services/sharedPlaylists');
-                    if (isSharedPlaylistCreator((targetPlaylist as any).shared_id, targetPlaylist)) {
-                      const closed = await closeCollaborativeAccess(plId);
-                      showGlobalToast(closed ? 'Colaboración cerrada · Acceso quitado al resto' : 'No se pudo cerrar');
-                    } else {
-                      leaveSharedPlaylist(plId);
-                      showGlobalToast('Has salido de la playlist colaborativa');
-                    }
-                  }}
-                  className="w-full px-3 py-2.5 rounded-[2px] hover:bg-[#3e3e3e] transition-colors text-left flex items-center gap-3 text-[13px] text-[#f87171]"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                  <span className="truncate">Cerrar colaboración</span>
-                </button>
-              )}
 
               {/* 4. Historial de versiones */}
               <button
