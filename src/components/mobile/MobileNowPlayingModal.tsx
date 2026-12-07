@@ -1053,7 +1053,9 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                     data-line-index={idx}
                     className={`transition-all duration-200 leading-snug block origin-left text-xl font-bold ${
                       isCurrent
-                        ? 'text-white scale-[1.03] drop-shadow-[0_2px_14px_rgba(255,255,255,0.65)]'
+                        ? lyricsDisplayMode === 'line'
+                          ? 'text-white'
+                          : 'text-white scale-[1.03] drop-shadow-[0_2px_14px_rgba(255,255,255,0.65)]'
                         : Math.abs(idx - activeLineIndex) === 1
                         ? 'text-white/70 hover:text-white'
                         : 'text-black/50 hover:text-white/80'

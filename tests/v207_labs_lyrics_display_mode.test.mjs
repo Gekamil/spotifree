@@ -93,6 +93,12 @@ describe('Spotifree Labs: Synchronized Lyrics Display Mode (word vs line)', () =
     }
 
     assert.ok(miniplayer.includes('{line.text}'), 'Miniplayer continues rendering phrase-by-phrase line.text');
+
+    // Pure clean Spotify white in full-line mode (no green/white neon drop-shadow halo)
+    assert.ok(sidebar.includes("lyricsDisplayMode === 'line'\n                              ? 'text-white text-2xl font-bold py-0.5'"), 'DesktopRightSidebar full lyrics must render pure clean white in line mode');
+    assert.ok(sidebar.includes("lyricsDisplayMode === 'line'\n                                ? 'font-bold text-[18px] text-white'"), 'DesktopRightSidebar preview must render pure clean white in line mode');
+    assert.ok(mobileModal.includes("lyricsDisplayMode === 'line'\n                          ? 'text-white'"), 'MobileNowPlayingModal must render pure clean white in line mode');
+    assert.ok(fullscreen.includes("lyricsDisplayMode === 'line'\n                      ? 'text-white'"), 'LyricsFullscreen must render pure clean white in line mode');
   });
 
   it('maintains Zero-Emoji rule across modified source and test files', () => {

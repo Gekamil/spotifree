@@ -363,8 +363,8 @@ export function LyricsFullscreen(p: Props) {
                   syncPanelOpen ? 'px-3 py-1.5 -mx-3 rounded-xl border border-white/15 hover:bg-white/15' : ''
                 } ${
                   isCurrent
-                    ? lyricsDisplayMode === 'line' && karaoke.active
-                      ? 'text-[#1ed760] drop-shadow-[0_2px_18px_rgba(30,215,96,0.55)]'
+                    ? lyricsDisplayMode === 'line'
+                      ? 'text-white'
                       : karaoke.active
                       ? 'text-white drop-shadow-[0_2px_18px_rgba(255,255,255,0.75)]'
                       : 'text-white'
