@@ -275,8 +275,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     if (h > 0) setMeasuredHeight(h);
   }, [contextMenu.isOpen, contextMenu.x, contextMenu.y, contextMenu.trackId, contextMenu.playlistId, isCurrentPlaylistCustom, tasteRatingEnabled, labsEnabled, speedControlEnabled, isTrackOffline]);
 
-  if (!contextMenu.isOpen && !creditsTrack) return null;
-
   const menuOpen = contextMenu.isOpen;
 
   const isTrackMenu = !!contextMenu.trackId;
@@ -565,6 +563,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
     onSelectPlaylistById,
     toggleLike,
   ]);
+
+  if (!contextMenu.isOpen && !creditsTrack) return null;
 
   return (
     <>

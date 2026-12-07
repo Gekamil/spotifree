@@ -1149,25 +1149,6 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   // Allow adding, editing and sorting on all playlists saved in library
   const canManageThisPlaylist = !isArtist && !isAlbum && !isFolder && (isLikedPlaylist || isSavedInLibrary || isOwnPlaylist || Boolean((playlist as any).is_custom));
 
-  if (
-    playlist.id === 'spotify-dj' ||
-    playlist.id === 'dj' ||
-    playlist.name?.toLowerCase().trim() === 'dj' ||
-    (playlist as any).is_dj
-  ) {
-    return (
-      <AIDJView
-        isMobile
-        onBack={() => onBack?.()}
-        onOpenPlayer={() => {
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('spotifree_open_full_player'));
-          }
-        }}
-      />
-    );
-  }
-
   const handleTrackClick = (track: Track) => {
     if (currentTrack?.id === track.id || matchTrackId(currentTrack?.id, track.id)) {
       togglePlay();
@@ -1725,6 +1706,25 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       setTimeout(() => setToastMessage(null), 2500);
     }
   };
+
+  if (
+    playlist.id === 'spotify-dj' ||
+    playlist.id === 'dj' ||
+    playlist.name?.toLowerCase().trim() === 'dj' ||
+    (playlist as any).is_dj
+  ) {
+    return (
+      <AIDJView
+        isMobile
+        onBack={() => onBack?.()}
+        onOpenPlayer={() => {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('spotifree_open_full_player'));
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div

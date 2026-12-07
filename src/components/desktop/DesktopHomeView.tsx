@@ -406,41 +406,6 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
     onSelectPlaylistById(card.id);
   };
 
-  if (!isAuthenticated) {
-    return (
-      <div className="relative min-h-full pb-32 flex flex-col items-center justify-center text-center px-8 pt-20 animate-in fade-in duration-300">
-        <div className="max-w-md space-y-5">
-          <div className="w-16 h-16 rounded-full bg-[#1ed760] text-black flex items-center justify-center mx-auto mb-6 shadow-2xl">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2C6.477 2 2 6.477 2 12c0 5.524 4.477 10 10 10s10-4.476 10-10c0-5.523-4.477-10-10-10zm4.586 14.424c-.18.295-.563.387-.857.207-2.35-1.435-5.308-1.76-8.793-.963-.335.077-.67-.133-.746-.468-.077-.334.132-.67.467-.746 3.808-.87 7.076-.496 9.722 1.115.294.18.386.563.207.855zm1.226-2.72c-.226.367-.706.482-1.072.257-2.687-1.652-6.785-2.131-9.965-1.166-.413.127-.848-.106-.973-.518-.125-.413.108-.848.52-.973 3.632-1.102 8.147-.568 11.233 1.328.366.226.481.707.257 1.072zm.105-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.494.15-1.018-.13-1.168-.624-.15-.494.13-1.018.624-1.168 3.532-1.073 9.404-.866 13.115 1.337.445.264.59.838.327 1.282-.264.443-.838.59-1.28.327z" />
-            </svg>
-          </div>
-          <h1 className="text-3xl font-black text-white font-['SpotifyMixUITitle'] tracking-tight">
-            Escucha sin límites
-          </h1>
-          <p className="text-sm text-[#b3b3b3] leading-relaxed">
-            Inicia sesión o crea tu cuenta de Spotifree para acceder a tu biblioteca, playlists y recomendaciones personalizadas.
-          </p>
-          <div className="pt-2 flex flex-col items-center gap-3">
-            <button
-              onClick={() => useUIStore.getState().openLoginModal()}
-              className="px-8 py-3.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-xl inline-flex items-center justify-center gap-2"
-            >
-              <span>Iniciar sesión o registrarse</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => loginAsGuest()}
-              className="px-8 py-3.5 rounded-full bg-white hover:bg-[#f0f0f0] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-lg inline-flex items-center justify-center"
-            >
-              <span>Entrar como invitado</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // Dark pulsing skeleton ONLY on cold initial load when no cached playlists or shortcuts exist
   const hasCachedContent = (playlists && playlists.length > 0) || currentShortcuts.length > 0;
 
@@ -480,6 +445,41 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [isAuthenticated, isLoading, hasCachedContent, expandedShelf]);
+
+  if (!isAuthenticated) {
+    return (
+      <div className="relative min-h-full pb-32 flex flex-col items-center justify-center text-center px-8 pt-20 animate-in fade-in duration-300">
+        <div className="max-w-md space-y-5">
+          <div className="w-16 h-16 rounded-full bg-[#1ed760] text-black flex items-center justify-center mx-auto mb-6 shadow-2xl">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2C6.477 2 2 6.477 2 12c0 5.524 4.477 10 10 10s10-4.476 10-10c0-5.523-4.477-10-10-10zm4.586 14.424c-.18.295-.563.387-.857.207-2.35-1.435-5.308-1.76-8.793-.963-.335.077-.67-.133-.746-.468-.077-.334.132-.67.467-.746 3.808-.87 7.076-.496 9.722 1.115.294.18.386.563.207.855zm1.226-2.72c-.226.367-.706.482-1.072.257-2.687-1.652-6.785-2.131-9.965-1.166-.413.127-.848-.106-.973-.518-.125-.413.108-.848.52-.973 3.632-1.102 8.147-.568 11.233 1.328.366.226.481.707.257 1.072zm.105-2.835C14.692 8.95 9.375 8.775 6.297 9.71c-.494.15-1.018-.13-1.168-.624-.15-.494.13-1.018.624-1.168 3.532-1.073 9.404-.866 13.115 1.337.445.264.59.838.327 1.282-.264.443-.838.59-1.28.327z" />
+            </svg>
+          </div>
+          <h1 className="text-3xl font-black text-white font-['SpotifyMixUITitle'] tracking-tight">
+            Escucha sin límites
+          </h1>
+          <p className="text-sm text-[#b3b3b3] leading-relaxed">
+            Inicia sesión o crea tu cuenta de Spotifree para acceder a tu biblioteca, playlists y recomendaciones personalizadas.
+          </p>
+          <div className="pt-2 flex flex-col items-center gap-3">
+            <button
+              onClick={() => useUIStore.getState().openLoginModal()}
+              className="px-8 py-3.5 rounded-full bg-[#1ed760] hover:bg-[#1fdf64] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-xl inline-flex items-center justify-center gap-2"
+            >
+              <span>Iniciar sesión o registrarse</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => loginAsGuest()}
+              className="px-8 py-3.5 rounded-full bg-white hover:bg-[#f0f0f0] hover:scale-105 active:scale-95 text-black font-bold text-sm tracking-tight transition-all cursor-pointer shadow-lg inline-flex items-center justify-center"
+            >
+              <span>Entrar como invitado</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isAuthenticated && isLoading && !hasCachedContent) {
     return <SpotifyHomeSkeleton isMobile={false} />;

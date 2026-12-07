@@ -237,10 +237,6 @@ export const DesktopShelfCarousel: React.FC<DesktopShelfCarouselProps> = ({
   onCardClick,
   onPlayClick,
 }) => {
-  if (!items || items.length === 0) {
-    return null;
-  }
-
   const { currentTrack, isPlaying } = usePlayerStore(
     useShallow((s) => ({ currentTrack: s.currentTrack, isPlaying: s.isPlaying }))
   );
@@ -261,6 +257,10 @@ export const DesktopShelfCarousel: React.FC<DesktopShelfCarouselProps> = ({
     window.addEventListener('resize', checkScroll);
     return () => window.removeEventListener('resize', checkScroll);
   }, [items]);
+
+  if (!items || items.length === 0) {
+    return null;
+  }
 
   const scroll = (direction: 'left' | 'right') => {
     if (!scrollRef.current) return;
