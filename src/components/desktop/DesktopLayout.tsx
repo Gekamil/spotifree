@@ -21,10 +21,26 @@ import { useAIDJStore } from '../../services/aiDJService';
 import { aiDJVoiceService } from '../../services/aiDJVoiceService';
 import type { Playlist } from '../../types/spotify';
 import { useUIStore } from '../../store/useUIStore';
+import { usePlayerStore } from '../../store/usePlayerStore';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useSpotifreeMixes } from '../../services/spotifreeMixes';
 import { isAIDJPlaylist } from '../../utils/djIdentifiers';
 import { recordRecentPlaylistUsage } from '../../utils/recentPlaylists';
+import { showGlobalToast } from '../../utils/globalToast';
+import {
+  copyPlaylistShareUrlToClipboard,
+  copyTrackShareUrlToClipboard,
+  focusDesktopSearchInput,
+  getHoveredShortcutTrack,
+  hasBlockingOverlayModal,
+  isEditableKeyboardTarget,
+  navigateToTrackAlbum,
+  navigateToTrackArtist,
+  parseShortcutKeyAction,
+  queueTrackOrPlaylist,
+  startTrackRadio,
+  togglePlaylistSavedInLibrary,
+} from '../../utils/desktopShortcuts';
 
 export const DesktopLayout: React.FC = () => {
   const { activeMainTab, setActiveMainTab, activeRightSidebar, toggleRightSidebar } = useUIStore();
@@ -50,6 +66,111 @@ export const DesktopLayout: React.FC = () => {
   }, [activeMainTab, isAuthenticated, setActiveMainTab]);
 
   const activePlaylist = (selectedPlaylist ? playlists.find((p) => p.id === selectedPlaylist.id) || selectedPlaylist : playlists[0]) || null;
+
+  useEffect(() => {
+    const onGlobalDesktopKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat) return;
+      if (isEditableKeyboardTarget(e.target)) return;
+
+      const uiState = useUIStore.getState();
+      if (uiState.contextMenu.isOpen) return;
+      if (uiState.isLoginModalOpen || uiState.isEditPlaylistModalOpen || uiState.isImportModalOpen) return;
+      if (hasBlockingOverlayModal()) return;
+
+      const action = parseShortcutKeyAction(e);
+      if (!action || action === 'escape') return;
+
+      if (action === 'focus-search') {
+        e.preventDefault();
+        if (!useSpotifyDataStore.getState().isAuthenticated) {
+          uiState.openLoginModal();
+          return;
+        }
+        uiState.setActiveMainTab('search');
+        requestAnimationFrame(() => focusDesktopSearchInput());
+        return;
+      }
+
+      if (!useSpotifyDataStore.getState().isAuthenticated) return;
+
+      const { track: hoveredTrack, playlistId: hoveredPlaylistId } = getHoveredShortcutTrack();
+      const playerState = usePlayerStore.getState();
+      const targetTrack = hoveredTrack || playerState.currentTrack;
+
+      if (action === 'queue') {
+        if (hoveredTrack) {
+          e.preventDefault();
+          queueTrackOrPlaylist(hoveredTrack);
+          return;
+        }
+        if (uiState.activeMainTab === 'playlist' && activePlaylist?.tracks?.items?.length && !targetTrack) {
+          e.preventDefault();
+          queueTrackOrPlaylist(null, activePlaylist);
+          return;
+        }
+        if (targetTrack) {
+          e.preventDefault();
+          queueTrackOrPlaylist(targetTrack);
+        }
+        return;
+      }
+
+      if (action === 'like-or-library') {
+        if (targetTrack) {
+          e.preventDefault();
+          const cleanId = targetTrack.id.replace(/^spotify:track:/i, '');
+          const wasLiked =
+            playerState.likedTrackIds.includes(targetTrack.id) ||
+            playerState.likedTrackIds.includes(cleanId) ||
+            playerState.likedTrackIds.includes(`spotify:track:${cleanId}`);
+          playerState.toggleLike(targetTrack.id, targetTrack);
+          showGlobalToast(wasLiked ? 'Eliminada de Canciones que te gustan' : 'Añadida a Canciones que te gustan');
+          return;
+        }
+        if (uiState.activeMainTab === 'playlist' && activePlaylist) {
+          e.preventDefault();
+          const res = togglePlaylistSavedInLibrary(activePlaylist, activePlaylist.id);
+          if (res) showGlobalToast(res.message);
+        }
+        return;
+      }
+
+      if (action === 'radio' && targetTrack) {
+        e.preventDefault();
+        startTrackRadio(targetTrack, handleSelectPlaylistById);
+        return;
+      }
+
+      if (action === 'go-artist' && targetTrack) {
+        if (navigateToTrackArtist(targetTrack, handleSelectPlaylistById)) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (action === 'go-album' && targetTrack) {
+        if (navigateToTrackAlbum(targetTrack, handleSelectPlaylistById)) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (action === 'share') {
+        if (targetTrack) {
+          e.preventDefault();
+          void copyTrackShareUrlToClipboard(targetTrack, hoveredPlaylistId || activePlaylist?.id);
+          return;
+        }
+        if (uiState.activeMainTab === 'playlist' && activePlaylist?.id) {
+          e.preventDefault();
+          void copyPlaylistShareUrlToClipboard(activePlaylist.id);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalDesktopKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalDesktopKeyDown);
+  });
 
   const handleSelectPlaylist = (playlist: Playlist) => {
     if (!isAuthenticated) {

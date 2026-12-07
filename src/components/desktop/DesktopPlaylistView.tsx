@@ -28,6 +28,7 @@ import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/
 import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById, saveSharedPlaylist } from '../../utils/userStorage';
 import { importExternalPlaylist } from '../../utils/playlistImporter';
 import { audioEngine } from '../../services/audioEngine';
+import { setHoveredShortcutTrack } from '../../utils/desktopShortcuts';
 import {
   isPlaylistDownloaded,
   downloadPlaylist,
@@ -2961,6 +2962,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                   <div
                     data-testid="track-row"
                     onClick={() => handleTrackClick(track)}
+                    onMouseEnter={() => setHoveredShortcutTrack(track, dynamicPlaylist.id)}
+                    onMouseLeave={() => setHoveredShortcutTrack(null)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       openContextMenu(e.clientX, e.clientY, track.id, dynamicPlaylist.id);

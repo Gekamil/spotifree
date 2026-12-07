@@ -18,6 +18,8 @@ import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 import { CloseNativeIcon, SearchNativeIcon, PlaylistNoteNativeIcon } from '../icons/SpotifyNativeIcons';
 import { BROWSE_CATEGORIES } from '../../data/browseCategories';
 import { useDailyCategoryHub } from '../../services/dailyCategoryHub';
+import { MicSearchSession, type MicRecognitionResult, type MicSearchStatus } from '../../services/micSearchService';
+import { showGlobalToast } from '../../utils/globalToast';
 
 interface MobileSearchViewProps {
   onSelectPlaylistById: (id: string, name?: string, image?: string) => void;
@@ -47,6 +49,67 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
   const offsetRef = useRef(0);
   const isLoadingMoreRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const [micStatus, setMicStatus] = useState<MicSearchStatus>({ phase: 'idle', level: 0, elapsedMs: 0 });
+  const micSessionRef = useRef<MicSearchSession | null>(null);
+  const micPriorityTracksRef = useRef<{ query: string; tracks: any[] } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      micSessionRef.current?.cancel();
+      micSessionRef.current = null;
+    };
+  }, []);
+
+  const handleToggleMobileMic = async () => {
+    if (micStatus.phase === 'listening') {
+      await micSessionRef.current?.stopAndRecognize();
+      return;
+    }
+    if (micStatus.phase === 'analyzing') {
+      micSessionRef.current?.cancel();
+      micSessionRef.current = null;
+      setMicStatus({ phase: 'idle', level: 0, elapsedMs: 0 });
+      return;
+    }
+
+    const session = new MicSearchSession((st) => setMicStatus(st));
+    micSessionRef.current = session;
+    const result: MicRecognitionResult = await session.start(6800);
+    micSessionRef.current = null;
+
+    if (result.ok && result.query) {
+      if (result.tracks?.length > 0) {
+        micPriorityTracksRef.current = { query: result.query.toLowerCase(), tracks: result.tracks };
+        setResults((prev) => {
+          const ids = new Set(result.tracks.map((t) => t.id));
+          return {
+            ...prev,
+            tracks: [...result.tracks, ...prev.tracks.filter((t) => !ids.has(t.id))],
+          };
+        });
+      }
+      setQuery(result.query);
+      addRecentSearch({
+        id: 'query-' + result.query.toLowerCase(),
+        type: 'query',
+        title: result.query,
+        subtitle:
+          result.method === 'shazam'
+            ? 'Reconocida por audio'
+            : result.method === 'humming'
+            ? 'Tarareo'
+            : 'Letra',
+      });
+      setTimeout(() => {
+        setMicStatus((prev) => (prev.phase === 'matched' ? { phase: 'idle', level: 0, elapsedMs: 0 } : prev));
+      }, 2200);
+    } else if (result.message) {
+      showGlobalToast(result.message);
+      setTimeout(() => {
+        setMicStatus((prev) => (prev.phase === 'error' ? { phase: 'idle', level: 0, elapsedMs: 0 } : prev));
+      }, 2500);
+    }
+  };
 
   const { playTrack, currentTrack, isPlaying, togglePlay } = usePlayerStore(
     useShallow((s) => ({ playTrack: s.playTrack, currentTrack: s.currentTrack, isPlaying: s.isPlaying, togglePlay: s.togglePlay }))
@@ -84,11 +147,19 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
 
   useEffect(() => {
     if (!query.trim()) {
+      micPriorityTracksRef.current = null;
       setResults({ tracks: [], soundcloudTracks: [], artists: [], albums: [], playlists: [] });
       setIsSearching(false);
       setHasMore(false);
       offsetRef.current = 0;
       return;
+    }
+
+    if (
+      micPriorityTracksRef.current &&
+      micPriorityTracksRef.current.query !== query.trim().toLowerCase()
+    ) {
+      micPriorityTracksRef.current = null;
     }
 
     setIsSearching(true);
@@ -100,7 +171,17 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
     const controller = new AbortController();
     const applySearchData = (data: any) => {
       if (!active || controller.signal.aborted || !data) return;
-      const initialTracks = data?.tracks?.items || [];
+      const incomingTracks = data?.tracks?.items || [];
+      const micPriority =
+        micPriorityTracksRef.current &&
+        micPriorityTracksRef.current.query === query.trim().toLowerCase()
+          ? micPriorityTracksRef.current.tracks
+          : [];
+      const priorityIds = new Set(micPriority.map((t) => t.id));
+      const initialTracks =
+        micPriority.length > 0
+          ? [...micPriority, ...incomingTracks.filter((t: any) => !priorityIds.has(t.id))]
+          : incomingTracks;
       setResults({
         tracks: initialTracks,
         soundcloudTracks: data?.soundcloudTracks?.items || [],
@@ -109,7 +190,7 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
         playlists: data?.playlists?.items || [],
       });
       offsetRef.current = initialTracks.length;
-      setHasMore(data?.tracks?.hasMore ?? (initialTracks.length >= 25));
+      setHasMore(data?.tracks?.hasMore ?? (incomingTracks.length >= 25));
     };
 
     const timer = setTimeout(async () => {
@@ -348,7 +429,61 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
               <CloseNativeIcon size={16} />
             </button>
           )}
+          <button
+            type="button"
+            data-testid="mobile-mic-search-btn"
+            onClick={handleToggleMobileMic}
+            title="Buscar por voz, letra o tarareo"
+            aria-label="Buscar por micrófono"
+            className={`ml-1 w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
+              micStatus.phase === 'listening'
+                ? 'bg-[#1ed760] text-black animate-pulse'
+                : micStatus.phase === 'analyzing'
+                ? 'bg-[#121212] text-[#1ed760]'
+                : 'text-[#535353] hover:text-black'
+            }`}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 1 2 0 7 7 0 0 1-6 6.93V21h3a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2h3v-3.07A7 7 0 0 1 5 11a1 1 0 1 1 2 0 5 5 0 0 0 10 0z" />
+            </svg>
+          </button>
         </div>
+        {micStatus.phase !== 'idle' && (
+          <div className="mt-2 rounded-lg bg-[#242424] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2 shadow-lg">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-white truncate">{micStatus.message || 'Escuchando...'}</p>
+              {micStatus.phase === 'listening' && (
+                <div className="mt-1.5 h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#1ed760] transition-all duration-100 rounded-full"
+                    style={{ width: `${Math.max(10, Math.min(100, Math.round(micStatus.level * 100)))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+            {micStatus.phase === 'listening' && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void micSessionRef.current?.stopAndRecognize()}
+                  className="px-2.5 py-1 rounded-full bg-[#1ed760] text-black text-[11px] font-bold"
+                >
+                  Buscar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    micSessionRef.current?.cancel();
+                    micSessionRef.current = null;
+                  }}
+                  className="px-2 py-1 rounded-full bg-white/10 text-white text-[11px]"
+                >
+                  Cancelar
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Query Active: Filter Chips + Results */}
@@ -433,8 +568,8 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
                         </span>
                         <div className="flex items-center gap-1.5 mt-0.5 truncate">
                           {(trk as any).isLyricsMatch && (
-                            <span className="text-[11px] text-[#a7a7a7] font-normal shrink-0">
-                              Coincidencia en la letra
+                            <span className="text-[11px] text-[#1ed760] font-semibold shrink-0">
+                              {(trk as any).lyricsBadge || 'Coincidencia en la letra'}
                             </span>
                           )}
                           {trk.scVariantLabel && (

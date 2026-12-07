@@ -20,6 +20,7 @@ import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 
 import { useDailyCategoryHub } from '../../services/dailyCategoryHub';
 import { BROWSE_CATEGORIES, type BrowseCategory } from '../../data/browseCategories';
+import { MIC_RECOGNITION_EVENT, type MicRecognitionResult } from '../../services/micSearchService';
 
 const CategoryCardItem: React.FC<{
   cat: BrowseCategory;
@@ -186,6 +187,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [recentSearches, setRecentSearches] = useState<RecentSearchItem[]>(() => getRecentSearches());
+  const micResultRef = useRef<MicRecognitionResult | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const offsetRef = useRef(0);
@@ -209,13 +211,38 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
   }, [searchQuery]);
 
   useEffect(() => {
+    const handleMicResult = (ev: Event) => {
+      const detail = (ev as CustomEvent<MicRecognitionResult>).detail;
+      if (!detail) return;
+      micResultRef.current = detail;
+      if (detail.tracks && detail.tracks.length > 0) {
+        setSearchResults((prev) => {
+          const existingIds = new Set(detail.tracks.map((t) => t.id));
+          return {
+            ...prev,
+            tracks: [...detail.tracks, ...prev.tracks.filter((t) => !existingIds.has(t.id))],
+          };
+        });
+        setHasSearched(true);
+      }
+    };
+    window.addEventListener(MIC_RECOGNITION_EVENT, handleMicResult);
+    return () => window.removeEventListener(MIC_RECOGNITION_EVENT, handleMicResult);
+  }, []);
+
+  useEffect(() => {
     if (!searchQuery.trim()) {
+      micResultRef.current = null;
       setSearchResults({ tracks: [], soundcloudTracks: [], artists: [], albums: [], playlists: [] });
       setIsSearching(false);
       setHasSearched(false);
       setHasMore(false);
       offsetRef.current = 0;
       return;
+    }
+
+    if (micResultRef.current && micResultRef.current.query.toLowerCase() !== searchQuery.trim().toLowerCase()) {
+      micResultRef.current = null;
     }
 
     setIsSearching(true);
@@ -227,7 +254,17 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
     const controller = new AbortController();
     const applySearchData = (data: any) => {
       if (!active || controller.signal.aborted || !data) return;
-      const initialTracks = data?.tracks?.items || [];
+      const incomingTracks = data?.tracks?.items || [];
+      const micPriority =
+        micResultRef.current &&
+        micResultRef.current.query.toLowerCase() === searchQuery.trim().toLowerCase()
+          ? micResultRef.current.tracks || []
+          : [];
+      const priorityIds = new Set(micPriority.map((t) => t.id));
+      const initialTracks =
+        micPriority.length > 0
+          ? [...micPriority, ...incomingTracks.filter((t: any) => !priorityIds.has(t.id))]
+          : incomingTracks;
       setSearchResults({
         tracks: initialTracks,
         soundcloudTracks: data?.soundcloudTracks?.items || [],
@@ -236,7 +273,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
         playlists: data?.playlists?.items || [],
       });
       offsetRef.current = initialTracks.length;
-      setHasMore(data?.tracks?.hasMore ?? (initialTracks.length >= 25));
+      setHasMore(data?.tracks?.hasMore ?? (incomingTracks.length >= 25));
       setHasSearched(true);
     };
 
@@ -747,8 +784,8 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                             </h3>
                             <div className="flex items-center gap-2 mt-1">
                               {(topTrack as any).isLyricsMatch && (
-                                <span className="text-xs text-[#a7a7a7] font-normal shrink-0">
-                                  Coincidencia en la letra
+                                <span className="text-xs text-[#1ed760] font-semibold shrink-0">
+                                  {(topTrack as any).lyricsBadge || 'Coincidencia en la letra'}
                                 </span>
                               )}
                               <p className="text-sm text-[#b3b3b3] truncate">
@@ -814,8 +851,8 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                                 </span>
                                 <div className="flex items-center gap-1.5 mt-0.5 truncate">
                                   {(track as any).isLyricsMatch && (
-                                    <span className="text-[11px] text-[#a7a7a7] font-normal shrink-0">
-                                      Coincidencia en la letra
+                                    <span className="text-[11px] text-[#1ed760] font-semibold shrink-0">
+                                      {(track as any).lyricsBadge || 'Coincidencia en la letra'}
                                     </span>
                                   )}
                                   {track.scVariantLabel && (

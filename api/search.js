@@ -5,12 +5,17 @@ import {
   findMatchingOfficialTrackIndex,
   findTrackByLyrics,
 } from './_lib/musicFallback.js';
+import {
+  handleRecognizeRequest,
+  resolveCatalogTrack,
+  searchGeniusLyrics,
+} from './_lib/recognizeHelpers.js';
 
 const searchCache = new Map();
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-spotify-cookie');
 
   if (req.method === 'OPTIONS') {
@@ -18,6 +23,11 @@ export default async function handler(req, res) {
   }
 
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const action = (url.searchParams.get('action') || '').trim();
+
+  if (req.method === 'POST' && action === 'recognize') {
+    return await handleRecognizeRequest(req, res, { findTrackByLyrics });
+  }
   const q = (url.searchParams.get('q') || '').trim();
   const isFast = url.searchParams.get('fast') === '1';
   const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
@@ -182,9 +192,25 @@ export default async function handler(req, res) {
       ? findTrackByLyrics(trackSearchQuery).catch(() => null)
       : Promise.resolve(null);
 
-    const [results, lyricsMatchedTrack] = await Promise.all([
+    const geniusLyricsPromise = (offset === 0 && words.length >= 3)
+      ? searchGeniusLyrics(cleanQ, 2).then((hits) =>
+          Promise.all(
+            hits.map((h) =>
+              resolveCatalogTrack(h.title, h.artist, {
+                cover: h.cover,
+                isLyricsMatch: true,
+                lyricsSnippet: h.snippet || cleanQ,
+                lyricsBadge: 'Coincidencia en la letra',
+              })
+            )
+          )
+        ).catch(() => [])
+      : Promise.resolve([]);
+
+    const [results, lyricsMatchedTrack, geniusMatchedTracks] = await Promise.all([
       Promise.all(fetchPromises),
       lyricsMatchPromise,
+      geniusLyricsPromise,
     ]);
     const deezerTracksRes = results[0];
     const deezerArtistsRes = results[1];
@@ -304,6 +330,26 @@ export default async function handler(req, res) {
       };
       return scoreTrack(b) - scoreTrack(a);
     });
+
+    if (geniusMatchedTracks && geniusMatchedTracks.length > 0) {
+      for (const gm of [...geniusMatchedTracks].reverse()) {
+        if (!gm || !gm.name) continue;
+        const gmKey = `${(gm.name || '').toLowerCase()} ${(gm.artists?.[0]?.name || '').toLowerCase()}`.replace(/[^a-z0-9]/g, '');
+        const existingIdx = combinedTracks.findIndex(t => {
+          const k = `${(t.name || '').toLowerCase()} ${(t.artists?.[0]?.name || '').toLowerCase()}`.replace(/[^a-z0-9]/g, '');
+          return k === gmKey || t.id === gm.id;
+        });
+        if (existingIdx >= 0) {
+          combinedTracks[existingIdx].isLyricsMatch = true;
+          combinedTracks[existingIdx].lyricsSnippet = gm.lyricsSnippet || cleanQ;
+          combinedTracks[existingIdx].lyricsBadge = gm.lyricsBadge || 'Coincidencia en la letra';
+          const [found] = combinedTracks.splice(existingIdx, 1);
+          combinedTracks.unshift(found);
+        } else {
+          combinedTracks.unshift(gm);
+        }
+      }
+    }
 
     if (lyricsMatchedTrack) {
       const matchKey = `${(lyricsMatchedTrack.name || '').toLowerCase()} ${(lyricsMatchedTrack.artists?.[0]?.name || '').toLowerCase()}`.replace(/[^a-z0-9]/g, '');

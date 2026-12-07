@@ -13,7 +13,6 @@ import { openStoryCard } from '../../utils/storyCard';
 import { buildTrackShareUrl, buildPlaylistShareUrl, buildArtistShareUrl } from '../../utils/shareLinks';
 import { isTrackDownloaded, isPlaylistDownloaded, downloadPlaylist, deleteDownloadedPlaylist } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
-import { fetchPlaylistRecommendations } from '../../services/spotifyApi';
 import {
   isRemoteSyncableSpotifyPlaylist,
   buildPreservedSyncPlaylist,
@@ -23,6 +22,17 @@ import { isNotInterested, markNotInterested, undoNotInterested } from '../../uti
 import { PinIcon } from '../icons/SpotifyIcons';
 import { AddTrackNativeIcon, CheckTrackNativeIcon, TrashNativeIcon } from '../icons/SpotifyNativeIcons';
 import { togglePlaylistPin } from '../../utils/playlistPin';
+import {
+  copyPlaylistShareUrlToClipboard,
+  copyTrackShareUrlToClipboard,
+  isEditableKeyboardTarget,
+  navigateToTrackAlbum,
+  navigateToTrackArtist,
+  parseShortcutKeyAction,
+  queueTrackOrPlaylist,
+  startTrackRadio,
+  togglePlaylistSavedInLibrary,
+} from '../../utils/desktopShortcuts';
 import {
   closeCollaborativeAccess,
   inviteLink,
@@ -53,21 +63,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
         closeContextMenu();
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closeContextMenu();
-        setCreditsTrack(null);
-      }
-    };
-    if (contextMenu.isOpen || creditsTrack) {
-      if (contextMenu.isOpen) document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
+    if (contextMenu.isOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [contextMenu.isOpen, creditsTrack, closeContextMenu]);
+  }, [contextMenu.isOpen, closeContextMenu]);
 
   const targetPlaylist = React.useMemo(() => {
     if (!contextMenu.isOpen || !contextMenu.playlistId) return null;
@@ -428,33 +430,141 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ onSelectPlaylistById }
       closeContextMenu();
       return;
     }
-    const radioId = `radio-track-${encodeURIComponent(targetTrack.id.replace(/[^a-zA-Z0-9_-]/g, '-'))}`;
-    const mainArtist = targetTrack.artists?.[0]?.name || 'Artista';
-    const radioName = `Radio de ${targetTrack.name}`;
-    const initialPlaylist: any = {
-      id: radioId,
-      name: radioName,
-      description: `Basada en ${targetTrack.name} · ${mainArtist}`,
-      images: targetTrack.album?.images?.length ? targetTrack.album.images : [],
-      owner: { display_name: 'Spotifree', id: 'spotifree' },
-      tracks: { total: 1, items: [targetTrack] },
-    };
-    useSpotifyDataStore.getState().cachePlaylistDetails(initialPlaylist);
-    if (onSelectPlaylistById) {
-      onSelectPlaylistById(radioId, radioName);
-    }
+    startTrackRadio(targetTrack, onSelectPlaylistById);
     closeContextMenu();
-    showGlobalToast(`Creando radio de ${targetTrack.name}...`);
-    void fetchPlaylistRecommendations(radioId, radioName, [targetTrack], 20)
-      .then((recs) => {
-        if (!recs || recs.length === 0) return;
-        const merged = [targetTrack, ...recs.filter((r) => r.id !== targetTrack.id)];
-        const updated = { ...initialPlaylist, tracks: { total: merged.length, items: merged } };
-        useSpotifyDataStore.getState().cachePlaylistDetails(updated);
-        window.dispatchEvent(new CustomEvent('spotifree:playlist-refreshed', { detail: { playlistId: radioId, data: updated } }));
-      })
-      .catch(() => {});
   };
+
+  useEffect(() => {
+    if (!contextMenu.isOpen && !creditsTrack) return;
+    const onMenuKeyDown = (e: KeyboardEvent) => {
+      if (isEditableKeyboardTarget(e.target)) return;
+      const action = parseShortcutKeyAction(e);
+      if (!action) return;
+
+      if (action === 'escape') {
+        e.preventDefault();
+        closeContextMenu();
+        setCreditsTrack(null);
+        return;
+      }
+
+      if (!contextMenu.isOpen) return;
+
+      const resolvedTrack =
+        targetTrack ||
+        (contextMenu.trackId
+          ? usePlayerStore.getState().queue.find((t) => t.id === contextMenu.trackId) || null
+          : null);
+
+      if (isTrackMenu) {
+        switch (action) {
+          case 'add-playlist':
+            e.preventDefault();
+            setShowShareSubmenu(false);
+            setShowPlaylistSubmenu((v) => !v);
+            return;
+          case 'like-or-library':
+            if (!resolvedTrack) return;
+            e.preventDefault();
+            toggleLike(resolvedTrack.id, resolvedTrack);
+            if (contextMenu.playlistId === 'liked-songs' || isLikedPlaylist) {
+              useSpotifyDataStore.getState().removeTrackFromPlaylist('liked-songs', resolvedTrack.id, resolvedTrack);
+            }
+            showGlobalToast(isLiked ? 'Eliminada de Canciones que te gustan' : 'Añadida a Canciones que te gustan');
+            closeContextMenu();
+            return;
+          case 'queue':
+            if (queueTrackOrPlaylist(resolvedTrack)) {
+              e.preventDefault();
+              closeContextMenu();
+            }
+            return;
+          case 'radio':
+            if (!resolvedTrack) return;
+            e.preventDefault();
+            startTrackRadio(resolvedTrack, onSelectPlaylistById);
+            closeContextMenu();
+            return;
+          case 'go-artist':
+            if (resolvedTrack && navigateToTrackArtist(resolvedTrack, onSelectPlaylistById)) {
+              e.preventDefault();
+              closeContextMenu();
+            }
+            return;
+          case 'go-album':
+            if (resolvedTrack && navigateToTrackAlbum(resolvedTrack, onSelectPlaylistById)) {
+              e.preventDefault();
+              closeContextMenu();
+            }
+            return;
+          case 'share':
+            if (!resolvedTrack) return;
+            e.preventDefault();
+            if (showShareSubmenu) {
+              void copyTrackShareUrlToClipboard(resolvedTrack, contextMenu.playlistId);
+              closeContextMenu();
+            } else {
+              setShowPlaylistSubmenu(false);
+              setShowShareSubmenu(true);
+            }
+            return;
+          default:
+            return;
+        }
+      }
+
+      // Playlist / Artist context menu shortcuts
+      switch (action) {
+        case 'queue':
+          if (queueTrackOrPlaylist(null, targetPlaylist)) {
+            e.preventDefault();
+            closeContextMenu();
+          }
+          return;
+        case 'like-or-library': {
+          if (isLikedPlaylist || isFolder || isUserCreatedPlaylist) return;
+          e.preventDefault();
+          const res = togglePlaylistSavedInLibrary(targetPlaylist, contextMenu.playlistId);
+          if (res) showGlobalToast(res.message);
+          closeContextMenu();
+          return;
+        }
+        case 'share': {
+          const plId = targetPlaylist?.id || contextMenu.playlistId;
+          if (!plId) return;
+          e.preventDefault();
+          if (showShareSubmenu) {
+            closeContextMenu();
+            void copyPlaylistShareUrlToClipboard(plId);
+          } else {
+            setShowShareSubmenu(true);
+          }
+          return;
+        }
+        default:
+          return;
+      }
+    };
+
+    document.addEventListener('keydown', onMenuKeyDown);
+    return () => document.removeEventListener('keydown', onMenuKeyDown);
+  }, [
+    contextMenu.isOpen,
+    contextMenu.trackId,
+    contextMenu.playlistId,
+    creditsTrack,
+    isTrackMenu,
+    isLiked,
+    isLikedPlaylist,
+    isFolder,
+    isUserCreatedPlaylist,
+    targetTrack,
+    targetPlaylist,
+    showShareSubmenu,
+    closeContextMenu,
+    onSelectPlaylistById,
+    toggleLike,
+  ]);
 
   return (
     <>
