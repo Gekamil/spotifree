@@ -19,6 +19,7 @@ import { CloseNativeIcon, SearchNativeIcon, PlaylistNoteNativeIcon } from '../ic
 import { BROWSE_CATEGORIES } from '../../data/browseCategories';
 import { useDailyCategoryHub } from '../../services/dailyCategoryHub';
 import { MicSearchSession, type MicRecognitionResult, type MicSearchStatus } from '../../services/micSearchService';
+import { MicListeningSurface } from '../common/MicListeningSurface';
 import { showGlobalToast } from '../../utils/globalToast';
 
 interface MobileSearchViewProps {
@@ -437,9 +438,9 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
             aria-label="Buscar por micrófono"
             className={`ml-1 w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
               micStatus.phase === 'listening'
-                ? 'bg-[#1ed760] text-black animate-pulse'
+                ? 'bg-[#121212] text-white scale-105'
                 : micStatus.phase === 'analyzing'
-                ? 'bg-[#121212] text-[#1ed760]'
+                ? 'bg-[#121212]/90 text-white'
                 : 'text-[#535353] hover:text-black'
             }`}
           >
@@ -448,42 +449,15 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
             </svg>
           </button>
         </div>
-        {micStatus.phase !== 'idle' && (
-          <div className="mt-2 rounded-lg bg-[#242424] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2 shadow-lg">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-white truncate">{micStatus.message || 'Escuchando...'}</p>
-              {micStatus.phase === 'listening' && (
-                <div className="mt-1.5 h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[#1ed760] transition-all duration-100 rounded-full"
-                    style={{ width: `${Math.max(10, Math.min(100, Math.round(micStatus.level * 100)))}%` }}
-                  />
-                </div>
-              )}
-            </div>
-            {micStatus.phase === 'listening' && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void micSessionRef.current?.stopAndRecognize()}
-                  className="px-2.5 py-1 rounded-full bg-[#1ed760] text-black text-[11px] font-bold"
-                >
-                  Buscar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    micSessionRef.current?.cancel();
-                    micSessionRef.current = null;
-                  }}
-                  className="px-2 py-1 rounded-full bg-white/10 text-white text-[11px]"
-                >
-                  Cancelar
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <MicListeningSurface
+          status={micStatus}
+          variant="mobile"
+          onSearchNow={() => void micSessionRef.current?.stopAndRecognize()}
+          onCancel={() => {
+            micSessionRef.current?.cancel();
+            micSessionRef.current = null;
+          }}
+        />
       </div>
 
       {/* Query Active: Filter Chips + Results */}
@@ -568,7 +542,7 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
                         </span>
                         <div className="flex items-center gap-1.5 mt-0.5 truncate">
                           {(trk as any).isLyricsMatch && (
-                            <span className="text-[11px] text-[#1ed760] font-semibold shrink-0">
+                            <span className="text-[11px] text-[#a7a7a7] font-normal shrink-0">
                               {(trk as any).lyricsBadge || 'Coincidencia en la letra'}
                             </span>
                           )}

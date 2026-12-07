@@ -784,7 +784,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                             </h3>
                             <div className="flex items-center gap-2 mt-1">
                               {(topTrack as any).isLyricsMatch && (
-                                <span className="text-xs text-[#1ed760] font-semibold shrink-0">
+                                <span className="text-xs text-[#a7a7a7] font-normal shrink-0">
                                   {(topTrack as any).lyricsBadge || 'Coincidencia en la letra'}
                                 </span>
                               )}
@@ -851,7 +851,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                                 </span>
                                 <div className="flex items-center gap-1.5 mt-0.5 truncate">
                                   {(track as any).isLyricsMatch && (
-                                    <span className="text-[11px] text-[#1ed760] font-semibold shrink-0">
+                                    <span className="text-[11px] text-[#a7a7a7] font-normal shrink-0">
                                       {(track as any).lyricsBadge || 'Coincidencia en la letra'}
                                     </span>
                                   )}

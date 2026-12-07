@@ -298,6 +298,7 @@ async function run() {
 
   // 5. Zero-Emoji Policy on new & modified v2.12 source files (allowing standard music glyph \u266a if pre-existing)
   const filesToCheck = [
+    'src/components/common/MicListeningSurface.tsx',
     'src/utils/desktopShortcuts.ts',
     'src/utils/hummingMatcher.ts',
     'src/data/humMelodiesCatalog.ts',
