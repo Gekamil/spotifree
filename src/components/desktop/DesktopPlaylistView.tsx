@@ -28,6 +28,7 @@ import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/
 import { getSavedCustomTracks, saveCustomTrackToStorage, saveCustomLikedSong, removeCustomLikedSong, getCustomLikedSongs, getRemovedTrackIdsForPlaylist, getSharedPlaylistById, saveSharedPlaylist } from '../../utils/userStorage';
 import { importExternalPlaylist } from '../../utils/playlistImporter';
 import { audioEngine } from '../../services/audioEngine';
+import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 import { setHoveredShortcutTrack } from '../../utils/desktopShortcuts';
 import {
   isPlaylistDownloaded,
@@ -1107,7 +1108,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           setLoading(false);
           if (pendingPlayAllRef.current) {
             pendingPlayAllRef.current = false;
-            handlePlayAll();
+            handlePlayAll(foundMix.tracks.items);
           }
           return;
         }
@@ -1123,7 +1124,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             setLoading(false);
             if (pendingPlayAllRef.current) {
               pendingPlayAllRef.current = false;
-              handlePlayAll();
+              handlePlayAll(fresh?.tracks?.items);
             }
           })
           .catch(() => {
@@ -1235,12 +1236,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             setLoading(false);
             if (pendingPlayAllRef.current) {
               pendingPlayAllRef.current = false;
+              const pState = usePlayerStore.getState();
               const playableArtistTracks = artistTracks.filter((t) => !isTrackIgnoredOrDisliked(t));
               if (playableArtistTracks.length > 0) {
-                const isShuffleActive = shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
-                const start = isShuffleActive && playableArtistTracks.length > 1
-                  ? playableArtistTracks[Math.floor(Math.random() * playableArtistTracks.length)]
-                  : playableArtistTracks[0];
+                const isShuffleActive = pState.shuffleMode !== 'off' || pState.isShuffle || shuffleMode !== 'off';
+                const start = pickPlaylistStartTrack(playableArtistTracks, isShuffleActive) || playableArtistTracks[0];
                 playTrack(start, playableArtistTracks, playlist.id);
               }
             }
@@ -1293,7 +1293,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             setLoading(false);
             if (pendingPlayAllRef.current) {
               pendingPlayAllRef.current = false;
-              handlePlayAll();
+              handlePlayAll(albumRes.tracks);
             }
             return;
           }
@@ -1469,6 +1469,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             });
             setDynamicTracks(hydrated);
             setDynamicPlaylist(updated);
+            if (pendingPlayAllRef.current) {
+              pendingPlayAllRef.current = false;
+              handlePlayAll(hydrated);
+            }
             try {
               const pState = usePlayerStore.getState();
               const cleanPlId = (playlist.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
@@ -1843,19 +1847,21 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     }
   };
 
-  const handlePlayAll = () => {
-    if (loading) {
-      if (tracks.length === 0) {
-        pendingPlayAllRef.current = true;
-        showGlobalToast('Cargando canciones de la lista...');
-        return;
-      }
+  const handlePlayAll = (overrideTracks?: Track[] | React.MouseEvent) => {
+    const freshList = Array.isArray(overrideTracks) ? overrideTracks : null;
+    const sourceTracks = freshList
+      ? freshList.map((t) => ({ ...t, playlistId: playlist.id }))
+      : tracksWithPlaylistId;
+    if (!freshList && loading && tracks.length === 0) {
+      pendingPlayAllRef.current = true;
+      showGlobalToast('Cargando canciones de la lista...');
+      return;
     }
-    if (tracks.length === 0) {
+    if (sourceTracks.length === 0) {
       showGlobalToast('La lista no tiene canciones disponibles');
       return;
     }
-    const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
+    const playableTracks = sourceTracks.filter((t) => !isTrackIgnoredOrDisliked(t));
     if (playableTracks.length === 0) {
       showGlobalToast('Todas las canciones de esta lista están marcadas como No me gusta');
       return;
@@ -1875,10 +1881,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       togglePlay();
       return;
     }
-    const isShuffleActive = shuffleMode !== 'off' || pState.isShuffle;
-    const startTrack = isShuffleActive && playableTracks.length > 1
-      ? playableTracks[Math.floor(Math.random() * playableTracks.length)]
-      : playableTracks[0];
+    const isShuffleActive = pState.shuffleMode !== 'off' || pState.isShuffle || shuffleMode !== 'off';
+    const startTrack = pickPlaylistStartTrack(playableTracks, isShuffleActive) || playableTracks[0];
     // Pass clean un-shuffled playlist tracks as context so originalQueue is preserved for toggling shuffle off
     playTrack(startTrack, playableTracks, playlist.id, dynamicPlaylist.name || playlist.name);
   };
@@ -2080,7 +2084,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       const res = await fetchAlbumTracks(item.id, item.name, dynamicPlaylist.name, item.cover || undefined);
       const playableAlb = (res.tracks || []).filter((t) => !isTrackIgnoredOrDisliked(t));
       if (playableAlb.length > 0) {
-        playTrack(playableAlb[0], playableAlb, item.id, item.name);
+        const pState = usePlayerStore.getState();
+        const isShuffleActive = pState.shuffleMode !== 'off' || pState.isShuffle || shuffleMode !== 'off';
+        const startTrack = pickPlaylistStartTrack(playableAlb, isShuffleActive) || playableAlb[0];
+        playTrack(startTrack, playableAlb, item.id, item.name);
         return;
       }
     } catch {}
@@ -2095,7 +2102,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         const data = await res.json();
         const items = (Array.isArray(data?.tracks?.items) ? data.tracks.items : []).filter((t: Track) => !isTrackIgnoredOrDisliked(t));
         if (items.length > 0) {
-          playTrack(items[0], items, pl.id, pl.name);
+          const pState = usePlayerStore.getState();
+          const isShuffleActive = pState.shuffleMode !== 'off' || pState.isShuffle || shuffleMode !== 'off';
+          const startTrack = pickPlaylistStartTrack(items, isShuffleActive) || items[0];
+          playTrack(startTrack, items, pl.id, pl.name);
           return;
         }
       }

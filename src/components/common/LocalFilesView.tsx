@@ -37,6 +37,7 @@ import {
 } from '../../utils/downloadFolders';
 import { MobileSheet, SheetHeader, SheetItem, SheetList } from '../mobile/MobileSheet';
 import { ShuffleNativeIcon, SmartShuffleNativeIcon } from '../icons/SpotifyNativeIcons';
+import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 
 export const LOCAL_FILES_COVER_GRADIENT = 'linear-gradient(135deg, #1e3264 0%, #1ed760 100%)';
 
@@ -245,8 +246,7 @@ export const LocalFilesView: React.FC<LocalFilesViewProps> = ({ onBack, isMobile
       if (!isShuffleActive) {
         toggleShuffle();
       }
-      const rndIdx = Math.floor(Math.random() * displayedTracks.length);
-      const startTrack = displayedTracks[rndIdx] || displayedTracks[0];
+      const startTrack = pickPlaylistStartTrack(displayedTracks, true) || displayedTracks[0];
       playTrack(startTrack, displayedTracks, LOCAL_FILES_PLAYLIST_ID, 'Descargas y Archivos');
     }
   };
@@ -257,14 +257,9 @@ export const LocalFilesView: React.FC<LocalFilesViewProps> = ({ onBack, isMobile
       togglePlay();
       return;
     }
-    const isShuffleActive = shuffle || shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
-    let startTrack: Track;
-    if (isShuffleActive && displayedTracks.length > 1) {
-      const rndIdx = Math.floor(Math.random() * displayedTracks.length);
-      startTrack = displayedTracks[rndIdx];
-    } else {
-      startTrack = displayedTracks[0];
-    }
+    const pState = usePlayerStore.getState();
+    const isShuffleActive = shuffle || pState.shuffleMode !== 'off' || pState.isShuffle || shuffleMode !== 'off';
+    const startTrack = pickPlaylistStartTrack(displayedTracks, isShuffleActive) || displayedTracks[0];
     playTrack(startTrack, displayedTracks, LOCAL_FILES_PLAYLIST_ID, 'Descargas y Archivos');
   };
 

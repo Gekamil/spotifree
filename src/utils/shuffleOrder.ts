@@ -113,3 +113,29 @@ export function shuffleTracks(list: Track[], lastPlayedOf: (t: Track) => number 
   }
   return balanced(targetList, penaltyOf);
 }
+
+/**
+ * Chooses which song starts when pressing a playlist's green Play button.
+ * When shuffle is active and the list has multiple songs, picks randomly using the configured
+ * shuffle ordering (and for 3+ tracks avoids starting on track #0 so shuffle feels immediate).
+ */
+export function pickPlaylistStartTrack<T extends Track>(
+  tracks: T[],
+  shuffleActive: boolean,
+  lastPlayedOf: (t: Track) => number = () => 0
+): T | undefined {
+  if (!Array.isArray(tracks) || tracks.length === 0) return undefined;
+  if (!shuffleActive || tracks.length === 1) return tracks[0];
+  if (tracks.length === 2) {
+    return Math.random() < 0.5 ? tracks[0] : tracks[1];
+  }
+  const clean = (id?: string | null) =>
+    (id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+  const firstClean = clean(tracks[0]?.id);
+  const shuffled = shuffleTracks(tracks, lastPlayedOf) as T[];
+  const nonFirst = shuffled.find((t) => {
+    const c = clean(t?.id);
+    return t !== tracks[0] && (!firstClean || !c || c !== firstClean);
+  });
+  return nonFirst || shuffled[0] || tracks[Math.floor(Math.random() * tracks.length)];
+}

@@ -115,8 +115,9 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({ onSelectPlaylistBy
   // 1. Play track from 0:00 on Native Audio Engine (0% Ads, Never Stalls, Desktop + Mobile)
   useEffect(() => {
     if (!currentTrack) return;
-    if (lastPlayedTrackIdRef.current === currentTrack.id) return;
-    lastPlayedTrackIdRef.current = currentTrack.id;
+    const cleanCurrent = (currentTrack.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    if (lastPlayedTrackIdRef.current === cleanCurrent) return;
+    lastPlayedTrackIdRef.current = cleanCurrent;
 
     // Do not auto-play if playback is paused (e.g. restored session from cross-device sync)
     if (!usePlayerStore.getState().isPlaying) return;
@@ -125,7 +126,8 @@ export const DesktopPlayer: React.FC<DesktopPlayerProps> = ({ onSelectPlaylistBy
     const artistName = currentTrack.artists?.[0]?.name || '';
     const query = `${currentTrack.name} ${artistName}`;
 
-    if (audioEngine.getCurrentTrackId() !== currentTrack.id) {
+    const cleanEngine = (audioEngine.getCurrentTrackId() || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
+    if (cleanEngine !== cleanCurrent) {
       audioEngine.playTrack(currentTrack.id, query, 0);
     }
 

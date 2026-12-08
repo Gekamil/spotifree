@@ -700,10 +700,8 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                     if (includeAnyMediaWhilePaused && !playing && mediaCount > 0) {
                         return true;
                     }
-                    // External app started a second USAGE_MEDIA stream (e.g. WhatsApp voice playback / social video in car)
-                    if (playing && !djSpeaking && mediaCount >= 2) {
-                        return true;
-                    }
+                    // Note: Do NOT flag playing && mediaCount >= 2 here, because Spotifree's own WebView
+                    // legitimately runs the silent MediaSession carrier alongside the active audio/YouTube/crossfade deck.
                 }
             }
             if (includeAnyMediaWhilePaused && !playing) {

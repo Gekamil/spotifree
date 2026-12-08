@@ -67,6 +67,7 @@ import { RotatingDJBannerText } from '../../utils/djMessages';
 import { SpotifyImage } from '../common/SpotifyImage';
 import { SpotifyHomeSkeleton } from '../common/SpotifyHomeSkeleton';
 import { isAIDJPlaylist } from '../../utils/djIdentifiers';
+import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 
 export const MobileLayout: React.FC = () => {
   const [mobileTab, setMobileTab] = useState<'home' | 'search' | 'library' | 'playlist' | 'profile' | 'settings' | 'dj' | 'local' | 'recents' | 'stats'>('home');
@@ -1135,7 +1136,7 @@ export const MobileLayout: React.FC = () => {
                             const queueWithContext = fullItems.map((t) => ({ ...t, playlistId: card.id }));
                             const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
                             const chosenStart = isShuffleActive && queueWithContext.length > 1
-                              ? queueWithContext[Math.floor(Math.random() * queueWithContext.length)]
+                              ? pickPlaylistStartTrack(queueWithContext, true) || queueWithContext[0]
                               : featuredTrack
                               ? { ...featuredTrack, playlistId: card.id }
                               : queueWithContext[0];

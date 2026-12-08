@@ -123,6 +123,7 @@ let sessionDocUnsubscribe: Unsubscribe | null = null;
 let lastCursorBroadcast = 0;
 let lastFirestoreCursorWrite = 0;
 let lastPlaybackOrigin = '';
+let lastLocalPlaybackBroadcastAt = 0;
 let isApplyingRemoteSync = false;
 
 export function getIsApplyingRemoteSync(): boolean {
@@ -497,21 +498,25 @@ function applySynchronizedPlayback(pb: any) {
   const myId = useSharedSessionStore.getState().myParticipantId;
 
   if (pb.actionOrigin === myId) return;
+  if (pb.updatedAt && Number(pb.updatedAt) < lastLocalPlaybackBroadcastAt - 250) return;
 
   isApplyingRemoteSync = true;
   try {
-    const elapsed = pb.isPlaying && pb.updatedAt ? Math.max(0, Date.now() - pb.updatedAt) : 0;
+    const now = Date.now();
+    const elapsed = pb.isPlaying && pb.updatedAt ? Math.max(0, now - pb.updatedAt) : 0;
     const expectedProgress = (pb.progressMs || 0) + elapsed;
 
     // Track change
     const curClean = (player.currentTrack?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
     const pbClean = (pb.track?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
-    if (pb.track && pbClean && pbClean !== curClean) {
+    const justSwitchedTrack = Boolean(pb.track && pbClean && pbClean !== curClean);
+    if (justSwitchedTrack) {
       player.playTrack(pb.track, pb.queue);
     }
 
-    // Play / Pause state
-    if (typeof pb.isPlaying === 'boolean' && pb.isPlaying !== player.isPlaying) {
+    // Play / Pause state (protect recent local play starts from stale pause echoes)
+    const blockRecentPause = pb.isPlaying === false && now - lastLocalPlaybackBroadcastAt < 2500;
+    if (typeof pb.isPlaying === 'boolean' && pb.isPlaying !== player.isPlaying && !blockRecentPause) {
       usePlayerStore.setState({ isPlaying: pb.isPlaying });
       const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
       if (engine) {
@@ -524,11 +529,14 @@ function applySynchronizedPlayback(pb: any) {
       }
     }
 
-    // Seek synchronization (>7s drift while playing, or >2s when paused)
-    const drift = Math.abs(player.progressMs - expectedProgress);
-    const shouldSeek = (!pb.isPlaying && drift > 2000) || (pb.isPlaying && drift > 7000);
+    // Seek synchronization (>7s drift while playing, or >2s when paused; skip tiny startup drift on new track)
+    const curProg = justSwitchedTrack ? 0 : player.progressMs;
+    const drift = Math.abs(curProg - expectedProgress);
+    const shouldSeek =
+      (!pb.isPlaying && drift > 2000) ||
+      (pb.isPlaying && (justSwitchedTrack ? drift > 12000 : drift > 7000));
 
-    if (typeof pb.progressMs === 'number' && shouldSeek) {
+    if (typeof pb.progressMs === 'number' && shouldSeek && !blockRecentPause) {
       player.setProgress(expectedProgress);
       const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
       if (engine) {
@@ -809,6 +817,7 @@ export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
     if (!isInSession || !sessionId) return;
 
     lastPlaybackOrigin = myParticipantId;
+    lastLocalPlaybackBroadcastAt = Date.now();
 
     const playbackPayload = {
       type: 'playback',

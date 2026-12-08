@@ -2430,6 +2430,12 @@ class AudioEngine {
         return;
       }
 
+      if (Date.now() - this.lastTrackStartTime < 2500 && usePlayerStore.getState().isPlaying) {
+        this.startCarrier();
+        try { this.ytPlayer?.playVideo?.(); } catch {}
+        return;
+      }
+
       // Check if an external app (WhatsApp voice note, recording, call, car audio focus) paused WebView.
       // Delay a brief second verification check (350ms) so an external app buffering its voice stream
       // does not get its audio focus immediately stolen back by ytPlayer.playVideo().
@@ -3010,8 +3016,9 @@ class AudioEngine {
         if (this.activeEngine !== 'html5' || this.activeAudioIndex !== idx) return;
         if (audioEl.ended) return;
         if (!this.isExplicitlyPaused) {
-          // Do NOT kill playback during seek, low-buffer stall, or track transition!
+          // Do NOT kill playback during startup settle, seek, low-buffer stall, or track transition!
           if (
+            Date.now() - this.lastTrackStartTime < 2500 ||
             this.isSeeking ||
             audioEl.seeking ||
             Date.now() - this.lastSeekTime < 2500 ||
@@ -3019,6 +3026,9 @@ class AudioEngine {
             this.isCrossfading ||
             audioEl.readyState < 3
           ) {
+            if (Date.now() - this.lastTrackStartTime < 2500 && usePlayerStore.getState().isPlaying && audioEl.readyState >= 2) {
+              audioEl.play().catch(() => {});
+            }
             return;
           }
           if (usePlayerStore.getState().isPlaying) {
@@ -4534,6 +4544,7 @@ class AudioEngine {
    */
   private verifyPlayingSource(_curSec: number, durSec: number) {
     if (this.switchingSource || this.isCrossfading || this.isTransitioning || this.isAuditioning) return;
+    if (Date.now() - this.lastTrackStartTime < 1500) return;
     if (!this.currentVideoId) return;
     const track = usePlayerStore.getState().currentTrack;
     if (!track || !this.currentTrackId || AudioEngine.cleanId(track.id) !== AudioEngine.cleanId(this.currentTrackId)) return;
@@ -5084,7 +5095,7 @@ class AudioEngine {
         }, 2500);
         setTimeout(() => {
           if (this.playSequenceId === currentSeq) void this.preloadUpcomingTracks();
-        }, 500);
+        }, 1500);
         // No karaoke pre-warm for SoundCloud: it downloaded a second full track in parallel and made every
         // song of a SoundCloud playlist slow to start. Karaoke still loads on demand when the user turns it on.
         return;
@@ -5162,17 +5173,19 @@ class AudioEngine {
             if (this.playSequenceId === currentSeq) this.isTransitioning = false;
           }, 4000);
 
-          // Preload upcoming tracks N+1 and N+2
+          // Preload upcoming tracks N+1 and N+2 after initial playback settles
           setTimeout(() => {
             if (this.playSequenceId === currentSeq) this.preloadUpcomingTracks();
-          }, 800);
+          }, 1500);
 
-          // Pre-warm karaoke instrumental deck in background from second zero
-          setTimeout(() => {
-            if (this.playSequenceId !== currentSeq) return;
-            const track = usePlayerStore.getState().currentTrack;
-            if (track?.id) void this.prepareKaraokeDeck(track);
-          }, 600);
+          // Pre-warm karaoke instrumental deck ONLY when karaoke mode is active (otherwise load on demand)
+          if (this.karaokeState.active || (this.karaokeState.vocalLevel !== undefined && this.karaokeState.vocalLevel < 100)) {
+            setTimeout(() => {
+              if (this.playSequenceId !== currentSeq) return;
+              const track = usePlayerStore.getState().currentTrack;
+              if (track?.id) void this.prepareKaraokeDeck(track);
+            }, 900);
+          }
           return;
         }
       } else {
@@ -5212,11 +5225,13 @@ class AudioEngine {
         setTimeout(() => {
           if (this.playSequenceId === currentSeq) this.isTransitioning = false;
         }, 3000);
-        setTimeout(() => {
-          if (this.playSequenceId !== currentSeq) return;
-          const track = usePlayerStore.getState().currentTrack;
-          if (track?.id) void this.prepareKaraokeDeck(track);
-        }, 600);
+        if (this.karaokeState.active || (this.karaokeState.vocalLevel !== undefined && this.karaokeState.vocalLevel < 100)) {
+          setTimeout(() => {
+            if (this.playSequenceId !== currentSeq) return;
+            const track = usePlayerStore.getState().currentTrack;
+            if (track?.id) void this.prepareKaraokeDeck(track);
+          }, 900);
+        }
         return;
       }
     } catch (err: any) {

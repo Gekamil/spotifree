@@ -26,6 +26,7 @@ import { isTrackDisliked, isTasteRatingActive } from './labsService';
 import { isNotInterested } from '../utils/notInterested';
 import { useAIDJStore } from './aiDJService';
 import { isAIDJPlaylist } from '../utils/djIdentifiers';
+import { pickPlaylistStartTrack } from '../utils/shuffleOrder';
 import type { Playlist, Track } from '../types/spotify';
 import { BROWSE_CATEGORIES, type BrowseCategory } from '../data/browseCategories';
 
@@ -881,9 +882,12 @@ function engine(): any {
   return (window as any).__audioEngine;
 }
 
-function playList(tracks: Track[], start: Track | undefined, contextId?: string) {
-  if (!start) return;
-  usePlayerStore.getState().playTrack(start, tracks, contextId);
+function playList(tracks: Track[], start: Track | undefined, contextId?: string, allowShuffleStart = false) {
+  const player = usePlayerStore.getState();
+  const shuffleOn = allowShuffleStart && (player.isShuffle || player.shuffleMode !== 'off');
+  const resolvedStart = shuffleOn ? pickPlaylistStartTrack(tracks, true) || start : start;
+  if (!resolvedStart) return;
+  player.playTrack(resolvedStart, tracks, contextId);
 }
 
 async function runCommand(c: MediaCommand) {
@@ -1046,7 +1050,7 @@ async function playMediaId(mediaId: string) {
       return;
     }
     const tracks = sentTracks.get(plId) || (await loadPlaylistTracks(plId));
-    playList(tracks, tracks[0], plId);
+    playList(tracks, tracks[0], plId, true);
   }
 }
 
@@ -1082,7 +1086,7 @@ export async function playVoiceSearch(query: string) {
     if (recentId) {
       const recentTracks = await loadPlaylistTracks(recentId);
       if (recentTracks.length) {
-        playList(recentTracks, recentTracks[0], recentId);
+        playList(recentTracks, recentTracks[0], recentId, true);
         return;
       }
     }
@@ -1090,7 +1094,7 @@ export async function playVoiceSearch(query: string) {
     // 2. Try Liked Songs
     const likedTracks = await loadPlaylistTracks('liked-songs');
     if (likedTracks.length) {
-      playList(likedTracks, likedTracks[0], 'liked-songs');
+      playList(likedTracks, likedTracks[0], 'liked-songs', true);
       return;
     }
 
@@ -1099,7 +1103,7 @@ export async function playVoiceSearch(query: string) {
       if (!pl || pl.id === 'liked-songs') continue;
       const tracks = tracksOf(pl).length ? tracksOf(pl) : await loadPlaylistTracks(pl.id);
       if (tracks.length > 0) {
-        playList(tracks, tracks[0], pl.id);
+        playList(tracks, tracks[0], pl.id, true);
         return;
       }
     }
@@ -1107,14 +1111,14 @@ export async function playVoiceSearch(query: string) {
     // 4. Fallback: If library is currently empty, play popular / top tracks
     const topResults = await runSearch('Top Hits').catch(() => null);
     if (topResults?.tracks?.length) {
-      playList(topResults.tracks, topResults.tracks[0]);
+      playList(topResults.tracks, topResults.tracks[0], undefined, true);
     }
     return;
   }
   const mine = st.playlists.find((p) => (p.name || '').toLowerCase().includes(q));
   if (mine) {
     const tracks = await loadPlaylistTracks(mine.id);
-    if (tracks.length) return playList(tracks, tracks[0], mine.id);
+    if (tracks.length) return playList(tracks, tracks[0], mine.id, true);
   }
   for (const p of st.playlists) {
     const tracks = tracksOf(p);
@@ -1125,7 +1129,7 @@ export async function playVoiceSearch(query: string) {
   if (tracks.length) return playList(tracks, tracks[0]);
   if (playlists[0]) {
     const pt = await loadPlaylistTracks(playlists[0].id);
-    playList(pt, pt[0], playlists[0].id);
+    playList(pt, pt[0], playlists[0].id, true);
   }
 }
 

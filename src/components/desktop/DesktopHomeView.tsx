@@ -34,6 +34,7 @@ import {
   RECENT_PLAYLISTS_UPDATED_EVENT,
 } from '../../utils/recentPlaylists';
 import { useAutoCovers } from '../../utils/playlistCover';
+import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 
 const DOMINANT_COLOR_CACHE = new Map<string, string>();
 
@@ -350,7 +351,6 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       return;
     }
 
-    const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
     const unwrapTracks = (rawItems: any[]) =>
       (Array.isArray(rawItems) ? rawItems : [])
         .map((x: any) => (x?.track && x.track.id ? x.track : x))
@@ -362,7 +362,9 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       if (unwrapped.length === 0) return false;
       const playable = unwrapped.filter((t: any) => !isTrackIgnoredOrDisliked(t));
       const items = playable.length > 0 ? playable : unwrapped;
-      const start = isShuffleActive && items.length > 1 ? items[Math.floor(Math.random() * items.length)] : items[0];
+      const freshStore = usePlayerStore.getState();
+      const shuffleOn = freshStore.isShuffle || freshStore.shuffleMode !== 'off';
+      const start = pickPlaylistStartTrack(items, shuffleOn) || items[0];
       playTrack(start, items, card.id, contextNameHint || card.name);
       return true;
     };
@@ -874,7 +876,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
                         const pStore = usePlayerStore.getState();
                         const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
                         const chosenStart = isShuffleActive && effectiveItems.length > 1
-                          ? effectiveItems[Math.floor(Math.random() * effectiveItems.length)]
+                          ? pickPlaylistStartTrack(effectiveItems, true) || effectiveItems[0]
                           : (featuredTrack && !isTrackIgnoredOrDisliked(featuredTrack)
                               ? { ...featuredTrack, playlistId: card.id }
                               : effectiveItems[0]);

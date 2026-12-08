@@ -38,6 +38,7 @@ const LOCAL_PLAYBACK_PREFIX = 'spotifree_last_playback_';
 const DURABLE_QUEUE_PREFIX = 'spotifree_durable_queue_v1_';
 const DEVICE_ID_KEY = 'spotifree_device_id';
 const BROADCAST_CHANNEL = 'spotifree_playback_sync';
+const TAB_SESSION_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 let cachedDeviceId = '';
 let lastLocalInteractionAt = 0;
@@ -309,6 +310,18 @@ export function applyRemotePlayback(remote?: SyncedPlaybackSnapshot | null, forc
   const localDeviceId = getPlaybackDeviceId();
   const hasLocalSession = Boolean(ps.currentTrack?.id) || (Array.isArray(ps.queue) && ps.queue.length > 0);
 
+  if (!forceOnColdStart) {
+    if (lastLocalInteractionAt > 0 && Date.now() - lastLocalInteractionAt < 10_000) {
+      return false;
+    }
+    if (typeof window !== 'undefined') {
+      const eng = (window as any).__audioEngine;
+      if (eng && (eng.isTransitionActive || eng.wasPlayingBeforeInterruption)) {
+        return false;
+      }
+    }
+  }
+
   const allowed = shouldApplyRemotePlayback({
     remote,
     localDeviceId,
@@ -383,7 +396,7 @@ export async function flushPlaybackSync(immediateCloud = true): Promise<void> {
   lastLocalSaveAt = Date.now();
 
   try {
-    broadcastCh?.postMessage({ type: 'playback_update', snapshot });
+    broadcastCh?.postMessage({ type: 'playback_update', snapshot, senderTabId: TAB_SESSION_ID });
   } catch {}
 
   if (!uid) return;
@@ -392,9 +405,19 @@ export async function flushPlaybackSync(immediateCloud = true): Promise<void> {
   const cloudSnapshot = slimPlaybackSnapshotForCloud(snapshot);
   if (!cloudSnapshot) return;
   lastCloudPushAt = Date.now();
+  // Record bumped cloud timestamp before the async write so any Firestore echo is filtered
+  lastAppliedRemoteAt = Math.max(
+    lastAppliedRemoteAt,
+    Number(cloudSnapshot.updatedAt) || 0,
+    Number(snapshot.updatedAt) || 0
+  );
   const ok = await saveLastPlaybackToFirestore(uid, cloudSnapshot);
   if (ok) {
-    lastAppliedRemoteAt = Math.max(lastAppliedRemoteAt, snapshot.updatedAt);
+    lastAppliedRemoteAt = Math.max(
+      lastAppliedRemoteAt,
+      Number(cloudSnapshot.updatedAt) || 0,
+      Number(snapshot.updatedAt) || 0
+    );
   }
 }
 
@@ -462,6 +485,7 @@ export function initPlaybackSync(): () => void {
     try {
       broadcastCh = new BroadcastChannel(BROADCAST_CHANNEL);
       broadcastCh.onmessage = (ev) => {
+        if (ev?.data?.senderTabId === TAB_SESSION_ID) return;
         if (ev?.data?.type === 'playback_update' && ev.data.snapshot) {
           const snap = ev.data.snapshot as SyncedPlaybackSnapshot;
           const currentUid = getActiveAccountIdentity()?.uid;

@@ -20,6 +20,7 @@ import { ExplicitBadge, isExplicitTrack } from '../common/ExplicitBadge';
 
 import { useDailyCategoryHub } from '../../services/dailyCategoryHub';
 import { BROWSE_CATEGORIES, type BrowseCategory } from '../../data/browseCategories';
+import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 import { MIC_RECOGNITION_EVENT, type MicRecognitionResult } from '../../services/micSearchService';
 
 const CategoryCardItem: React.FC<{
@@ -449,9 +450,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
     const pickStartAndPlay = (rawItems: any[], contextName?: string) => {
       const items = rawItems.map((t: any) => ({ ...t, playlistId: id }));
       if (items.length === 0) return false;
-      const start = isShuffleActive && items.length > 1
-        ? items[Math.floor(Math.random() * items.length)]
-        : items[0];
+      const start = pickPlaylistStartTrack(items, isShuffleActive) || items[0];
       playTrack(start, items, id, contextName || name);
       return true;
     };
@@ -597,9 +596,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                       }
                     }}
                     onPlayClick={(card) => {
-                      if (onSelectPlaylistById) {
-                        onSelectPlaylistById(card.id, card.title, card.image);
-                      }
+                      void handleQuickPlayCollection(card.id, card.title, card.image);
                     }}
                   />
                 )

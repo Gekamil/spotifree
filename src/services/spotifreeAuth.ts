@@ -654,10 +654,6 @@ export async function loginWithGoogleAccount(): Promise<{ success: boolean; acco
     window.localStorage.removeItem('spotifree_is_guest');
   }
 
-  subscribeToUserDataFirestore(uid, (updated) => {
-    applyAccountToAppStores({ ...acc, ...updated });
-  });
-
   return { success: true, account: acc };
 }
 
@@ -1032,7 +1028,7 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
   if (syncedSettings) applyRemoteSettings(syncedSettings);
 
   // 1a-ter. Playback continuity from another device (exact song, second, queue & Smart Shuffle tracks)
-  if (st.lastPlayback) {
+  if (st.lastPlayback && !usePlayerStore.getState().isPlaying) {
     applyRemotePlayback(st.lastPlayback);
   }
 

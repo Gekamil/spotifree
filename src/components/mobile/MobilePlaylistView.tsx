@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { useUIStore } from '../../store/useUIStore';
 import { resolveVibrantColor, extractDominantColorFromImage } from '../../utils/spotifyColor';
+import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 import {
   PlayNativeIcon,
   PauseNativeIcon,
@@ -1212,10 +1213,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     }
 
     // 2. Starting fresh playback on this playlist
-    const isShuffleActive = shuffleMode !== 'off' || pState.isShuffle;
-    const startTrack = isShuffleActive && playableTracks.length > 1
-      ? playableTracks[Math.floor(Math.random() * playableTracks.length)]
-      : playableTracks[0];
+    const isShuffleActive = pState.shuffleMode !== 'off' || pState.isShuffle || shuffleMode !== 'off';
+    const startTrack = pickPlaylistStartTrack(playableTracks, isShuffleActive) || playableTracks[0];
 
     playTrack(startTrack, playableTracks, playlist.id, activePlaylist.name || playlist.name);
   };
