@@ -27,7 +27,7 @@ import { usePlaylistInviteStore } from './store/usePlaylistInviteStore';
 import { useSpotifyDataStore } from './store/useSpotifyDataStore';
 import { useUIStore } from './store/useUIStore';
 import { usePlayerStore } from './store/usePlayerStore';
-import { useIsMobile } from './utils/useIsMobile';
+import { useIsMobile, useIsTv } from './utils/useIsMobile';
 import { initAuthListener } from './services/spotifreeAuth';
 import { initPlaybackSync } from './services/playbackSync';
 import { useSharedSessionStore, getIsApplyingRemoteSync } from './services/sharedSessionService';
@@ -43,6 +43,15 @@ if (typeof window !== 'undefined') {
 function App() {
   const initializeSpotify = useSpotifyDataStore((s) => s.initialize);
   const isMobile = useIsMobile();
+  const isTv = useIsTv();
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('sf-tv', isTv);
+    return () => {
+      document.documentElement.classList.remove('sf-tv');
+    };
+  }, [isTv]);
 
   useEffect(() => {
     initializeSpotify();

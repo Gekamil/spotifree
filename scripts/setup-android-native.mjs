@@ -316,6 +316,10 @@ if (!manifest.includes('"android.permission.READ_EXTERNAL_STORAGE"')) {
 if (!manifest.includes('requestLegacyExternalStorage')) {
   manifest = manifest.replace(/<application\b/, '<application android:requestLegacyExternalStorage="true"');
 }
+// Android TV banner fallback inside <application> so TV launchers show the Spotifree icon cleanly
+if (!manifest.includes('android:banner=')) {
+  manifest = manifest.replace(/<application\b/, '<application android:banner="@mipmap/ic_launcher_app_default"');
+}
 // Android 11+: declare package/intent visibility for Voice Search, Android Auto & Assistant
 if (!manifest.includes('com.google.android.projection.gearhead')) {
   if (manifest.includes('<queries>')) {
@@ -330,10 +334,12 @@ if (!manifest.includes('com.google.android.projection.gearhead')) {
     );
   }
 }
-// Android Auto / Automotive hardware features (explicitly non-required so phone installs without restriction)
+// Android Auto, Automotive & Android TV / Leanback features (non-required so phone APK installs normally)
 const CAR_FEATURES = [
   'android.hardware.type.automotive',
   'android.software.car.mode',
+  'android.software.leanback',
+  'android.hardware.touchscreen',
 ];
 for (const f of CAR_FEATURES) {
   if (!manifest.includes(`"${f}"`)) {
@@ -486,6 +492,11 @@ const activityIntents = `            ${ACT_START}
                 <action android:name="com.spotifree.music.ACTION_TOGGLE" />
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
             <!-- Google Assistant App Actions & In-App Searchable -->

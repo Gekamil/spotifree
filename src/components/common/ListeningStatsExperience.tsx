@@ -69,6 +69,77 @@ function useCountUp(target: number, duration = 460): number {
   return val;
 }
 
+const TRANSPARENT_VIDEO_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+interface SeamlessCanvasVideoProps {
+  videoUrl?: string | null;
+  fallbackImage?: string;
+  fallbackAlt?: string;
+  active?: boolean;
+  baseImgClassName?: string;
+  videoClassName?: string;
+  readyOpacityClass?: string;
+}
+
+/**
+ * Renders the cover photo immediately and fades smoothly into the Canvas video once decoded,
+ * preventing Android WebView's grey default video loading icon from ever flashing.
+ */
+const SeamlessCanvasVideo: React.FC<SeamlessCanvasVideoProps> = ({
+  videoUrl,
+  fallbackImage,
+  fallbackAlt = '',
+  active = true,
+  baseImgClassName = 'w-full h-full object-cover',
+  videoClassName = 'absolute inset-0 w-full h-full object-cover',
+  readyOpacityClass = 'opacity-100',
+}) => {
+  const [videoReady, setVideoReady] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    setVideoReady(false);
+    const vid = videoRef.current;
+    if (vid && videoUrl && vid.readyState >= 3 && !vid.paused) {
+      setVideoReady(true);
+    }
+  }, [videoUrl]);
+
+  return (
+    <>
+      {fallbackImage ? (
+        <img
+          src={fallbackImage}
+          alt={fallbackAlt}
+          onError={handleImageError}
+          className={baseImgClassName}
+        />
+      ) : null}
+      {videoUrl ? (
+        <video
+          ref={videoRef}
+          key={videoUrl}
+          src={videoUrl}
+          poster={TRANSPARENT_VIDEO_POSTER}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+          onPlaying={() => setVideoReady(true)}
+          onCanPlay={() => setVideoReady(true)}
+          onLoadedData={() => setVideoReady(true)}
+          onError={() => setVideoReady(false)}
+          className={`${videoClassName} transition-opacity duration-700 ease-out pointer-events-none ${
+            active && videoReady ? readyOpacityClass : 'opacity-0'
+          }`}
+        />
+      ) : null}
+    </>
+  );
+};
+
 function isCanvasDisabled(): boolean {
   try {
     return typeof window !== 'undefined' && window.localStorage.getItem('spotifree_hide_canvas') === 'true';
@@ -542,6 +613,9 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
     return null;
   }, [artistTracksForInspected, canvasByKey]);
 
+  const inspectedLeadTrack = artistTracksForInspected[0] || null;
+  const heroArtistLeadTrack = heroArtistTracks[0] || null;
+
   const heroArtistCanvasUrl = useMemo(() => {
     for (const t of heroArtistTracks) {
       const k = t.id || `${t.name}_${t.artist}`;
@@ -565,7 +639,7 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
             background: `radial-gradient(ellipse 46% 42% at 28% 48%, ${heroAccent}44 0%, transparent 96%)`,
           }}
         />
-        {heroTrackCanvas && (
+        {(heroTrack?.image || heroTrackCanvas) && (
           <div
             className="absolute inset-0 pointer-events-none overflow-hidden"
             style={{
@@ -580,13 +654,12 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                 maskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.92) 16%, rgba(0,0,0,0.92) 84%, transparent 100%)',
               }}
             >
-              <video
-                src={heroTrackCanvas}
-                autoPlay
-                muted
-                loop
-                playsInline
-                className="w-full h-full object-cover scale-108 blur-[2px] opacity-28"
+              <SeamlessCanvasVideo
+                videoUrl={heroTrackCanvas}
+                fallbackImage={heroTrack?.image ? coverOrFallback(heroTrack.image) : undefined}
+                baseImgClassName="w-full h-full object-cover scale-108 blur-xl opacity-22"
+                videoClassName="absolute inset-0 w-full h-full object-cover scale-108 blur-[2px]"
+                readyOpacityClass="opacity-28"
               />
             </div>
           </div>
@@ -614,11 +687,59 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
           ))}
         </div>
 
-        {/* Hero Main Stage */}
-        <div className="relative z-10 pt-2 pb-2 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-          {/* Left: Collector Vinyl + Cover-to-Canvas Spotlight (Responsive sizing for mobile & desktop) */}
+        {/* Hero Main Stage: Total Account Summary clearly separated from #1 Top Track Spotlight */}
+        <div className="relative z-10 pt-2 pb-2 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+          {/* Primary Overall Activity Block (shown first on Mobile, left side on Desktop so total hours never read like single-track hours) */}
+          <div className="lg:col-span-5 flex flex-col justify-center min-w-0">
+            <div key={`plbl-${period}`} className="spf-text-reveal flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-white/65">
+              <span>{en ? 'Total listening' : 'Tu actividad total'}</span>
+              <span className="text-white/30">·</span>
+              <span className="text-white/85">{periodLabel}</span>
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
+              <div className="spf-text-shimmer text-4xl sm:text-5xl font-black tracking-tight tabular-nums leading-none font-['SpotifyMixUITitle']">
+                {fmtMinutes(animatedMinutes)}
+              </div>
+              {period === '7d' && calendarStats.weekDiff !== null && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/85 px-2.5 py-0.5 rounded-full bg-white/[0.07]">
+                  {calendarStats.weekDiff >= 0 && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1ed760] inline-block" />
+                  )}
+                  {calendarStats.weekDiff >= 0
+                    ? `+${calendarStats.weekDiff}% ${en ? 'vs last wk' : 'vs sem. pasada'}`
+                    : `-${Math.abs(calendarStats.weekDiff)}% ${en ? 'vs last wk' : 'vs sem. pasada'}`}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 mt-3.5 text-xs text-[#c7c7c7]">
+              <span className="px-2.5 py-1 rounded-full bg-white/[0.06] tabular-nums">
+                <strong className="text-white font-bold">{animatedTracks.toLocaleString('es-ES')}</strong>{' '}
+                {en ? 'tracks' : 'canciones'}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-white/[0.06] tabular-nums">
+                <strong className="text-white font-bold">{animatedArtists}</strong>{' '}
+                {en ? 'artists' : 'artistas'}
+              </span>
+              {period === '30d' && (
+                <span className="px-2.5 py-1 rounded-full bg-white/[0.06] tabular-nums">
+                  <strong className="text-white font-bold">{calendarStats.activeDays30}</strong>{' '}
+                  {en ? 'active days' : 'días activos'}
+                </span>
+              )}
+              {animatedStreak > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-white/[0.06] tabular-nums">
+                  <strong className="text-white font-bold">{animatedStreak}</strong>{' '}
+                  {en ? 'day streak' : animatedStreak === 1 ? 'día seguido' : 'días seguidos'}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Separated #1 Top Track Collector Vinyl + Cover-to-Canvas Spotlight */}
           <div
-            className="lg:col-span-7 flex items-center gap-3.5 sm:gap-5 min-w-0 group"
+            className="lg:col-span-7 pt-5 border-t border-white/[0.08] lg:pt-0 lg:border-t-0 lg:border-l lg:border-white/[0.08] lg:pl-8 flex items-center gap-3.5 sm:gap-5 min-w-0 group"
             onMouseMove={(e) => {
               if (!tiltRef.current) return;
               const r = e.currentTarget.getBoundingClientRect();
@@ -659,39 +780,31 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                 </div>
               </div>
 
-              {/* Album Cover Sleeve (crossfades to Canvas on hover when available) */}
+              {/* Album Cover Sleeve (photo loads immediately, smooth crossfade to Canvas video when ready) */}
               <div
                 key={`sleeve-${heroTrack?.id || 'empty'}-${period}`}
-                className="spf-stats-sleeve relative z-10 w-24 h-24 sm:w-32 sm:h-32 rounded-lg overflow-hidden shadow-[0_22px_55px_rgba(0,0,0,0.9)] bg-[#242424]"
+                className="spf-stats-sleeve relative z-10 w-[92px] h-[92px] sm:w-32 sm:h-32 rounded-lg overflow-hidden shadow-[0_22px_55px_rgba(0,0,0,0.9)] bg-[#242424]"
               >
-                <img
-                  src={coverOrFallback(heroTrack?.image)}
-                  alt={heroTrack?.name || 'Spotifree'}
-                  onError={handleImageError}
-                  className="w-full h-full object-cover"
+                <SeamlessCanvasVideo
+                  videoUrl={heroTrackCanvas}
+                  fallbackImage={coverOrFallback(heroTrack?.image)}
+                  fallbackAlt={heroTrack?.name || 'Spotifree'}
+                  baseImgClassName="w-full h-full object-cover"
+                  videoClassName="absolute inset-0 w-full h-full object-cover"
+                  readyOpacityClass="opacity-100"
                 />
-                {heroTrackCanvas && (
-                  <video
-                    src={heroTrackCanvas}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-                  />
-                )}
               </div>
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="spf-text-reveal text-[11px] font-bold uppercase tracking-wider text-white/65">
+              <div className="spf-text-reveal inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-white/65">
                 {heroTrack
-                  ? `#1 · ${en ? 'Most played' : 'Tu tema más escuchado'}`
+                  ? `#1 · ${en ? 'Most played track' : 'Tu tema más escuchado'}`
                   : en ? 'Ready to listen' : 'Tu escenario musical'}
               </div>
               <h2
                 key={`hero-title-${heroTrack?.id || 'empty'}-${period}`}
-                className="spf-text-reveal text-2xl sm:text-3xl font-black tracking-tight text-white truncate mt-1 font-['SpotifyMixUITitle']"
+                className="spf-text-reveal text-xl sm:text-3xl font-black tracking-tight text-white truncate mt-1 font-['SpotifyMixUITitle']"
                 style={{ animationDelay: '60ms' }}
               >
                 {heroTrack?.name || (en ? 'Play your first song' : 'Dale play a tu música')}
@@ -699,57 +812,23 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
               <p className="spf-text-reveal text-sm text-[#d4d4d4] truncate mt-0.5" style={{ animationDelay: '110ms' }}>
                 {heroTrack?.artist || (en ? 'Your stats update live here' : 'Tus escuchas aparecerán aquí en tiempo real')}
               </p>
-              {heroTrack && heroTrack.plays > 0 && (
-                <p className="spf-text-reveal text-xs text-white/60 mt-1.5 tabular-nums" style={{ animationDelay: '150ms' }}>
-                  {heroTrack.plays} {heroTrack.plays === 1 ? 'reproducción' : 'reproducciones'}
-                </p>
+              {heroTrack && (
+                <div className="spf-text-reveal flex flex-wrap items-center gap-2 mt-2" style={{ animationDelay: '150ms' }}>
+                  {heroTrack.plays > 0 && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/[0.08] text-xs font-semibold text-white/90 tabular-nums">
+                      {heroTrack.plays} {heroTrack.plays === 1 ? (en ? 'play' : 'reproducción') : (en ? 'plays' : 'reproducciones')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handlePlayTrackObj(heroTrack)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white text-black text-xs font-bold hover:scale-104 active:scale-95 transition-transform cursor-pointer"
+                  >
+                    <PlayNativeIcon size={10} className="text-black" />
+                    <span>{en ? 'Play' : 'Escuchar'}</span>
+                  </button>
+                </div>
               )}
-            </div>
-          </div>
-
-          {/* Right: Kinetic Shimmer Oversized Display Stats */}
-          <div className="lg:col-span-5 flex flex-col lg:items-end justify-end">
-            <div className="lg:text-right">
-              <div key={`plbl-${period}`} className="spf-text-reveal text-[11px] font-bold uppercase tracking-wider text-white/60">
-                {periodLabel}
-              </div>
-              <div className="spf-text-shimmer text-4xl sm:text-5xl font-black tracking-tight tabular-nums leading-none mt-1 font-['SpotifyMixUITitle']">
-                {fmtMinutes(animatedMinutes)}
-              </div>
-              <div className="inline-flex lg:justify-end items-center gap-1.5 text-xs font-semibold text-white/80 mt-1.5">
-                {period === '7d' && calendarStats.weekDiff !== null && calendarStats.weekDiff >= 0 && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#1ed760] inline-block" />
-                )}
-                <span>
-                  {period === '7d' && calendarStats.weekDiff !== null
-                    ? calendarStats.weekDiff >= 0
-                      ? `+${calendarStats.weekDiff}% respecto a la semana pasada`
-                      : `-${Math.abs(calendarStats.weekDiff)}% respecto a la semana pasada`
-                    : period === '30d'
-                    ? en
-                      ? `${calendarStats.activeDays30} active days in 30 days`
-                      : `${calendarStats.activeDays30} días activos este mes`
-                    : en
-                    ? 'All-time personal archive'
-                    : 'Tu historial acumulado'}
-                </span>
-              </div>
-              <div className="flex flex-wrap lg:justify-end items-center gap-x-4 gap-y-1 text-xs text-[#b3b3b3] mt-3">
-                <span>
-                  <strong className="text-white font-bold tabular-nums">{animatedTracks.toLocaleString('es-ES')}</strong>{' '}
-                  {en ? 'plays' : 'canciones'}
-                </span>
-                <span>
-                  <strong className="text-white font-bold tabular-nums">{animatedArtists}</strong>{' '}
-                  {en ? 'artists' : 'artistas'}
-                </span>
-                {animatedStreak > 0 && (
-                  <span>
-                    <strong className="text-white font-bold tabular-nums">{animatedStreak}</strong>{' '}
-                    {en ? 'day streak' : animatedStreak === 1 ? 'día seguido' : 'días seguidos'}
-                  </span>
-                )}
-              </div>
             </div>
           </div>
         </div>
@@ -789,25 +868,20 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                 }}
                 className="relative w-full md:w-64 h-44 rounded-xl overflow-hidden text-left shrink-0 group cursor-pointer shadow-2xl bg-[#181818]"
               >
-                {heroArtist.image ? (
-                  <img
-                    src={heroArtist.image}
-                    alt={heroArtist.name}
-                    onError={handleImageError}
-                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700"
-                  />
-                ) : (
+                <SeamlessCanvasVideo
+                  videoUrl={heroArtistCanvasUrl}
+                  fallbackImage={heroArtistLeadTrack?.image || heroArtist.image || undefined}
+                  fallbackAlt={heroArtist.name}
+                  baseImgClassName={
+                    heroArtist.image || heroArtistLeadTrack?.image
+                      ? 'absolute inset-0 w-full h-full object-cover group-hover:scale-106 transition-transform duration-700'
+                      : 'hidden'
+                  }
+                  videoClassName="absolute inset-0 w-full h-full object-cover"
+                  readyOpacityClass="opacity-75"
+                />
+                {!heroArtist.image && !heroArtistLeadTrack?.image && (
                   <div className="absolute inset-0 bg-gradient-to-br from-white/15 to-[#121212]" />
-                )}
-                {heroArtistCanvasUrl && (
-                  <video
-                    src={heroArtistCanvasUrl}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    className="absolute inset-0 w-full h-full object-cover opacity-0 group-hover:opacity-75 transition-opacity duration-500"
-                  />
                 )}
                 <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent" />
                 <div className="relative h-full p-4 flex flex-col justify-between">
@@ -901,23 +975,13 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                       maskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.95) 14%, rgba(0,0,0,0.95) 86%, transparent 100%)',
                     }}
                   >
-                    {artistCanvasUrl ? (
-                      <video
-                        src={artistCanvasUrl}
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        className="w-full h-full object-cover scale-108 blur-[2px] opacity-35"
-                      />
-                    ) : inspectedArtist.image ? (
-                      <img
-                        src={inspectedArtist.image}
-                        alt=""
-                        onError={handleImageError}
-                        className="spf-canvas-motion w-full h-full object-cover opacity-20 blur-2xl"
-                      />
-                    ) : null}
+                    <SeamlessCanvasVideo
+                      videoUrl={artistCanvasUrl}
+                      fallbackImage={inspectedLeadTrack?.image || inspectedArtist.image || undefined}
+                      baseImgClassName="spf-canvas-motion w-full h-full object-cover opacity-26 blur-xl scale-108"
+                      videoClassName="absolute inset-0 w-full h-full object-cover scale-108 blur-[2px]"
+                      readyOpacityClass="opacity-38"
+                    />
                     <div
                       className="absolute inset-0"
                       style={{
@@ -1053,22 +1117,15 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                       </span>
 
                       <div className="relative w-11 h-11 rounded overflow-hidden shrink-0 bg-[#242424] group-hover:scale-105 transition-transform duration-300">
-                        <img
-                          src={coverOrFallback(trk.image)}
-                          alt={trk.name}
-                          onError={handleImageError}
-                          className={`w-full h-full object-cover ${isRowHovered && !canvasUrl ? 'spf-canvas-motion' : ''}`}
+                        <SeamlessCanvasVideo
+                          videoUrl={isRowHovered ? canvasUrl : null}
+                          fallbackImage={coverOrFallback(trk.image)}
+                          fallbackAlt={trk.name}
+                          active={isRowHovered}
+                          baseImgClassName={`w-full h-full object-cover ${isRowHovered && !canvasUrl ? 'spf-canvas-motion' : ''}`}
+                          videoClassName="absolute inset-0 w-full h-full object-cover"
+                          readyOpacityClass="opacity-100"
                         />
-                        {isRowHovered && canvasUrl && (
-                          <video
-                            src={canvasUrl}
-                            autoPlay
-                            muted
-                            loop
-                            playsInline
-                            className="absolute inset-0 w-full h-full object-cover"
-                          />
-                        )}
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                           <PlayNativeIcon size={14} className="text-white" />
                         </div>
@@ -1384,24 +1441,17 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                     title={en ? `Play ${trk.name}` : `Reproducir ${trk.name}`}
                   >
                     <div className="relative aspect-square w-full rounded-xl overflow-hidden shadow-lg bg-[#242424]">
-                      <img
-                        src={coverOrFallback(trk.image)}
-                        alt={trk.name}
-                        onError={handleImageError}
-                        className={`w-full h-full object-cover transition-transform duration-500 ${
+                      <SeamlessCanvasVideo
+                        videoUrl={isCardHovered ? canvasUrl : null}
+                        fallbackImage={coverOrFallback(trk.image)}
+                        fallbackAlt={trk.name}
+                        active={isCardHovered}
+                        baseImgClassName={`w-full h-full object-cover transition-transform duration-500 ${
                           isCardHovered && !canvasUrl ? 'spf-canvas-motion' : 'group-hover:scale-108'
                         }`}
+                        videoClassName="absolute inset-0 w-full h-full object-cover"
+                        readyOpacityClass="opacity-100"
                       />
-                      {isCardHovered && canvasUrl && (
-                        <video
-                          src={canvasUrl}
-                          autoPlay
-                          muted
-                          loop
-                          playsInline
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      )}
                       <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                         <span className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center shadow-lg">
                           <PlayNativeIcon size={14} className="text-black ml-0.5" />

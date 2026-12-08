@@ -259,7 +259,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   }
 
   return (
-    <aside className={`${libSize === 'wide' ? 'w-[min(640px,48vw)]' : 'w-[300px]'} h-full flex flex-col bg-[#121212] rounded-lg select-none shrink-0 text-white relative transition-[width] duration-300`}>
+    <aside className={`${libSize === 'wide' ? 'w-[min(640px,46vw)]' : 'w-[clamp(210px,22vw,300px)]'} h-full flex flex-col bg-[#121212] rounded-lg select-none shrink-0 text-white relative transition-[width] duration-300`}>
       {/* Header: Tu biblioteca + Crear + Expand */}
       <div className="p-4 pb-2 flex items-center justify-between relative group/sidebar-header">
         <button

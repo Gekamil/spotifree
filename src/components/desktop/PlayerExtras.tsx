@@ -488,6 +488,7 @@ const MiniPlayerWindow: React.FC = () => {
           <video
             key={canvasUrl}
             src={canvasUrl}
+            poster={cover || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}
             autoPlay
             loop
             muted

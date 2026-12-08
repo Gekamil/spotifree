@@ -43,6 +43,9 @@ import { useSpotifreeMixes } from '../../services/spotifreeMixes';
 import { useEffectiveLyricsDisplayMode } from '../../services/labsService';
 import { MusicVideoCard } from '../common/MusicVideoCard';
 
+const TRANSPARENT_VIDEO_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 interface DesktopRightSidebarProps {
   onSelectPlaylistById?: (id: string, customName?: string, customImage?: string) => void;
 }
@@ -763,7 +766,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
     <aside
       aria-label={activeRightSidebar === 'queue' ? 'Cola de reproducción' : 'Vista Sonando'}
       id="Desktop_PanelContainer_Id"
-      style={{ width: isVisible ? `${sidebarWidth}px` : 0 }}
+      style={{ width: isVisible ? `min(${sidebarWidth}px, 30vw)` : 0 }}
       className={`h-full bg-[#121212] rounded-lg flex flex-col shrink-0 select-none overflow-hidden relative ${
         isResizing ? '' : 'transition-[width,margin,opacity,transform] duration-200 ease-[cubic-bezier(0.3,0,0,1)]'
       } ${
@@ -912,6 +915,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                   <video
                     key={canvasUrl}
                     src={canvasUrl}
+                    poster={hdCover || TRANSPARENT_VIDEO_POSTER}
                     autoPlay
                     loop
                     muted

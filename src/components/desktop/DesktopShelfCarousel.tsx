@@ -129,6 +129,7 @@ const CarouselCard: React.FC<{
         {card.video ? (
           <video
             src={card.video}
+            poster={toHDImage(imageUrl) || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'}
             autoPlay
             loop
             muted

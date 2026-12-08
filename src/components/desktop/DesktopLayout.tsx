@@ -78,6 +78,72 @@ export const DesktopLayout: React.FC = () => {
       if (hasBlockingOverlayModal()) return;
 
       const action = parseShortcutKeyAction(e);
+      if (!action && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const active = document.activeElement as HTMLElement | null;
+        if (active && (active.getAttribute('role') === 'slider' || active.closest('[role="slider"]'))) {
+          return;
+        }
+        e.preventDefault();
+        document.documentElement.classList.add('sf-dpad-active');
+        const candidates = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), [role="button"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 4 && r.height > 4 && el.offsetParent !== null;
+        });
+        if (candidates.length === 0) return;
+        if (!active || active === document.body || !candidates.includes(active)) {
+          const fallback = candidates[0];
+          fallback.focus();
+          fallback.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+          return;
+        }
+        const curRect = active.getBoundingClientRect();
+        const cx = curRect.left + curRect.width / 2;
+        const cy = curRect.top + curRect.height / 2;
+        let bestEl: HTMLElement | null = null;
+        let bestScore = Infinity;
+        for (const el of candidates) {
+          if (el === active) continue;
+          const r = el.getBoundingClientRect();
+          const ex = r.left + r.width / 2;
+          const ey = r.top + r.height / 2;
+          const dx = ex - cx;
+          const dy = ey - cy;
+          let primary = 0;
+          let perp = 0;
+          if (e.key === 'ArrowRight') {
+            if (dx <= 8) continue;
+            primary = dx;
+            perp = Math.abs(dy);
+          } else if (e.key === 'ArrowLeft') {
+            if (dx >= -8) continue;
+            primary = -dx;
+            perp = Math.abs(dy);
+          } else if (e.key === 'ArrowDown') {
+            if (dy <= 8) continue;
+            primary = dy;
+            perp = Math.abs(dx);
+          } else {
+            if (dy >= -8) continue;
+            primary = -dy;
+            perp = Math.abs(dx);
+          }
+          const score = primary + perp * 2.4;
+          if (score < bestScore) {
+            bestScore = score;
+            bestEl = el;
+          }
+        }
+        if (bestEl) {
+          bestEl.focus();
+          bestEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        }
+        return;
+      }
       if (!action || action === 'escape') return;
 
       if (action === 'focus-search') {
@@ -168,8 +234,15 @@ export const DesktopLayout: React.FC = () => {
       }
     };
 
+    const clearDpadFocus = () => {
+      document.documentElement.classList.remove('sf-dpad-active');
+    };
+    window.addEventListener('pointerdown', clearDpadFocus, { passive: true });
     window.addEventListener('keydown', onGlobalDesktopKeyDown);
-    return () => window.removeEventListener('keydown', onGlobalDesktopKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', clearDpadFocus);
+      window.removeEventListener('keydown', onGlobalDesktopKeyDown);
+    };
   });
 
   const handleSelectPlaylist = (playlist: Playlist) => {
@@ -382,7 +455,7 @@ export const DesktopLayout: React.FC = () => {
   }, []);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-black overflow-hidden font-sans select-none relative">
+    <div className="h-screen w-screen flex flex-col bg-black overflow-hidden font-sans select-none relative sf-tv-shell">
       {/* 1. Global Top Navigation Bar (Full Width) */}
       <DesktopTopNav onNavigateHome={handleNavigateHome} />
 

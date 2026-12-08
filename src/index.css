@@ -633,5 +633,45 @@
   perspective: 1000px;
 }
 
+/* Television / 10-foot UI & Smart TV APK adaptation (safe overscan, legible scale, crisp D-pad focus) */
+@media (min-width: 1920px) and (min-height: 1000px) {
+  html {
+    font-size: 18px;
+  }
+}
+
+@media (min-width: 2400px) and (min-height: 1200px) {
+  html {
+    font-size: 20px;
+  }
+}
+
+html.sf-tv {
+  font-size: clamp(16px, 1.05vw, 21px);
+}
+
+html.sf-tv .sf-tv-shell {
+  padding: max(10px, 1.4vh) max(14px, 1.8vw);
+}
+
+/* Compact 540p/720p TV WebViews: keep navigation & player comfortable without cramping */
+@media (min-width: 640px) and (max-height: 620px) {
+  .sf-tv-shell aside {
+    max-width: 240px;
+  }
+}
+
+html.sf-dpad-active button:focus-visible,
+html.sf-dpad-active a:focus-visible,
+html.sf-dpad-active [role="button"]:focus-visible,
+html.sf-dpad-active [tabindex]:focus-visible,
+html.sf-tv button:focus-visible,
+html.sf-tv a:focus-visible,
+html.sf-tv [role="button"]:focus-visible,
+html.sf-tv [tabindex]:focus-visible {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px !important;
+}
+
 
 
