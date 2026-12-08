@@ -991,6 +991,19 @@ export async function resolveSoundCloudPlaylistById(playlistNumId = '') {
   return null;
 }
 
+export async function searchSoundCloudPlaylistsRaw(query = '', limit = 6) {
+  const cleanQ = String(query || '').trim();
+  if (!cleanQ) return [];
+  try {
+    const data = await fetchSoundCloudJson(
+      (cid) => `https://api-v2.soundcloud.com/search/playlists?q=${encodeURIComponent(cleanQ)}&client_id=${cid}&limit=${Math.min(12, Math.max(1, limit))}`
+    );
+    return Array.isArray(data?.collection) ? data.collection : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function searchSoundCloudPlaylistByName(playlistName = '', expectedCount = 0) {
   const cleanName = String(playlistName || '').trim();
   if (!cleanName) return null;

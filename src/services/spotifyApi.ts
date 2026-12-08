@@ -4,6 +4,7 @@ import { filterMusicTracksOnly } from '../utils/trackFilter';
 import { withoutNotInterested } from '../utils/notInterested';
 import { rankSearchTracks, rankSearchPlaylists } from '../utils/searchRanking';
 import { BROWSE_CATEGORIES } from '../data/browseCategories';
+import { searchUnofficialCatalog, getUnofficialReleaseById, normalizeUnofficialKey } from '../data/unofficialReleases.js';
 
 export async function fetchPlaylistDetails(id: string, options?: { refresh?: boolean }): Promise<Playlist | null> {
   try {
@@ -12,7 +13,7 @@ export async function fetchPlaylistDetails(id: string, options?: { refresh?: boo
     const validToken = await getValidAccessToken().catch(() => null);
     const activeToken = validToken || storedToken;
 
-    if (activeToken && activeToken !== 'session-bridge-active' && !id.startsWith('dz-') && !id.startsWith('sc-')) {
+    if (activeToken && activeToken !== 'session-bridge-active' && !id.startsWith('dz-') && !id.startsWith('sc-') && !id.startsWith('alb-') && !id.startsWith('unrel-')) {
       try {
         const res = await fetch(`https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}`, {
           headers: { Authorization: `Bearer ${activeToken}` },
@@ -97,6 +98,12 @@ export async function fetchPlaylistDetails(id: string, options?: { refresh?: boo
     const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(id)}${refreshQuery}`, { headers });
     if (res.ok) {
       return await res.json();
+    }
+
+    // Local instant fallback for unofficial / unreleased albums and mixtapes
+    const localUnofficial = getUnofficialReleaseById(id);
+    if (localUnofficial) {
+      return localUnofficial;
     }
 
     // Direct client fallback for Deezer playlists if backend route is unavailable
@@ -709,9 +716,25 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
             if (!tracks.some((t) => t.id === item.id)) tracks.push(item);
           }
         }
-        if (data.artists?.items?.length) artists = data.artists.items;
-        if (data.albums?.items?.length) albums = data.albums.items;
-        if (data.playlists?.items?.length) playlists = data.playlists.items;
+        if (data.artists?.items?.length) {
+          for (const a of data.artists.items) {
+            if (!artists.some((ex) => ex.id === a.id || normalizeUnofficialKey(ex.name) === normalizeUnofficialKey(a.name))) {
+              artists.push(a);
+            }
+          }
+        }
+        if (data.albums?.items?.length) {
+          for (const alb of data.albums.items) {
+            if (!albums.some((ex) => ex.id === alb.id || normalizeUnofficialKey(`${ex.name} ${ex.artists?.[0]?.name || ''}`) === normalizeUnofficialKey(`${alb.name} ${alb.artists?.[0]?.name || ''}`))) {
+              albums.push(alb);
+            }
+          }
+        }
+        if (data.playlists?.items?.length) {
+          for (const pl of data.playlists.items) {
+            if (!playlists.some((ex) => ex.id === pl.id)) playlists.push(pl);
+          }
+        }
       }
     }
   } catch (err) {
@@ -905,6 +928,32 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
 
   // 5. Official catalog remixes ALWAYS at index 0 .. N-1, followed by non-official SoundCloud items
   soundcloudTracks = [...officialRemixes, ...nonOfficialTracks];
+
+  // Ensure curated unofficial / mixtape albums, playlists, and tracks always appear even offline
+  if (offset === 0) {
+    const unofficialHits = searchUnofficialCatalog(cleanQ);
+    const artistFallbackCover = artists[0]?.images?.[0]?.url || '';
+    for (const uAlb of [...unofficialHits.albums].reverse()) {
+      const imgs = uAlb.images?.length ? uAlb.images : (artistFallbackCover ? [{ url: artistFallbackCover }] : []);
+      const uKey = normalizeUnofficialKey(`${uAlb.name} ${uAlb.artists?.[0]?.name || ''}`);
+      if (!albums.some((ex) => ex.id === uAlb.id || normalizeUnofficialKey(`${ex.name} ${ex.artists?.[0]?.name || ''}`) === uKey)) {
+        albums.unshift({ ...uAlb, images: imgs });
+      }
+    }
+    for (const uPl of [...unofficialHits.playlists].reverse()) {
+      const imgs = uPl.images?.length ? uPl.images : (artistFallbackCover ? [{ url: artistFallbackCover }] : []);
+      if (!playlists.some((ex) => ex.id === uPl.id)) {
+        playlists.unshift({ ...uPl, images: imgs });
+      }
+    }
+    for (const uTr of [...unofficialHits.tracks].reverse()) {
+      const imgs = uTr.album?.images?.length ? uTr.album.images : (artistFallbackCover ? [{ url: artistFallbackCover }] : []);
+      const uNorm = normalizeUnofficialKey(`${uTr.name} ${uTr.artists?.[0]?.name || ''}`);
+      if (!tracks.some((ex) => ex.id === uTr.id || normalizeUnofficialKey(`${ex.name} ${ex.artists?.[0]?.name || ''}`) === uNorm)) {
+        tracks.unshift({ ...uTr, album: { ...uTr.album, images: imgs } });
+      }
+    }
+  }
 
   // Results come from several places (server, your library, Deezer) one after another: order them
   // by how well they match what was typed

@@ -697,7 +697,7 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
                 const cover = alb.images?.[0]?.url;
                 const artistName = alb.artists?.map((a: any) => a.name).join(', ') || 'Artista';
                 const year = alb.release_date ? alb.release_date.split('-')[0] : '';
-                const albId = alb.id.startsWith('alb-') ? alb.id : `alb-${alb.id}`;
+                const albId = (alb.id.startsWith('alb-') || alb.id.startsWith('sc-pl-') || alb.id.startsWith('unrel-')) ? alb.id : `alb-${alb.id}`;
 
                 return (
                   <div

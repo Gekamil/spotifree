@@ -1,6 +1,7 @@
 import type { Track, Playlist } from '../types/spotify';
 import { useSpotifyDataStore } from '../store/useSpotifyDataStore';
 import { toHDImage } from '../utils/formatters';
+import { getUnofficialReleaseById } from '../data/unofficialReleases.js';
 
 interface FetchAlbumResult {
   tracks: Track[];
@@ -53,6 +54,7 @@ export async function fetchAlbumTracks(
   }
 
   const rawClean = normId.replace(/^(alb-|album-)/i, '').trim();
+  const isUnofficialId = normId.startsWith('alb-unrel-') || normId.startsWith('unrel-');
 
   // 3. Direct Deezer Numeric Album Lookup (alb-12345 or dz-12345)
   const dzNumericId = rawClean.replace(/^dz-/, '');
@@ -192,6 +194,26 @@ export async function fetchAlbumTracks(
         }
       }
     } catch {}
+  }
+
+  if (isUnofficialId) {
+    const localRel = getUnofficialReleaseById(normId);
+    if (localRel && Array.isArray(localRel.tracks?.items) && localRel.tracks.items.length > 0) {
+      const cover = toHDImage(localRel.images?.[0]?.url || albumCoverHint || '');
+      const patchedTracks = cover
+        ? localRel.tracks.items.map((tr) => ({
+            ...tr,
+            album: { ...tr.album, images: tr.album?.images?.length ? tr.album.images : [{ url: cover }] },
+          }))
+        : localRel.tracks.items;
+      const result: FetchAlbumResult = {
+        tracks: patchedTracks,
+        album: { ...localRel, ...(cover ? { images: [{ url: cover }] } : {}) },
+      };
+      ALBUM_CACHE.set(cacheKey, { result, timestamp: Date.now() });
+      useSpotifyDataStore.getState().cachePlaylistDetails(result.album as Playlist);
+      return result;
+    }
   }
 
   // 6. Multi-Source Search Fallback by Album Name & Artist Name

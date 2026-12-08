@@ -430,7 +430,10 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
   };
 
   const handleAlbumClick = (album: any) => {
-    const albId = album.id?.startsWith('alb-') ? album.id : `alb-${album.id || album.name.toLowerCase().replace(/[\s&]+/g, '-')}`;
+    const rawId = String(album.id || '');
+    const albId = (rawId.startsWith('alb-') || rawId.startsWith('sc-pl-') || rawId.startsWith('unrel-'))
+      ? rawId
+      : `alb-${rawId || album.name.toLowerCase().replace(/[\s&]+/g, '-')}`;
     addRecentSearch({
       id: albId,
       type: 'album',

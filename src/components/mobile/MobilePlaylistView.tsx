@@ -39,6 +39,7 @@ import {
   type ArtistReleaseItem,
   type ArtistPlaylistItem,
 } from '../common/ArtistDiscoverySections';
+import { mergeUnofficialArtistDiscography } from '../../utils/artistDiscography';
 import { handleImageError } from '../../utils/imageFallback';
 import { PlaylistClipsMiniPlayer } from '../playlist/PlaylistClipsMiniPlayer';
 import {
@@ -227,9 +228,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           setSimilarArtists(data.related.filter((r: any) => r && r.name));
         }
         if (Array.isArray(data.discography)) {
-          setArtistDiscography(data.discography);
+          setArtistDiscography(mergeUnofficialArtistDiscography(data.discography, cleanArtistName, playlist.images?.[0]?.url));
         } else {
-          setArtistDiscography([]);
+          setArtistDiscography(mergeUnofficialArtistDiscography([], cleanArtistName, playlist.images?.[0]?.url));
         }
         if (Array.isArray(data.playlists)) {
           setArtistPlaylists(data.playlists);
@@ -238,7 +239,11 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         }
         setArtistBio(typeof data.bio === 'string' && data.bio.trim() ? data.bio.trim() : null);
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) {
+          setArtistDiscography(mergeUnofficialArtistDiscography([], cleanArtistName, playlist.images?.[0]?.url));
+        }
+      })
       .finally(() => {
         if (!cancelled) setIsLoadingSimilar(false);
       });

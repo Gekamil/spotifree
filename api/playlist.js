@@ -7,6 +7,8 @@ import {
   resolveSoundCloudPlaylistById,
   searchSoundCloudPlaylistByName,
 } from './_lib/musicFallback.js';
+import { hydrateUnofficialRelease } from './_lib/unofficialCatalog.js';
+import { resolveCanonicalUnofficialId } from '../src/data/unofficialReleases.js';
 
 function stripHtml(text) {
   if (!text) return '';
@@ -180,6 +182,26 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
         }
       }
     } catch {}
+  }
+
+  // SoundCloud album click routed with optional alb- prefix
+  if (cleanId.startsWith('alb-sc-pl-')) {
+    const scResolved = await resolveSoundCloudPlaylistById(cleanId.slice('alb-'.length));
+    if (scResolved?.kind === 'playlist' && scResolved.playlist) {
+      const mapped = { ...scResolved.playlist, id: cleanId, type: 'album' };
+      MEMORY_PLAYLIST_CACHE.set(cleanId, mapped);
+      return mapped;
+    }
+  }
+
+  // Curated unofficial releases & mixtapes (e.g. alb-unrel-frank-ocean-nostalgia-ultra)
+  const canonicalUnrel = resolveCanonicalUnofficialId(cleanId);
+  if (canonicalUnrel) {
+    const hydrated = await hydrateUnofficialRelease(canonicalUnrel);
+    if (hydrated) {
+      MEMORY_PLAYLIST_CACHE.set(cleanId, hydrated);
+      return hydrated;
+    }
   }
 
   // Deezer album direct fast-path

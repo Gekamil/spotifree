@@ -5,6 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getWebPlayerAuth, searchSpotifyPublicPlaylists, toHDImage } from './_lib/extract-session.js';
+import {
+  getUnofficialDiscographyForArtist,
+  searchDynamicUnofficialAlbumsAndSets,
+} from './_lib/unofficialCatalog.js';
 
 const CANVAS_CACHE = new Map();
 const AUDIO_FEATURES_CACHE = new Map();
@@ -626,8 +630,27 @@ async function handleDiscover(req, res) {
       // The same single often comes twice (clean / explicit, remix pack…): one per title
       .filter((a, i, list) => list.findIndex((b) => dzNorm(b.title) === dzNorm(a.title)) === i)
       .slice(0, 4);
-    const freshTracks = await Promise.all(fresh.map((a) => dz(`/album/${a.id}/tracks?limit=6`).catch(() => ({ data: [] }))));
-    const discography = buildArtistDiscography(albums.data || [], artist.name);
+    const artistPic = artist.picture_xl || artist.picture_big || null;
+    const [freshTracks, unofficialDiscography, scArtistMixtapes] = await Promise.all([
+      Promise.all(fresh.map((a) => dz(`/album/${a.id}/tracks?limit=6`).catch(() => ({ data: [] })))),
+      getUnofficialDiscographyForArtist(artist.name, !isInvalidDzPic(artistPic) ? toHDImage(artistPic) : '').catch(() => []),
+      searchDynamicUnofficialAlbumsAndSets(`${artist.name} mixtape unreleased`, 4).catch(() => ({ albums: [], playlists: [] })),
+    ]);
+
+    const officialDiscography = buildArtistDiscography(albums.data || [], artist.name);
+    const seenDiscogTitles = new Set(officialDiscography.map((d) => dzNorm(d.name)));
+    const mergedDiscography = [...officialDiscography];
+    for (const u of unofficialDiscography) {
+      const uNorm = dzNorm(u.name);
+      if (!seenDiscogTitles.has(uNorm)) {
+        seenDiscogTitles.add(uNorm);
+        mergedDiscography.push(u);
+      }
+    }
+    const discography = mergedDiscography.sort((a, b) => {
+      if (a.isLatest !== b.isLatest) return a.isLatest ? -1 : 1;
+      return (b.fans || 0) - (a.fans || 0);
+    });
 
     const normArtistKey = dzNorm(artist.name);
     let mappedPlaylists = (Array.isArray(spPlaylists) ? spPlaylists : [])
@@ -663,7 +686,22 @@ async function handleDiscover(req, res) {
       } catch {}
     }
 
-    const artistPic = artist.picture_xl || artist.picture_big || null;
+    if (mappedPlaylists.length < 8 && Array.isArray(scArtistMixtapes?.playlists) && scArtistMixtapes.playlists.length > 0) {
+      const existingIds = new Set(mappedPlaylists.map((p) => p.id));
+      for (const p of scArtistMixtapes.playlists) {
+        if (!p?.id || existingIds.has(p.id)) continue;
+        existingIds.add(p.id);
+        mappedPlaylists.push({
+          id: p.id,
+          name: p.name,
+          image: p.images?.[0]?.url || null,
+          owner: p.owner?.display_name || 'SoundCloud',
+          description: p.description || '',
+        });
+        if (mappedPlaylists.length >= 10) break;
+      }
+    }
+
     const out = {
       artist: { id: artist.id, name: artist.name, picture: !isInvalidDzPic(artistPic) ? artistPic : null, fans: artist.nb_fan || 0 },
       top: (top.data || []).map((t) => dzTrack(t, artist.name)).filter(Boolean),

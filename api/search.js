@@ -10,6 +10,14 @@ import {
   resolveCatalogTrack,
   searchGeniusLyrics,
 } from './_lib/recognizeHelpers.js';
+import {
+  searchUnofficialCatalog,
+  normalizeUnofficialKey,
+} from '../src/data/unofficialReleases.js';
+import {
+  resolveUnofficialCover,
+  searchDynamicUnofficialAlbumsAndSets,
+} from './_lib/unofficialCatalog.js';
 
 const searchCache = new Map();
 
@@ -207,10 +215,16 @@ export default async function handler(req, res) {
         ).catch(() => [])
       : Promise.resolve([]);
 
-    const [results, lyricsMatchedTrack, geniusMatchedTracks] = await Promise.all([
+    const unofficialLocal = offset === 0 ? searchUnofficialCatalog(cleanQ) : { albums: [], playlists: [], tracks: [], matchedReleases: [] };
+    const scMixtapePromise = (isFast || offset > 0)
+      ? Promise.resolve({ albums: [], playlists: [] })
+      : searchDynamicUnofficialAlbumsAndSets(trackSearchQuery, 6);
+
+    const [results, lyricsMatchedTrack, geniusMatchedTracks, scMixtapesRes] = await Promise.all([
       Promise.all(fetchPromises),
       lyricsMatchPromise,
       geniusLyricsPromise,
+      scMixtapePromise,
     ]);
     const deezerTracksRes = results[0];
     const deezerArtistsRes = results[1];
@@ -574,6 +588,94 @@ export default async function handler(req, res) {
         if (!existingIds.has(scT.id)) {
           combinedTracks.push(scT);
           existingIds.add(scT.id);
+        }
+      }
+    }
+
+    // Merge Curated Unofficial Releases (mixtapes, unreleased albums, bootlegs) + Dynamic SoundCloud Albums/Sets
+    if (offset === 0) {
+      const artistFallbackCover = artists[0]?.images?.[0]?.url || '';
+      if (unofficialLocal.matchedReleases.length > 0 && !isFast) {
+        await Promise.all(
+          unofficialLocal.matchedReleases.slice(0, 4).map((rel) =>
+            resolveUnofficialCover(rel, artistFallbackCover).catch(() => artistFallbackCover)
+          )
+        );
+      }
+
+      const seenAlbumKeys = new Set(
+        albums.map((a) => normalizeUnofficialKey(`${a.name || ''} ${a.artists?.[0]?.name || ''}`))
+      );
+
+      // Build refreshed unofficial album/playlist entries with resolved covers
+      const curatedAlbums = [];
+      const curatedPlaylists = [];
+      for (const rel of unofficialLocal.matchedReleases) {
+        const cov = rel._resolvedCover || artistFallbackCover;
+        const imgs = cov ? [{ url: cov }] : [];
+        const key = normalizeUnofficialKey(`${rel.name} ${rel.artist}`);
+        if (!seenAlbumKeys.has(key)) {
+          seenAlbumKeys.add(key);
+          curatedAlbums.push({
+            id: rel.id,
+            name: rel.name,
+            artists: [{ id: `art-${normalizeUnofficialKey(rel.artist).replace(/\s+/g, '-')}`, name: rel.artist }],
+            images: imgs,
+            release_date: rel.releaseDate,
+            record_type: rel.recordType || 'album',
+            type: 'album',
+            isUnofficial: true,
+          });
+        }
+        if (!seenPlaylistIds.has(rel.id)) {
+          seenPlaylistIds.add(rel.id);
+          curatedPlaylists.push({
+            id: rel.id,
+            name: `${rel.name} (${rel.year})`,
+            description: `Mixtape / Inédito • ${rel.artist}`,
+            images: imgs,
+            owner: { display_name: rel.artist, id: 'spotifree-archive' },
+            tracks: { total: rel.tracks.length, items: [] },
+            isUnofficial: true,
+          });
+        }
+      }
+
+      // Put strong curated unofficial album matches right alongside official albums
+      if (curatedAlbums.length > 0) {
+        albums.unshift(...curatedAlbums);
+      }
+      if (curatedPlaylists.length > 0) {
+        playlists.unshift(...curatedPlaylists);
+      }
+
+      // Also merge matching curated unofficial tracks into combinedTracks so searching
+      // "american wedding" or "frank ocean nostalgia" returns the exact track directly!
+      for (const ut of [...unofficialLocal.tracks].reverse()) {
+        const rel = unofficialLocal.matchedReleases.find((r) => ut.id.startsWith(`${r.id}-tr-`));
+        const cov = rel?._resolvedCover || artistFallbackCover;
+        if (cov && (!ut.album?.images || ut.album.images.length === 0)) {
+          ut.album.images = [{ url: cov }];
+        }
+        const tKey = `${(ut.name || '').toLowerCase()} ${(ut.artists?.[0]?.name || '').toLowerCase()}`.replace(/[^a-z0-9]/g, '');
+        if (!seenTitles.has(tKey)) {
+          seenTitles.add(tKey);
+          combinedTracks.unshift(ut);
+        }
+      }
+
+      // Also surface live SoundCloud Mixtape/Bootleg sets in Albums & Playlists (for any artist)
+      for (const scAlb of scMixtapesRes?.albums || []) {
+        const key = normalizeUnofficialKey(`${scAlb.name} ${scAlb.artists?.[0]?.name || ''}`);
+        if (!seenAlbumKeys.has(key) && albums.length < 14) {
+          seenAlbumKeys.add(key);
+          albums.push({ ...scAlb, type: 'album' });
+        }
+      }
+      for (const scPl of scMixtapesRes?.playlists || []) {
+        if (scPl?.id && !seenPlaylistIds.has(scPl.id)) {
+          seenPlaylistIds.add(scPl.id);
+          playlists.push(scPl);
         }
       }
     }
