@@ -387,6 +387,7 @@ interface PlayerState {
   removeTrackFromPlaylistQueue: (track: Track) => void;
   addToQueue: (tracks: Track | Track[]) => void;
   setQueue: (tracks: Track[]) => void;
+  syncContextQueue: (tracks: Track[], contextId?: string, contextName?: string) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
 }
 
@@ -504,6 +505,52 @@ const store = create<PlayerState>((set, get) => ({
     if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
   },
 
+  syncContextQueue: (tracks: Track[], contextId?: string, contextName?: string) => {
+    const state = get();
+    const curr = state.currentTrack;
+    const isExcludedTrack = (t?: Track | null) => Boolean(t && (isNotInterested(t) || isTrackDisliked(t)));
+    const cleanOriginal = deduplicateTracks(
+      tracks
+        .filter((t: any) => t && t.id && !isSmartOrInjectedTrack(t))
+        .filter((t) => !isExcludedTrack(t) || (curr && matchTrackId(t.id, curr.id)))
+    ).map(hydrateTrackCoverSync);
+    if (cleanOriginal.length === 0) return;
+
+    const effectiveShuffleMode: 'off' | 'all' | 'smart' =
+      state.shuffleMode === 'smart' || state.shuffleMode === 'all'
+        ? state.shuffleMode
+        : state.isShuffle
+        ? 'all'
+        : 'off';
+    const isShuffleActive = effectiveShuffleMode !== 'off';
+
+    let nextQueue: Track[];
+    if (isShuffleActive) {
+      const others = shuffleTracks(
+        cleanOriginal.filter((t) => !curr || !matchTrackId(t.id, curr.id)),
+        lastPlayedAt
+      );
+      const currInList = curr ? cleanOriginal.find((t) => matchTrackId(t.id, curr.id)) || curr : null;
+      nextQueue = currInList ? [currInList, ...others] : others;
+    } else {
+      nextQueue = cleanOriginal;
+    }
+
+    set({
+      queue: nextQueue,
+      originalQueue: cleanOriginal,
+      shuffleMode: effectiveShuffleMode,
+      isShuffle: isShuffleActive,
+      ...(contextId !== undefined ? { currentContextId: contextId } : {}),
+      ...(contextName !== undefined ? { currentContextName: contextName } : {}),
+    });
+
+    if (effectiveShuffleMode === 'smart') {
+      get().populateSmartShuffleRecommendations(cleanOriginal);
+    }
+    if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
+  },
+
   reorderQueue: (fromIndex: number, toIndex: number) => {
     const current = [...get().queue];
     if (
@@ -551,14 +598,18 @@ const store = create<PlayerState>((set, get) => ({
       : (newQueue || state.queue)
     ).filter((t: any) => !isSmartOrInjectedTrack(t));
 
+    const isShuffleActive = state.isShuffle || state.shuffleMode !== 'off';
     const isExcludedTrack = (t?: Track | null) => Boolean(t && (isNotInterested(t) || isTrackDisliked(t)));
     const rawOriginal = deduplicateTracks(baseSource)
       .filter((t) => !isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
       .map(hydrateTrackCoverSync);
     let activeQueue: Track[];
     if (newQueue) {
-      if (state.isShuffle) {
-        const others = shuffleTracks(rawOriginal.filter((t) => t.id !== hydratedTrack.id), lastPlayedAt);
+      if (isShuffleActive) {
+        const others = shuffleTracks(
+          rawOriginal.filter((t) => !matchTrackId(t.id, hydratedTrack.id)),
+          lastPlayedAt
+        );
         activeQueue = [hydratedTrack, ...others];
       } else {
         const filteredClickQueue = isClickFromActiveQueue
@@ -592,9 +643,13 @@ const store = create<PlayerState>((set, get) => ({
         set({
           queue: activeQueue,
           originalQueue: rawOriginal,
+          isShuffle: isShuffleActive,
           currentContextId: contextId !== undefined ? contextId : state.currentContextId,
           currentContextName: contextName !== undefined ? contextName : state.currentContextName,
         });
+        if (state.shuffleMode === 'smart' && !activeQueue.some((t) => isSmartOrInjectedTrack(t))) {
+          get().populateSmartShuffleRecommendations(activeQueue);
+        }
       }
       return;
     }
@@ -616,18 +671,18 @@ const store = create<PlayerState>((set, get) => ({
       });
     } catch {}
 
-    const updatedShuffle = state.isShuffle
-      ? [...state.playedInShuffle.filter((id) => id !== hydratedTrack.id), hydratedTrack.id]
+    const updatedShuffle = isShuffleActive
+      ? [...state.playedInShuffle.filter((id) => !matchTrackId(id, hydratedTrack.id)), hydratedTrack.id]
       : [];
 
     let nextPreselectedId: string | null = null;
-    if (state.isShuffle && activeQueue.length > 1) {
-      const unplayed = activeQueue.filter((t) => !updatedShuffle.includes(t.id));
+    if (isShuffleActive && activeQueue.length > 1) {
+      const unplayed = activeQueue.filter((t) => !updatedShuffle.some((id) => matchTrackId(id, t.id)));
       if (unplayed.length > 0) {
         const rnd = Math.floor(Math.random() * unplayed.length);
         nextPreselectedId = unplayed[rnd].id;
       } else {
-        const candidates = activeQueue.filter((t) => t.id !== hydratedTrack.id);
+        const candidates = activeQueue.filter((t) => !matchTrackId(t.id, hydratedTrack.id));
         if (candidates.length > 0) {
           const rnd = Math.floor(Math.random() * candidates.length);
           nextPreselectedId = candidates[rnd].id;
@@ -646,6 +701,7 @@ const store = create<PlayerState>((set, get) => ({
       currentContextId: resolvedContextId,
       currentContextName: contextName !== undefined ? contextName : (state.currentContextName || hydratedTrack.album?.name || null),
       isPlaying: true,
+      isShuffle: isShuffleActive,
       progressMs: 0,
       durationMs: hydratedTrack.duration_ms,
       queue: activeQueue,
@@ -1457,12 +1513,38 @@ const store = create<PlayerState>((set, get) => ({
 
   toggleShuffle: () => {
     const state = get();
-    const nextShuffle = state.shuffleMode === 'off' ? 'all' : state.shuffleMode === 'all' ? 'smart' : 'off';
+    const currentMode = state.shuffleMode !== 'off' ? state.shuffleMode : state.isShuffle ? 'all' : 'off';
+    const nextShuffle = currentMode === 'off' ? 'all' : currentMode === 'all' ? 'smart' : 'off';
     get().setShuffleMode(nextShuffle);
   },
 
   setShuffleMode: (mode: 'off' | 'all' | 'smart') => {
     const state = get();
+
+    // Recover full context tracks if originalQueue/queue was slimmed to <= 1 song (e.g. session sync or cloud cap)
+    const recoverContextTracks = (existing: Track[]): Track[] => {
+      if (existing.length > 1 || !state.currentContextId) return existing;
+      try {
+        const dataState = useSpotifyDataStore.getState();
+        const rawCtx = state.currentContextId;
+        const cleanCtx = rawCtx.replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+        const cached = dataState.playlistDetailsCache[rawCtx] || dataState.playlistDetailsCache[cleanCtx];
+        const storePl = dataState.playlists.find((p) => {
+          const pid = String(p?.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+          return p?.id === rawCtx || pid === cleanCtx;
+        });
+        const found = (cached?.tracks?.items?.length || 0) >= (storePl?.tracks?.items?.length || 0) ? cached : storePl;
+        const items = found?.tracks?.items;
+        if (Array.isArray(items) && items.length > existing.length) {
+          return deduplicateTracks(
+            items
+              .filter((t: any) => t && t.id && !isSmartOrInjectedTrack(t))
+              .filter((t: any) => (!isNotInterested(t) && !isTrackDisliked(t)) || (state.currentTrack && matchTrackId(t.id, state.currentTrack.id)))
+          ).map(hydrateTrackCoverSync);
+        }
+      } catch {}
+      return existing;
+    };
 
     // Mutual exclusivity: Activating shuffle automatically deactivates DJ mode
     if (mode !== 'off' && typeof window !== 'undefined') {
@@ -1480,7 +1562,7 @@ const store = create<PlayerState>((set, get) => ({
 
     if (mode === 'off') {
       const source = state.originalQueue.length > 0 ? state.originalQueue : state.queue;
-      const cleanQueue = deduplicateTracks(source.filter((t: any) => !isSmartOrInjectedTrack(t)));
+      const cleanQueue = recoverContextTracks(deduplicateTracks(source.filter((t: any) => !isSmartOrInjectedTrack(t))));
       set({
         shuffleMode: 'off',
         isShuffle: false,
@@ -1495,10 +1577,10 @@ const store = create<PlayerState>((set, get) => ({
 
     if (mode === 'all') {
       const source = state.originalQueue.length > 0 ? state.originalQueue : state.queue;
-      const baseTracks = deduplicateTracks(source.filter((t: any) => !isSmartOrInjectedTrack(t)));
+      const baseTracks = recoverContextTracks(deduplicateTracks(source.filter((t: any) => !isSmartOrInjectedTrack(t))));
       const curr = state.currentTrack;
       // Order from Settings › Ajustes avanzados (balanced by artist, recent songs at the end)
-      const others = shuffleTracks(baseTracks.filter((t) => t.id !== curr?.id), lastPlayedAt);
+      const others = shuffleTracks(baseTracks.filter((t) => !curr || !matchTrackId(t.id, curr.id)), lastPlayedAt);
       const shuffledQueue = curr ? [curr, ...others] : others;
       set({
         shuffleMode: 'all',
@@ -1507,16 +1589,16 @@ const store = create<PlayerState>((set, get) => ({
         playedInShuffle: curr ? [curr.id] : [],
         preselectedNextTrackId: others[0]?.id || null,
         queue: shuffledQueue,
-        originalQueue: state.originalQueue.length > 0 ? state.originalQueue : baseTracks,
+        originalQueue: state.originalQueue.length > 1 ? state.originalQueue : baseTracks,
       });
       return;
     }
 
     if (mode === 'smart') {
       const source = state.originalQueue.length > 0 ? state.originalQueue : state.queue;
-      const baseTracks = deduplicateTracks(source.filter((t: any) => !isSmartOrInjectedTrack(t)));
+      const baseTracks = recoverContextTracks(deduplicateTracks(source.filter((t: any) => !isSmartOrInjectedTrack(t))));
       const curr = state.currentTrack;
-      const others = shuffleTracks(baseTracks.filter((t) => t.id !== curr?.id), lastPlayedAt);
+      const others = shuffleTracks(baseTracks.filter((t) => !curr || !matchTrackId(t.id, curr.id)), lastPlayedAt);
       const shuffledQueue = curr ? [curr, ...others] : others;
       set({
         shuffleMode: 'smart',
@@ -1525,7 +1607,7 @@ const store = create<PlayerState>((set, get) => ({
         playedInShuffle: curr ? [curr.id] : [],
         preselectedNextTrackId: others[0]?.id || null,
         queue: shuffledQueue,
-        originalQueue: state.originalQueue.length > 0 ? state.originalQueue : baseTracks,
+        originalQueue: state.originalQueue.length > 1 ? state.originalQueue : baseTracks,
       });
       get().populateSmartShuffleRecommendations(shuffledQueue);
       return;

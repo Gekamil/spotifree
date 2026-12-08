@@ -945,6 +945,19 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             const updatedActive = buildPreservedSyncPlaylist(playlist, data, merged, isImportedSpotify);
             setTracks(merged);
             setActivePlaylist(updatedActive);
+            try {
+              const pState = usePlayerStore.getState();
+              const cleanCtxId = (pState.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+              const isPlayingThisCtx = cleanCtxId === cleanId || (pState.currentTrack as any)?.playlistId === playlist.id;
+              if (isPlayingThisCtx && merged.length > pState.originalQueue.length) {
+                const playableMerged = merged
+                  .filter((t) => !isNotInterested(t) && !isTrackDisliked(t))
+                  .map((t) => ({ ...t, playlistId: playlist.id }));
+                if (playableMerged.length > 0) {
+                  pState.syncContextQueue(playableMerged, playlist.id, updatedActive.name || playlist.name);
+                }
+              }
+            } catch {}
             if (typeof window !== 'undefined') {
               try {
                 window.localStorage.setItem(`spotifree_playlist_tracks_${cleanId}`, JSON.stringify(merged));
@@ -1150,47 +1163,61 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   const canManageThisPlaylist = !isArtist && !isAlbum && !isFolder && (isLikedPlaylist || isSavedInLibrary || isOwnPlaylist || Boolean((playlist as any).is_custom));
 
   const handleTrackClick = (track: Track) => {
+    const playableTracks = displayTracks
+      .filter((t) => !isNotInterested(t) && !isTrackDisliked(t))
+      .map((t) => ({ ...t, playlistId: playlist.id }));
     if (currentTrack?.id === track.id || matchTrackId(currentTrack?.id, track.id)) {
+      const pState = usePlayerStore.getState();
+      const cleanCtxId = (pState.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+      if (playableTracks.length > 1 && (pState.queue.length <= 1 || (cleanCtxId && cleanCtxId !== cleanId))) {
+        pState.syncContextQueue(playableTracks, playlist.id, activePlaylist.name || playlist.name);
+      }
       togglePlay();
     } else {
       if (isNotInterested(track) || isTrackDisliked(track)) {
         showGlobalToast('Canción marcada como No me gusta (puedes reactivarla desde su icono o menú)');
         return;
       }
-      const playableTracks = displayTracks.filter((t) => !isNotInterested(t) && !isTrackDisliked(t));
+      const clickedTrack = { ...track, playlistId: playlist.id };
       // Pass clean un-shuffled playlist tracks as context so originalQueue is preserved for toggling shuffle off
-      playTrack({ ...track, playlistId: playlist.id }, playableTracks, playlist.id, playlist.name);
+      playTrack(clickedTrack, playableTracks.length > 0 ? playableTracks : [clickedTrack], playlist.id, activePlaylist.name || playlist.name);
     }
   };
 
   const handlePlayAll = () => {
     if (displayTracks.length === 0) return;
-    const playableTracks = displayTracks.filter((t) => !isNotInterested(t) && !isTrackDisliked(t));
+    const playableTracks = displayTracks
+      .filter((t) => !isNotInterested(t) && !isTrackDisliked(t))
+      .map((t) => ({ ...t, playlistId: playlist.id }));
     if (playableTracks.length === 0) {
       showGlobalToast('Todas las canciones de esta lista están marcadas como No me gusta');
       return;
     }
+    const pState = usePlayerStore.getState();
+    const cleanCtxId = (pState.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+    const sameOrMissingContext = !cleanCtxId || cleanCtxId === cleanId;
+    const queueHasPlaylist = playableTracks.length <= 1 || pState.queue.length > 1;
     const currentMatchesPlaylist = Boolean(
       currentTrack && playableTracks.some((t) => t.id === currentTrack.id || matchTrackId(t.id, currentTrack.id))
     );
 
     // 1. If this playlist is currently active (playing or paused), simply toggle play/pause!
     // This resumes smoothly without restarting to 0, skipping, or causing silence.
-    if (currentMatchesPlaylist) {
+    if (currentMatchesPlaylist && sameOrMissingContext) {
+      if (!queueHasPlaylist) {
+        pState.syncContextQueue(playableTracks, playlist.id, activePlaylist.name || playlist.name);
+      }
       togglePlay();
       return;
     }
 
     // 2. Starting fresh playback on this playlist
-    const isShuffleActive = shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
+    const isShuffleActive = shuffleMode !== 'off' || pState.isShuffle;
     const startTrack = isShuffleActive && playableTracks.length > 1
       ? playableTracks[Math.floor(Math.random() * playableTracks.length)]
       : playableTracks[0];
 
-    playTrack(startTrack, playableTracks, playlist.id, playlist.name);
-    if (shuffleMode === 'smart') {
-      usePlayerStore.getState().populateSmartShuffleRecommendations(playableTracks);
-    }
+    playTrack(startTrack, playableTracks, playlist.id, activePlaylist.name || playlist.name);
   };
 
   const [rotatingTrackIndex, setRotatingTrackIndex] = useState(0);

@@ -14,7 +14,7 @@ import {
   SpotifyBadgeIcon,
 } from '../icons/SpotifyNativeIcons';
 import { ClockIcon } from '../icons/SpotifyIcons';
-import { usePlayerStore, matchTrackId, findTrackIndexInQueue, isSmartOrInjectedTrack } from '../../store/usePlayerStore';
+import { usePlayerStore, matchTrackId, isSmartOrInjectedTrack } from '../../store/usePlayerStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useUIStore } from '../../store/useUIStore';
 import { showGlobalToast } from '../../utils/globalToast';
@@ -1470,6 +1470,20 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             setDynamicTracks(hydrated);
             setDynamicPlaylist(updated);
             try {
+              const pState = usePlayerStore.getState();
+              const cleanPlId = (playlist.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+              const cleanCtxId = (pState.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+              const isPlayingThisCtx = cleanCtxId === cleanPlId || (pState.currentTrack as any)?.playlistId === playlist.id;
+              if (isPlayingThisCtx && hydrated.length > pState.originalQueue.length) {
+                const playableHydrated = hydrated
+                  .filter((t) => !isTrackIgnoredOrDisliked(t))
+                  .map((t) => ({ ...t, playlistId: playlist.id }));
+                if (playableHydrated.length > 0) {
+                  pState.syncContextQueue(playableHydrated, playlist.id, updated.name || playlist.name);
+                }
+              }
+            } catch {}
+            try {
               // Always cache playlist details so tracks, cover art, and color remain available for instant viewing and playback
               useSpotifyDataStore.getState().cachePlaylistDetails(updated);
 
@@ -1841,48 +1855,52 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       showGlobalToast('La lista no tiene canciones disponibles');
       return;
     }
-    const currentMatchesPlaylist = Boolean(
-      currentTrack && tracksWithPlaylistId.some((t) => t.id === currentTrack.id || matchTrackId(t.id, currentTrack.id))
-    );
-    if (currentMatchesPlaylist) {
-      togglePlay();
-      return;
-    }
     const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
     if (playableTracks.length === 0) {
       showGlobalToast('Todas las canciones de esta lista están marcadas como No me gusta');
       return;
     }
-    const isShuffleActive = shuffleMode !== 'off' || usePlayerStore.getState().isShuffle;
-    let startTrack: Track;
-    if (isShuffleActive && playableTracks.length > 1) {
-      const rndIdx = Math.floor(Math.random() * playableTracks.length);
-      startTrack = playableTracks[rndIdx];
-    } else {
-      startTrack = playableTracks[0];
+    const pState = usePlayerStore.getState();
+    const cleanPlId = (playlist.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+    const cleanCtxId = (pState.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+    const sameOrMissingContext = !cleanCtxId || cleanCtxId === cleanPlId;
+    const queueHasPlaylist = playableTracks.length <= 1 || pState.queue.length > 1;
+    const currentMatchesPlaylist = Boolean(
+      currentTrack && playableTracks.some((t) => t.id === currentTrack.id || matchTrackId(t.id, currentTrack.id))
+    );
+    if (currentMatchesPlaylist && sameOrMissingContext) {
+      if (!queueHasPlaylist) {
+        pState.syncContextQueue(playableTracks, playlist.id, dynamicPlaylist.name || playlist.name);
+      }
+      togglePlay();
+      return;
     }
+    const isShuffleActive = shuffleMode !== 'off' || pState.isShuffle;
+    const startTrack = isShuffleActive && playableTracks.length > 1
+      ? playableTracks[Math.floor(Math.random() * playableTracks.length)]
+      : playableTracks[0];
     // Pass clean un-shuffled playlist tracks as context so originalQueue is preserved for toggling shuffle off
-    playTrack(startTrack, playableTracks, playlist.id);
-    if (shuffleMode === 'smart') {
-      usePlayerStore.getState().populateSmartShuffleRecommendations(playableTracks);
-    }
+    playTrack(startTrack, playableTracks, playlist.id, dynamicPlaylist.name || playlist.name);
   };
 
   const handleTrackClick = (track: Track) => {
+    const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
     if (currentTrack?.id === track.id || matchTrackId(currentTrack?.id, track.id)) {
+      const pState = usePlayerStore.getState();
+      const cleanPlId = (playlist.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+      const cleanCtxId = (pState.currentContextId || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
+      if (playableTracks.length > 1 && (pState.queue.length <= 1 || (cleanCtxId && cleanCtxId !== cleanPlId))) {
+        pState.syncContextQueue(playableTracks, playlist.id, dynamicPlaylist.name || playlist.name);
+      }
       togglePlay();
     } else {
       if (isTrackIgnoredOrDisliked(track)) {
         showGlobalToast('Canción marcada como No me gusta (puedes reactivarla con su icono)');
         return;
       }
-      const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
       const clickedTrack = { ...track, playlistId: playlist.id };
-      const clickedIndex = findTrackIndexInQueue(playableTracks, track);
-      const sequentialQueue = clickedIndex >= 0
-        ? [...playableTracks.slice(clickedIndex), ...playableTracks.slice(0, clickedIndex)]
-        : playableTracks;
-      playTrack(clickedTrack, sequentialQueue, playlist.id);
+      // Pass clean un-shuffled playlist tracks so originalQueue order is preserved and end-of-playlist is respected
+      playTrack(clickedTrack, playableTracks.length > 0 ? playableTracks : [clickedTrack], playlist.id, dynamicPlaylist.name || playlist.name);
     }
   };
 

@@ -1118,13 +1118,28 @@ export const MobileLayout: React.FC = () => {
                         onOpen={() => handleSelectPlaylistById(card.id, card.title, card.image)}
                         onMoreOptions={(pl) => setPlaylistMenuTarget(pl)}
                         onPlay={(featuredTrack, cardTracks) => {
-                          if (isCardPlaying) {
-                            usePlayerStore.getState().togglePlay();
+                          const pStore = usePlayerStore.getState();
+                          if (isCardPlaying && pStore.queue.length > 1) {
+                            pStore.togglePlay();
                             return;
                           }
-                          if (featuredTrack && cardTracks && cardTracks.length > 0) {
-                            const queueWithContext = cardTracks.map((t) => ({ ...t, playlistId: card.id }));
-                            usePlayerStore.getState().playTrack({ ...featuredTrack, playlistId: card.id }, queueWithContext, card.id);
+                          const dataStore = useSpotifyDataStore.getState();
+                          const fullCached =
+                            dataStore.playlistDetailsCache[card.id] ||
+                            useSpotifreeMixes.getState().mixes.find((m) => m.id === card.id) ||
+                            dataStore.playlists.find((p) => p.id === card.id);
+                          const fullItems = fullCached?.tracks?.items && fullCached.tracks.items.length > (cardTracks?.length || 0)
+                            ? fullCached.tracks.items
+                            : cardTracks;
+                          if (fullItems && fullItems.length > 0) {
+                            const queueWithContext = fullItems.map((t) => ({ ...t, playlistId: card.id }));
+                            const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
+                            const chosenStart = isShuffleActive && queueWithContext.length > 1
+                              ? queueWithContext[Math.floor(Math.random() * queueWithContext.length)]
+                              : featuredTrack
+                              ? { ...featuredTrack, playlistId: card.id }
+                              : queueWithContext[0];
+                            pStore.playTrack(chosenStart, queueWithContext, card.id, card.title);
                             return;
                           }
                           handleSelectPlaylistById(card.id, card.title, card.image);

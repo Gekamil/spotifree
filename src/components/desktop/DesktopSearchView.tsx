@@ -444,12 +444,24 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
   };
 
   const handleQuickPlayCollection = async (id: string, name?: string, cover?: string, ownerName?: string) => {
+    const pStore = usePlayerStore.getState();
+    const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
+    const pickStartAndPlay = (rawItems: any[], contextName?: string) => {
+      const items = rawItems.map((t: any) => ({ ...t, playlistId: id }));
+      if (items.length === 0) return false;
+      const start = isShuffleActive && items.length > 1
+        ? items[Math.floor(Math.random() * items.length)]
+        : items[0];
+      playTrack(start, items, id, contextName || name);
+      return true;
+    };
+
     const store = useSpotifyDataStore.getState();
     const cached = store.playlistDetailsCache[id] || store.playlists.find((p) => p.id === id);
-    if (cached?.tracks?.items && cached.tracks.items.length > 0) {
-      const items = cached.tracks.items.map((t: any) => ({ ...t, playlistId: id }));
-      playTrack(items[0], items, id);
-      return;
+    const cachedLen = cached?.tracks?.items?.length || 0;
+    const cachedTotal = cached?.tracks?.total || 0;
+    if (cached && cachedLen > 0 && (cachedLen > 1 || cachedTotal <= 1)) {
+      if (pickStartAndPlay(cached.tracks?.items || [], cached.name)) return;
     }
     try {
       const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
@@ -468,9 +480,9 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
             name: data.name || name || 'Playlist',
             images: cover ? [{ url: cover }] : data.images || [],
             owner: data.owner || { display_name: ownerName || 'Spotify', id: 'spotify' },
-            tracks: { total: items.length, items },
+            tracks: { total: Math.max(data.tracks?.total || 0, items.length), items },
           });
-          playTrack(items[0], items, id);
+          pickStartAndPlay(items, data.name || name);
           return;
         }
       }

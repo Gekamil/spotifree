@@ -345,7 +345,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
         (currentTrack as any)?.playlistId === card.id ||
         currentTrack?.id === card.id);
 
-    if (isPlayingThisCard) {
+    if (isPlayingThisCard && pStore.queue.length > 1) {
       togglePlay();
       return;
     }
@@ -367,18 +367,25 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
       return true;
     };
 
+    const hasUsablePlaylistItems = (pl?: { tracks?: { items?: any[]; total?: number } } | null) => {
+      const len = pl?.tracks?.items?.length || 0;
+      if (len === 0) return false;
+      const declaredTotal = pl?.tracks?.total || 0;
+      return len > 1 || declaredTotal <= 1;
+    };
+
     const cached = useSpotifyDataStore.getState().playlistDetailsCache[card.id];
-    if (cached?.tracks?.items?.length && playResolvedItems(cached.tracks.items, cached.name)) {
+    if (hasUsablePlaylistItems(cached) && playResolvedItems(cached?.tracks?.items || [], cached?.name)) {
       return;
     }
 
     const sfMixMatch = useSpotifreeMixes.getState().mixes.find((m) => m.id === card.id);
-    if (sfMixMatch?.tracks?.items?.length && playResolvedItems(sfMixMatch.tracks.items, sfMixMatch.name)) {
+    if (hasUsablePlaylistItems(sfMixMatch) && playResolvedItems(sfMixMatch?.tracks?.items || [], sfMixMatch?.name)) {
       return;
     }
 
     const cardPlaylist = playlists.find((p) => p.id === card.id);
-    if (cardPlaylist?.tracks?.items?.length && playResolvedItems(cardPlaylist.tracks.items, cardPlaylist.name)) {
+    if (hasUsablePlaylistItems(cardPlaylist) && playResolvedItems(cardPlaylist?.tracks?.items || [], cardPlaylist?.name)) {
       return;
     }
 
@@ -847,19 +854,31 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
                     playing={isCardPlaying}
                     onOpen={() => onSelectPlaylistById(card.id)}
                     onPlay={(featuredTrack, cardTracks) => {
-                      if (isCardPlaying) {
+                      if (isCardPlaying && usePlayerStore.getState().queue.length > 1) {
                         togglePlay();
                         return;
                       }
-                      if (featuredTrack && cardTracks && cardTracks.length > 0) {
-                        const queueWithContext = cardTracks
+                      const dataStore = useSpotifyDataStore.getState();
+                      const fullCached =
+                        dataStore.playlistDetailsCache[card.id] ||
+                        useSpotifreeMixes.getState().mixes.find((m) => m.id === card.id) ||
+                        playlists.find((p) => p.id === card.id);
+                      const fullItems = fullCached?.tracks?.items && fullCached.tracks.items.length > (cardTracks?.length || 0)
+                        ? fullCached.tracks.items
+                        : cardTracks;
+                      if (fullItems && fullItems.length > 0) {
+                        const queueWithContext = fullItems
                           .filter((t) => !isTrackIgnoredOrDisliked(t))
                           .map((t) => ({ ...t, playlistId: card.id }));
-                        const effectiveFeatured = isTrackIgnoredOrDisliked(featuredTrack) && queueWithContext.length > 0
-                          ? queueWithContext[0]
-                          : featuredTrack;
-                        const target = { ...effectiveFeatured, playlistId: card.id };
-                        playTrack(target, queueWithContext.length > 0 ? queueWithContext : [target], card.id);
+                        const effectiveItems = queueWithContext.length > 0 ? queueWithContext : fullItems.map((t) => ({ ...t, playlistId: card.id }));
+                        const pStore = usePlayerStore.getState();
+                        const isShuffleActive = pStore.isShuffle || pStore.shuffleMode !== 'off';
+                        const chosenStart = isShuffleActive && effectiveItems.length > 1
+                          ? effectiveItems[Math.floor(Math.random() * effectiveItems.length)]
+                          : (featuredTrack && !isTrackIgnoredOrDisliked(featuredTrack)
+                              ? { ...featuredTrack, playlistId: card.id }
+                              : effectiveItems[0]);
+                        playTrack(chosenStart, effectiveItems, card.id, card.title);
                         return;
                       }
                       handleQuickPlay(undefined, { id: card.id, name: card.title, image: card.image });

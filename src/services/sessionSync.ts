@@ -152,9 +152,13 @@ export async function syncChromeSession(): Promise<boolean> {
   // 4. Synchronize playback only if Spotifree player is not currently active
   const localPlayer = usePlayerStore.getState();
   if (session.playback?.item && !localPlayer.isPlaying && !localPlayer.currentTrack) {
+    const syncQueue = localPlayer.queue.length > 0 ? localPlayer.queue : [session.playback.item];
+    const syncOrig = localPlayer.originalQueue.length > 0 ? localPlayer.originalQueue : syncQueue;
     usePlayerStore.setState({
       currentTrack: session.playback.item,
       isPlaying: session.playback.isPlaying,
+      queue: syncQueue,
+      originalQueue: syncOrig,
     });
   }
 

@@ -1,0 +1,234 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire, registerHooks } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const require = createRequire(import.meta.url);
+const ts = require(path.join(ROOT, 'node_modules/typescript/lib/typescript.js'));
+
+function setupBrowserGlobals() {
+  const lsData = {};
+  if (!globalThis.window) {
+    globalThis.window = {
+      location: { origin: 'http://localhost:3000', pathname: '/', search: '', hash: '' },
+      localStorage: {
+        getItem: (k) => (k in lsData ? lsData[k] : null),
+        setItem: (k, v) => { lsData[k] = String(v); },
+        removeItem: (k) => { delete lsData[k]; },
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+      CustomEvent: class CustomEvent { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
+      matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+    };
+  }
+  if (!globalThis.localStorage) globalThis.localStorage = globalThis.window.localStorage;
+  try {
+    if (!globalThis.navigator) {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { mediaSession: null, userAgent: 'node' },
+        configurable: true,
+      });
+    }
+  } catch {}
+  if (!globalThis.document) {
+    globalThis.document = { visibilityState: 'visible', addEventListener: () => {} };
+  }
+}
+
+let tsHooksRegistered = false;
+function ensureTsHooks() {
+  if (tsHooksRegistered) return;
+  tsHooksRegistered = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith('./') || specifier.startsWith('../')) {
+        const parentPath = context.parentURL ? fileURLToPath(context.parentURL) : path.join(ROOT, 'index.js');
+        const dir = path.dirname(parentPath);
+        for (const ext of ['', '.ts', '.tsx', '.js', '.mjs']) {
+          const candidate = path.resolve(dir, specifier + ext);
+          if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            return { url: pathToFileURL(candidate).href, shortCircuit: true };
+          }
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url.endsWith('.ts') || url.endsWith('.tsx')) {
+        const filePath = fileURLToPath(url);
+        const source = fs.readFileSync(filePath, 'utf8');
+        const transpiled = ts.transpileModule(source, {
+          fileName: filePath,
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+          },
+        });
+        return { format: 'module', source: transpiled.outputText, shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
+
+const makeTracks = (n, playlistId = 'pl-test-1') =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `trk-${i + 1}`,
+    name: `Track ${i + 1}`,
+    duration_ms: 190000,
+    artists: [{ id: `art-${(i % 4) + 1}`, name: `Artist ${(i % 4) + 1}` }],
+    album: { id: `alb-${i + 1}`, name: `Album ${i + 1}`, images: [{ url: 'https://example.com/cover.jpg' }] },
+    playlistId,
+  }));
+
+describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progression', async () => {
+  setupBrowserGlobals();
+  ensureTsHooks();
+
+  const { usePlayerStore } = await import(pathToFileURL(path.join(ROOT, 'src/store/usePlayerStore.ts')).href);
+  const { useSpotifyDataStore } = await import(pathToFileURL(path.join(ROOT, 'src/store/useSpotifyDataStore.ts')).href);
+
+  function resetPlayer(mode = 'off') {
+    usePlayerStore.setState({
+      currentTrack: null,
+      currentContextId: null,
+      currentContextName: null,
+      isPlaying: false,
+      progressMs: 0,
+      durationMs: 0,
+      queue: [],
+      originalQueue: [],
+      history: [],
+      playedInShuffle: [],
+      preselectedNextTrackId: null,
+      shuffleMode: mode,
+      isShuffle: mode !== 'off',
+      repeatMode: 'off',
+    });
+    usePlayerStore.isSkippingLock = false;
+  }
+
+  it('plays full playlist sequentially when starting from first track and stops cleanly at end', () => {
+    const tracks = makeTracks(5, 'pl-seq');
+    resetPlayer('off');
+    usePlayerStore.getState().playTrack(tracks[0], tracks, 'pl-seq', 'Sequential PL');
+
+    const visited = [usePlayerStore.getState().currentTrack?.id];
+    for (let i = 0; i < 4; i++) {
+      usePlayerStore.isSkippingLock = false;
+      usePlayerStore.getState().nextTrack();
+      visited.push(usePlayerStore.getState().currentTrack?.id);
+    }
+    assert.deepEqual(visited, ['trk-1', 'trk-2', 'trk-3', 'trk-4', 'trk-5']);
+    assert.equal(usePlayerStore.getState().originalQueue.length, 5);
+
+    usePlayerStore.isSkippingLock = false;
+    usePlayerStore.getState().nextTrack();
+    assert.equal(usePlayerStore.getState().isPlaying, false);
+  });
+
+  it('normal shuffle (all) shuffles all playlist tracks without dropping queue and preserves originalQueue', () => {
+    const tracks = makeTracks(8, 'pl-shuf');
+    resetPlayer('off');
+    usePlayerStore.getState().playTrack(tracks[0], tracks, 'pl-shuf', 'Shuffle PL');
+
+    usePlayerStore.getState().toggleShuffle(); // off -> all
+    let s = usePlayerStore.getState();
+    assert.equal(s.shuffleMode, 'all');
+    assert.equal(s.isShuffle, true);
+    assert.equal(s.queue.length, 8);
+    assert.deepEqual(
+      s.originalQueue.map((t) => t.id),
+      tracks.map((t) => t.id)
+    );
+
+    const played = [s.currentTrack?.id];
+    for (let i = 0; i < 7; i++) {
+      usePlayerStore.isSkippingLock = false;
+      usePlayerStore.getState().nextTrack();
+      played.push(usePlayerStore.getState().currentTrack?.id);
+    }
+    assert.equal(new Set(played).size, 8, 'Normal shuffle must play all 8 unique playlist tracks');
+
+    // Cycling smart -> off must restore un-shuffled playlist order
+    usePlayerStore.getState().setShuffleMode('off');
+    s = usePlayerStore.getState();
+    assert.equal(s.shuffleMode, 'off');
+    assert.equal(s.isShuffle, false);
+    assert.deepEqual(
+      s.queue.map((t) => t.id),
+      tracks.map((t) => t.id)
+    );
+  });
+
+  it('syncContextQueue upgrades a 1-track or empty restored queue into full playlist queue in off and all shuffle modes', () => {
+    const tracks = makeTracks(6, 'pl-upgrade');
+    resetPlayer('all');
+    usePlayerStore.setState({
+      currentTrack: tracks[0],
+      currentContextId: 'pl-upgrade',
+      queue: [tracks[0]],
+      originalQueue: [tracks[0]],
+      isPlaying: false,
+      shuffleMode: 'all',
+      isShuffle: true,
+    });
+
+    usePlayerStore.getState().syncContextQueue(tracks, 'pl-upgrade', 'Upgraded PL');
+    const s = usePlayerStore.getState();
+    assert.equal(s.currentTrack?.id, 'trk-1');
+    assert.equal(s.queue.length, 6);
+    assert.equal(s.originalQueue.length, 6);
+    assert.ok(s.getNextTrack() !== null, 'Next track must be available after queue upgrade');
+  });
+
+  it('setShuffleMode("all") recovers full playlist from useSpotifyDataStore if originalQueue was slimmed to 1 track', () => {
+    const tracks = makeTracks(7, 'pl-recover');
+    useSpotifyDataStore.getState().cachePlaylistDetails({
+      id: 'pl-recover',
+      name: 'Recovered Playlist',
+      description: '',
+      images: [],
+      owner: { id: 'me', display_name: 'Me' },
+      tracks: { total: 7, items: tracks },
+    });
+
+    resetPlayer('off');
+    usePlayerStore.setState({
+      currentTrack: tracks[0],
+      currentContextId: 'pl-recover',
+      queue: [tracks[0]],
+      originalQueue: [],
+      shuffleMode: 'off',
+      isShuffle: false,
+    });
+
+    usePlayerStore.getState().setShuffleMode('all');
+    const s = usePlayerStore.getState();
+    assert.equal(s.shuffleMode, 'all');
+    assert.equal(s.isShuffle, true);
+    assert.equal(s.queue.length, 7);
+    assert.equal(s.originalQueue.length, 7);
+  });
+
+  it('UI playlist handlers & sessionSync do not trap users in 1-track queues or desync isShuffle', () => {
+    const desktopPl = fs.readFileSync(path.join(ROOT, 'src/components/desktop/DesktopPlaylistView.tsx'), 'utf8');
+    const mobilePl = fs.readFileSync(path.join(ROOT, 'src/components/mobile/MobilePlaylistView.tsx'), 'utf8');
+    const sessionSync = fs.readFileSync(path.join(ROOT, 'src/services/sessionSync.ts'), 'utf8');
+    const playbackSync = fs.readFileSync(path.join(ROOT, 'src/services/playbackSync.ts'), 'utf8');
+
+    assert.ok(desktopPl.includes('pState.syncContextQueue(playableTracks'), 'DesktopPlaylistView must upgrade <=1-track queues via syncContextQueue');
+    assert.equal(desktopPl.includes('const sequentialQueue = clickedIndex >= 0'), false, 'DesktopPlaylistView must not rotate original playlist order on click');
+    assert.ok(mobilePl.includes('pState.syncContextQueue(playableTracks'), 'MobilePlaylistView must upgrade <=1-track queues via syncContextQueue');
+    assert.ok(sessionSync.includes('queue: syncQueue'), 'sessionSync must initialize queue alongside currentTrack');
+    assert.ok(sessionSync.includes('originalQueue: syncOrig'), 'sessionSync must initialize originalQueue alongside currentTrack');
+    assert.ok(!playbackSync.includes('isShuffle: Boolean(ps.isShuffle)'), 'playbackSync must derive isShuffle cleanly from resolved shuffleMode');
+  });
+});

@@ -449,9 +449,113 @@
   .spf-drawer-enter,
   .spf-drawer-exit,
   .spf-backdrop-enter,
-  .spf-backdrop-exit {
+  .spf-backdrop-exit,
+  .spf-stats-stagger,
+  .spf-stats-bar,
+  .spf-stats-sleeve,
+  .spf-stats-disc,
+  .spf-stats-spin,
+  .spf-stats-aura,
+  .spf-stats-wave,
+  .spf-text-reveal,
+  .spf-text-shimmer,
+  .spf-canvas-motion,
+  .spf-artist-drawer {
     animation: none !important;
   }
+}
+
+/* Listening Stats Editorial Animations */
+@keyframes spfStatsSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes spfStatsAura {
+  0%, 100% { transform: translate(0px, 0px) scale(1); }
+  50% { transform: translate(16px, -10px) scale(1.08); }
+}
+@keyframes spfStatsSleeveFlip {
+  0% { opacity: 0.2; transform: perspective(650px) rotateY(-18deg) translateX(-14px) scale(0.92); }
+  100% { opacity: 1; transform: perspective(650px) rotateY(0deg) translateX(0) scale(1); }
+}
+@keyframes spfStatsDiscSlide {
+  0% { opacity: 0.25; transform: translateX(-28px) scale(0.9); }
+  60% { opacity: 1; transform: translateX(8px) scale(1.02); }
+  100% { opacity: 1; transform: translateX(0px) scale(1); }
+}
+@keyframes spfStatsTextRise {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes spfStatsBarRise {
+  0% { transform: scaleY(0.48); opacity: 0.85; }
+  100% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes spfStatsStaggerUp {
+  from { opacity: 0.92; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes spfStatsWaveDraw {
+  from { stroke-dashoffset: 680; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes spfDrawerIn {
+  from { opacity: 0.75; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes spfTextReveal {
+  0% { opacity: 0.72; transform: translateY(8px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes spfTextShimmer {
+  0% { background-position: 160% 50%; }
+  100% { background-position: -60% 50%; }
+}
+@keyframes spfCanvasMotion {
+  0%, 100% { transform: scale(1.03) translate(0%, 0%); }
+  50% { transform: scale(1.13) translate(-2%, -2%); }
+}
+
+.spf-stats-spin { animation: spfStatsSpin 11s linear infinite; }
+.spf-stats-aura { animation: spfStatsAura 11s ease-in-out infinite; }
+.spf-stats-sleeve { animation: spfStatsSleeveFlip 0.48s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-stats-disc { animation: spfStatsDiscSlide 0.58s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-stats-text { animation: spfStatsTextRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-stats-bar { transform-origin: bottom; animation: spfStatsBarRise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-stats-stagger { animation: spfStatsStaggerUp 0.46s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-stats-wave { stroke-dasharray: 680; animation: spfStatsWaveDraw 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-artist-drawer { animation: spfDrawerIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-text-reveal { animation: spfTextReveal 0.52s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.spf-text-shimmer {
+  background: linear-gradient(105deg, #ffffff 34%, rgba(255, 255, 255, 0.68) 50%, #ffffff 66%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: spfTextShimmer 5.5s ease-in-out infinite;
+}
+.spf-canvas-motion { animation: spfCanvasMotion 6.5s ease-in-out infinite; }
+
+/* Kinetic Accordion Photo Dock for time-of-day sleeves */
+.spf-hour-dock .spf-dp-card {
+  flex: 1 1 0%;
+  transition: flex-grow 0.48s cubic-bezier(0.22, 1, 0.36, 1), filter 0.32s ease, opacity 0.32s ease, transform 0.32s ease;
+}
+@media (min-width: 640px) {
+  .spf-hour-dock .spf-dp-card.is-active { flex-grow: 1.55; }
+  .spf-hour-dock:hover .spf-dp-card:not(:hover) { flex-grow: 0.85; filter: brightness(0.65) saturate(0.85); }
+  .spf-hour-dock .spf-dp-card:hover { flex-grow: 2.25; filter: brightness(1.06); }
+}
+
+/* Apple-Replay-style Spotlight Focus on artist & album rows */
+@media (hover: hover) {
+  .spf-spotlight-row:hover .spf-spotlight-item:not(:hover) {
+    opacity: 0.48;
+    filter: saturate(0.8);
+  }
+}
+.spf-spotlight-item {
+  transition: opacity 0.28s ease, filter 0.28s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Karaoke Microphone Button Animations (compositor-only, opted-in under no-preference) */
