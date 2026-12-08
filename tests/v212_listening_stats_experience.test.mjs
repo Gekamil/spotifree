@@ -27,11 +27,13 @@ test('v212: ListeningStatsExperience includes dynamic user-reactive stats, Canva
   assert.ok(!exp.includes('Spotifree Resumen'));
   assert.ok(!exp.includes('replayOpen'));
 
-  // Dynamic per-user / per-period aura, Canvas videos, vinyl clearance, rectangular bars, kinetic text
+  // Dynamic per-user / per-period aura, deduped tracks, Canvas full-bleed masks, vinyl clearance, native pills
   assert.ok(exp.includes('dynamicAura'));
   assert.ok(exp.includes('secondAccent'));
   assert.ok(exp.includes('lastPlayedAt'));
-  assert.ok(exp.includes('w-[154px] sm:w-[180px]'));
+  assert.ok(exp.includes('dedupeTracks'));
+  assert.ok(exp.includes('bg-[#232323]'));
+  assert.ok(exp.includes('sm:w-[180px]'));
   assert.ok(exp.includes('spf-stats-sleeve'));
   assert.ok(exp.includes('spf-stats-disc'));
   assert.ok(exp.includes('rounded-t-md'));

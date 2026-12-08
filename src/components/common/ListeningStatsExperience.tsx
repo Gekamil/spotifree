@@ -77,9 +77,28 @@ function isCanvasDisabled(): boolean {
   }
 }
 
+function dedupeTracks<T extends { id?: string; name?: string; artist?: string; image?: string; plays?: number; lastPlayedAt?: number }>(list: T[]): T[] {
+  const seen = new Map<string, T>();
+  for (const item of list) {
+    const key = `${(item.name || '').trim().toLowerCase()}__${(item.artist || '').trim().toLowerCase()}`;
+    const existing = seen.get(key);
+    if (!existing) {
+      seen.set(key, { ...item });
+    } else {
+      existing.plays = (existing.plays || 0) + (item.plays || 0);
+      if (!existing.image && item.image) existing.image = item.image;
+      if (item.lastPlayedAt && (!existing.lastPlayedAt || item.lastPlayedAt > existing.lastPlayedAt)) {
+        existing.lastPlayedAt = item.lastPlayedAt;
+      }
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => (b.plays || 0) - (a.plays || 0));
+}
+
 export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> = ({
   onSelectArtist,
   en = false,
+  variant = 'desktop',
 }) => {
   const {
     totalSeconds,
@@ -143,16 +162,18 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
   }, [getTopArtists, storeTopArtists, totalTracksPlayed, minuteTick]);
 
   const baseTopTracks = useMemo(() => {
-    const statsList = getTopTracks(20);
-    if (statsList.length > 0) return statsList;
-    return (storeTopTracks || []).slice(0, 20).map((t: any) => ({
-      id: t.id,
-      name: t.name,
-      artist: t.artists?.[0]?.name || 'Artista',
-      image: t.album?.images?.[0]?.url || '',
-      plays: 0,
-      lastPlayedAt: undefined as number | undefined,
-    }));
+    const statsList = getTopTracks(30);
+    const raw = statsList.length > 0
+      ? statsList
+      : (storeTopTracks || []).slice(0, 20).map((t: any) => ({
+          id: t.id,
+          name: t.name,
+          artist: t.artists?.[0]?.name || 'Artista',
+          image: t.album?.images?.[0]?.url || '',
+          plays: 0,
+          lastPlayedAt: undefined as number | undefined,
+        }));
+    return dedupeTracks(raw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [getTopTracks, storeTopTracks, totalTracksPlayed]);
 
@@ -313,21 +334,21 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
   const getArtistTracks = useCallback(
     (artistName: string) => {
       const needle = artistName.toLowerCase();
-      const fromHistory = Object.values(tracksMap || {})
-        .filter((t) => (t.artist || '').toLowerCase().includes(needle))
-        .sort((a, b) => (b.plays || 0) - (a.plays || 0))
-        .slice(0, 3);
+      const fromHistory = dedupeTracks(
+        Object.values(tracksMap || {}).filter((t) => (t.artist || '').toLowerCase().includes(needle))
+      ).slice(0, 3);
       if (fromHistory.length > 0) return fromHistory;
-      return (storeTopTracks || [])
-        .filter((t: any) => (t.artists?.[0]?.name || '').toLowerCase().includes(needle))
-        .slice(0, 3)
-        .map((t: any) => ({
-          id: t.id,
-          name: t.name,
-          artist: t.artists?.[0]?.name || artistName,
-          image: t.album?.images?.[0]?.url || '',
-          plays: 0,
-        }));
+      return dedupeTracks(
+        (storeTopTracks || [])
+          .filter((t: any) => (t.artists?.[0]?.name || '').toLowerCase().includes(needle))
+          .map((t: any) => ({
+            id: t.id,
+            name: t.name,
+            artist: t.artists?.[0]?.name || artistName,
+            image: t.album?.images?.[0]?.url || '',
+            plays: 0,
+          }))
+      ).slice(0, 3);
     },
     [tracksMap, storeTopTracks]
   );
@@ -532,58 +553,72 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
   const heroTrackKey = heroTrack ? heroTrack.id || `${heroTrack.name}_${heroTrack.artist}` : '';
   const heroTrackCanvas = heroTrackKey ? canvasByKey[heroTrackKey] || null : null;
 
+  const bleedX = variant === 'desktop' ? '-mx-8 px-8' : '-mx-4 px-4';
+
   return (
     <div className="space-y-10 text-white select-none">
-      {/* 1. SEAMLESS AMBIENT HERO (Unconstrained dual-color bloom + Canvas video loop fading seamlessly into #121212, no Resumen button) */}
-      <section className="relative pt-2 pb-4">
+      {/* 1. SEAMLESS EDGE-TO-EDGE AMBIENT HERO (Double-axis vignette masks ensure 0% opacity at all 4 edges) */}
+      <section className={`relative pt-2 pb-6 ${bleedX}`}>
         <div
-          className="absolute -inset-x-6 -top-8 bottom-0 pointer-events-none transition-opacity duration-700"
+          className="absolute inset-0 pointer-events-none transition-opacity duration-700"
           style={{
-            background: `radial-gradient(ellipse 68% 72% at 24% 38%, ${heroAccent}46 0%, transparent 68%)`,
+            background: `radial-gradient(ellipse 46% 42% at 28% 48%, ${heroAccent}44 0%, transparent 96%)`,
           }}
         />
         {heroTrackCanvas && (
-          <video
-            src={heroTrackCanvas}
-            autoPlay
-            muted
-            loop
-            playsInline
-            className="absolute inset-0 w-full h-full object-cover opacity-22 pointer-events-none"
+          <div
+            className="absolute inset-0 pointer-events-none overflow-hidden"
             style={{
-              WebkitMaskImage: 'radial-gradient(ellipse 85% 80% at 32% 45%, black 18%, transparent 82%)',
-              maskImage: 'radial-gradient(ellipse 85% 80% at 32% 45%, black 18%, transparent 82%)',
+              WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.92) 22%, rgba(0,0,0,0.92) 66%, transparent 100%)',
+              maskImage: 'linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.92) 22%, rgba(0,0,0,0.92) 66%, transparent 100%)',
             }}
-          />
+          >
+            <div
+              className="w-full h-full"
+              style={{
+                WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.92) 16%, rgba(0,0,0,0.92) 84%, transparent 100%)',
+                maskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.92) 16%, rgba(0,0,0,0.92) 84%, transparent 100%)',
+              }}
+            >
+              <video
+                src={heroTrackCanvas}
+                autoPlay
+                muted
+                loop
+                playsInline
+                className="w-full h-full object-cover scale-108 blur-[2px] opacity-28"
+              />
+            </div>
+          </div>
         )}
 
-        {/* Top Control Row: Clean Period Switch */}
-        <div className="relative z-10 pb-4 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="inline-flex items-center rounded-full bg-black/80 p-1">
-            {[
-              { id: '7d' as StatsPeriod, es: '7 días', enLabel: '7 days' },
-              { id: '30d' as StatsPeriod, es: '30 días', enLabel: '30 days' },
-              { id: 'all' as StatsPeriod, es: 'Siempre', enLabel: 'All time' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPeriod(p.id)}
-                className={`whitespace-nowrap px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                  period === p.id ? 'bg-white text-black' : 'text-[#b3b3b3] hover:text-white'
-                }`}
-              >
-                {en ? p.enLabel : p.es}
-              </button>
-            ))}
-          </div>
+        {/* Top Control Row: Native Spotify Flat Pills */}
+        <div className="relative z-10 pb-4 flex flex-wrap items-center gap-2">
+          {[
+            { id: '7d' as StatsPeriod, es: '7 días', enLabel: '7 days' },
+            { id: '30d' as StatsPeriod, es: '30 días', enLabel: '30 days' },
+            { id: 'all' as StatsPeriod, es: 'Siempre', enLabel: 'All time' },
+          ].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setPeriod(p.id)}
+              className={`whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                period === p.id
+                  ? 'bg-white text-black'
+                  : 'bg-[#232323] text-white/90 hover:bg-[#2d2d2d]'
+              }`}
+            >
+              {en ? p.enLabel : p.es}
+            </button>
+          ))}
         </div>
 
         {/* Hero Main Stage */}
         <div className="relative z-10 pt-2 pb-2 grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-          {/* Left: Collector Vinyl + Cover-to-Canvas Spotlight (Guaranteed clearance) */}
+          {/* Left: Collector Vinyl + Cover-to-Canvas Spotlight (Responsive sizing for mobile & desktop) */}
           <div
-            className="lg:col-span-7 flex items-center gap-4 sm:gap-5 min-w-0 group"
+            className="lg:col-span-7 flex items-center gap-3.5 sm:gap-5 min-w-0 group"
             onMouseMove={(e) => {
               if (!tiltRef.current) return;
               const r = e.currentTarget.getBoundingClientRect();
@@ -600,20 +635,20 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
             <div
               ref={tiltRef}
               onClick={() => heroTrack && handlePlayTrackObj(heroTrack)}
-              className="relative shrink-0 select-none w-[154px] sm:w-[180px] h-[112px] sm:h-[128px] transition-transform duration-200 ease-out cursor-pointer"
+              className="relative shrink-0 select-none w-[134px] sm:w-[180px] h-[98px] sm:h-[128px] transition-transform duration-200 ease-out cursor-pointer"
               title={heroTrack ? (en ? `Play ${heroTrack.name}` : `Reproducir ${heroTrack.name}`) : undefined}
             >
               {/* Grooved Vinyl Record */}
               <div
                 key={`disc-${heroTrack?.id || 'empty'}-${period}`}
-                className="spf-stats-disc absolute top-2 left-[52px] sm:left-[60px] w-24 h-24 sm:w-28 sm:h-28 rounded-full shadow-[0_10px_30px_rgba(0,0,0,0.85)] flex items-center justify-center group-hover:translate-x-2 transition-transform duration-500"
+                className="spf-stats-disc absolute top-1.5 sm:top-2 left-[44px] sm:left-[60px] w-20 h-20 sm:w-28 sm:h-28 rounded-full shadow-[0_10px_30px_rgba(0,0,0,0.85)] flex items-center justify-center group-hover:translate-x-2 transition-transform duration-500"
                 style={{
                   background:
                     'repeating-radial-gradient(circle at center, #0e0e0e 0px, #0e0e0e 3px, #242424 4px, #141414 6px)',
                 }}
               >
                 <div className="w-[74%] h-[74%] rounded-full flex items-center justify-center">
-                  <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-black/80 bg-[#242424]">
+                  <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-full overflow-hidden ring-2 ring-black/80 bg-[#242424]">
                     <img
                       src={coverOrFallback(heroTrack?.image)}
                       alt=""
@@ -627,7 +662,7 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
               {/* Album Cover Sleeve (crossfades to Canvas on hover when available) */}
               <div
                 key={`sleeve-${heroTrack?.id || 'empty'}-${period}`}
-                className="spf-stats-sleeve relative z-10 w-28 h-28 sm:w-32 sm:h-32 rounded-lg overflow-hidden shadow-[0_22px_55px_rgba(0,0,0,0.9)] bg-[#242424]"
+                className="spf-stats-sleeve relative z-10 w-24 h-24 sm:w-32 sm:h-32 rounded-lg overflow-hidden shadow-[0_22px_55px_rgba(0,0,0,0.9)] bg-[#242424]"
               >
                 <img
                   src={coverOrFallback(heroTrack?.image)}
@@ -846,46 +881,54 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
               )}
             </div>
 
-            {/* Seamless Edge-Feathered Artist Insight Strip */}
+            {/* Seamless Full-Width Diffused Artist Insight Strip (Double-axis fade masks = 0 sharp edges on Mobile or Desktop) */}
             {inspectedArtist && (
               <div
                 key={`artist-drawer-${inspectedArtist.id || inspectedArtist.name}`}
-                className="spf-artist-drawer relative py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center"
+                className={`spf-artist-drawer relative py-6 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center ${bleedX}`}
               >
                 <div
                   className="absolute inset-0 pointer-events-none overflow-hidden"
                   style={{
-                    WebkitMaskImage: 'radial-gradient(ellipse 92% 88% at 50% 50%, black 32%, transparent 98%)',
-                    maskImage: 'radial-gradient(ellipse 92% 88% at 50% 50%, black 32%, transparent 98%)',
+                    WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.95) 26%, rgba(0,0,0,0.95) 74%, transparent 100%)',
+                    maskImage: 'linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.95) 26%, rgba(0,0,0,0.95) 74%, transparent 100%)',
                   }}
                 >
-                  {artistCanvasUrl ? (
-                    <video
-                      src={artistCanvasUrl}
-                      autoPlay
-                      muted
-                      loop
-                      playsInline
-                      className="w-full h-full object-cover opacity-35"
-                    />
-                  ) : inspectedArtist.image ? (
-                    <img
-                      src={inspectedArtist.image}
-                      alt=""
-                      onError={handleImageError}
-                      className="spf-canvas-motion w-full h-full object-cover opacity-18 blur-2xl"
-                    />
-                  ) : null}
                   <div
-                    className="absolute inset-0"
+                    className="w-full h-full"
                     style={{
-                      background: 'linear-gradient(90deg, rgba(18,18,18,0.85) 0%, rgba(18,18,18,0.6) 55%, rgba(18,18,18,0.88) 100%)',
+                      WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.95) 14%, rgba(0,0,0,0.95) 86%, transparent 100%)',
+                      maskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.95) 14%, rgba(0,0,0,0.95) 86%, transparent 100%)',
                     }}
-                  />
+                  >
+                    {artistCanvasUrl ? (
+                      <video
+                        src={artistCanvasUrl}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full h-full object-cover scale-108 blur-[2px] opacity-35"
+                      />
+                    ) : inspectedArtist.image ? (
+                      <img
+                        src={inspectedArtist.image}
+                        alt=""
+                        onError={handleImageError}
+                        className="spf-canvas-motion w-full h-full object-cover opacity-20 blur-2xl"
+                      />
+                    ) : null}
+                    <div
+                      className="absolute inset-0"
+                      style={{
+                        background: 'linear-gradient(90deg, rgba(18,18,18,0.82) 0%, rgba(18,18,18,0.52) 55%, rgba(18,18,18,0.86) 100%)',
+                      }}
+                    />
+                  </div>
                 </div>
 
-                {/* Left: Artist Rank, Share Percentile & Kinetic Name */}
-                <div className="relative z-10 lg:col-span-6 space-y-2 min-w-0">
+                {/* Left 5 cols: Artist Rank, Share Percentile & Clean Button */}
+                <div className="relative z-10 lg:col-span-5 space-y-2.5 min-w-0">
                   <div className="spf-text-reveal flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-white/65">
                     <span>
                       #{inspectedArtistIdx + 1} · {artistSharePct}% {en ? 'of your listening' : 'de tu escucha'}
@@ -895,40 +938,40 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <h4 className="spf-text-reveal text-lg sm:text-xl font-black text-white truncate font-['SpotifyMixUITitle']">
-                        {inspectedArtist.name}
-                      </h4>
-                      <p className="text-xs text-[#b3b3b3] tabular-nums">
-                        {inspectedArtist.minutes > 0 ? `${fmtMinutes(inspectedArtist.minutes)} · ` : ''}
-                        {inspectedArtist.plays > 0
-                          ? `${inspectedArtist.plays} ${inspectedArtist.plays === 1 ? 'reproducción' : 'reproducciones'}`
-                          : en ? 'In your rotation' : 'Presente en tu rotación'}
-                      </p>
+                  <div className="min-w-0">
+                    <h4 className="spf-text-reveal text-xl sm:text-2xl font-black text-white truncate font-['SpotifyMixUITitle']">
+                      {inspectedArtist.name}
+                    </h4>
+                    <p className="text-xs text-[#b3b3b3] tabular-nums mt-0.5">
+                      {inspectedArtist.minutes > 0 ? `${fmtMinutes(inspectedArtist.minutes)} · ` : ''}
+                      {inspectedArtist.plays > 0
+                        ? `${inspectedArtist.plays} ${inspectedArtist.plays === 1 ? 'reproducción' : 'reproducciones'}`
+                        : en ? 'In your rotation' : 'Presente en tu rotación'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 pt-0.5">
+                    <div className="h-[2px] rounded-full bg-white/15 overflow-hidden flex-1 max-w-[180px]">
+                      <div
+                        className="h-full rounded-full bg-white/85 transition-[width] duration-500 ease-out"
+                        style={{ width: `${Math.max(8, artistSharePct)}%` }}
+                      />
                     </div>
                     {onSelectArtist && (
                       <button
                         type="button"
                         onClick={() => onSelectArtist(inspectedArtist.name)}
-                        className="shrink-0 px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-bold hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+                        className="shrink-0 px-3.5 py-1.5 rounded-full bg-[#232323] hover:bg-white hover:text-black text-white text-xs font-bold active:scale-95 transition-all cursor-pointer"
                       >
                         {en ? 'View artist' : 'Ver artista'}
                       </button>
                     )}
                   </div>
-
-                  <div className="h-[2px] rounded-full bg-white/10 overflow-hidden max-w-sm">
-                    <div
-                      className="h-full rounded-full bg-white/80 transition-[width] duration-500 ease-out"
-                      style={{ width: `${Math.max(8, artistSharePct)}%` }}
-                    />
-                  </div>
                 </div>
 
-                {/* Right: Artist's Top Songs (Borderless Open Mini Rows) */}
-                <div className="relative z-10 lg:col-span-6 space-y-1.5 min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-white/50">
+                {/* Right 7 cols: Spacious Full-Width Mini Track Rows (no truncated 3-col squeeze) */}
+                <div className="relative z-10 lg:col-span-7 space-y-1 min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-white/50 pb-1">
                     {en ? 'Most played from this artist' : 'Sus temas más escuchados por ti'}
                   </div>
                   {artistTracksForInspected.length === 0 ? (
@@ -936,30 +979,30 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                       {en ? 'Play songs by this artist to track breakdown.' : 'Reproduce canciones suyas para ver el desglose.'}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    <div className="space-y-1">
                       {artistTracksForInspected.map((trk, tIdx) => (
                         <button
                           key={trk.id || tIdx}
                           type="button"
                           onClick={() => handlePlayTrackObj(trk)}
-                          className="group/arttrk flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-white/[0.06] text-left transition-colors cursor-pointer min-w-0"
+                          className="group/arttrk w-full flex items-center justify-between gap-3 p-1.5 rounded-lg hover:bg-white/[0.06] text-left transition-colors cursor-pointer min-w-0"
                         >
-                          <div className="relative w-9 h-9 rounded overflow-hidden shrink-0 bg-[#242424]">
-                            <img
-                              src={coverOrFallback(trk.image)}
-                              alt={trk.name}
-                              onError={handleImageError}
-                              className="w-full h-full object-cover"
-                            />
-                            <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/arttrk:opacity-100 flex items-center justify-center transition-opacity">
-                              <PlayNativeIcon size={12} className="text-white" />
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="relative w-9 h-9 rounded overflow-hidden shrink-0 bg-[#242424]">
+                              <img
+                                src={coverOrFallback(trk.image)}
+                                alt={trk.name}
+                                onError={handleImageError}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/arttrk:opacity-100 flex items-center justify-center transition-opacity">
+                                <PlayNativeIcon size={12} className="text-white" />
+                              </div>
                             </div>
-                          </div>
-                          <div className="min-w-0 flex-1">
                             <div className="text-xs font-bold text-white truncate">{trk.name}</div>
-                            <div className="text-[10px] text-[#a7a7a7] tabular-nums truncate">
-                              {trk.plays > 0 ? `${trk.plays} rep.` : en ? 'Play' : 'Escuchar'}
-                            </div>
+                          </div>
+                          <div className="text-[11px] text-[#b3b3b3] group-hover/arttrk:text-white tabular-nums shrink-0">
+                            {trk.plays > 0 ? `${trk.plays} rep.` : en ? 'Play' : 'Escuchar'}
                           </div>
                         </button>
                       ))}
