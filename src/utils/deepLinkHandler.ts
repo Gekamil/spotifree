@@ -78,6 +78,15 @@ export async function handleDeepLink(rawInput: string): Promise<boolean> {
         }
         return true;
       }
+      if (lower === 'stats' || lower.startsWith('stats?') || lower.startsWith('stats/')) {
+        const ui = useUIStore.getState();
+        ui.closeAllModals();
+        ui.setActiveMainTab('profile');
+        try {
+          window.dispatchEvent(new CustomEvent('spotifree:open_stats'));
+        } catch {}
+        return true;
+      }
       const slashParts = pathAndQuery.split('?')[0].split('/');
       const kind = slashParts[0]?.toLowerCase();
       const id = slashParts[1];

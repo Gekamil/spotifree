@@ -4,5 +4,35 @@
     <string name="shortcut_play_music_long">Pon música en Spotifree</string>
     <string name="shortcut_reproducir_musica">Reproducir música</string>
     <string name="shortcut_reproducir_musica_long">Reproducir música en Spotifree</string>
-    <string name="spotifree_turntable_desc">Tocadiscos: el vinilo gira con la canción que suena</string>
+
+    <string name="widget_name">Minirreproductor</string>
+    <string name="widget_desc">Minirreproductor con portada difuminada, letras y controles completos</string>
+    <string name="tt_widget_name">Tocadiscos</string>
+    <string name="spotifree_turntable_desc">Tocadiscos clásico con disco de vinilo y controles rápidos</string>
+    <string name="stats_widget_name">Estadísticas</string>
+    <string name="stats_widget_desc">Menú rápido con tus horas de escucha, racha, canción favorita y 7 días</string>
+
+    <string name="widget_idle_title">Spotifree</string>
+    <string name="widget_idle_subtitle">Toca para escuchar música</string>
+    <string name="widget_lyrics_idle">En directo</string>
+    <string name="tt_badge_idle">Tocadiscos</string>
+
+    <string name="widget_cd_like">Me gusta</string>
+    <string name="widget_cd_shuffle">Aleatorio</string>
+    <string name="widget_cd_prev">Anterior</string>
+    <string name="widget_cd_play">Reproducir o pausar</string>
+    <string name="widget_cd_next">Siguiente</string>
+    <string name="widget_cd_repeat">Repetir</string>
+
+    <string name="stats_widget_header">ESTADÍSTICAS</string>
+    <string name="stats_widget_streak_idle">Tu actividad</string>
+    <string name="stats_widget_time_idle">0 min</string>
+    <string name="stats_widget_meta_idle">Abre Spotifree para sincronizar</string>
+    <string name="stats_widget_track_idle">Sin datos aún</string>
+    <string name="stats_widget_artist_idle">Escucha música para empezar</string>
+    <string name="stats_widget_period_idle">Últimos 30 días</string>
+
+    <string name="stats_btn_open">Resumen</string>
+    <string name="stats_btn_shuffle">Aleatorio</string>
+    <string name="stats_btn_play">Reproducir</string>
 </resources>

@@ -87,9 +87,12 @@ export const MobileLayout: React.FC = () => {
     // APK: the phone's music (only if the permission was already given; it is asked in Archivos locales)
     void scanDeviceMusic(false);
     window.addEventListener(LOCAL_FILES_EVENT, load);
+    const openStats = () => setMobileTab('stats');
+    window.addEventListener('spotifree:open_stats', openStats);
     const unsubDownloads = onDownloadsChanged(load);
     return () => {
       window.removeEventListener(LOCAL_FILES_EVENT, load);
+      window.removeEventListener('spotifree:open_stats', openStats);
       unsubDownloads();
     };
   }, []);

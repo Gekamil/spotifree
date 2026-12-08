@@ -972,7 +972,13 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             String action = intent.getAction();
             boolean mayRequireForeground = Intent.ACTION_MEDIA_BUTTON.equals(action)
                 || "com.spotifree.music.ACTION_PLAY".equals(action)
+                || "com.spotifree.music.ACTION_PAUSE".equals(action)
+                || "com.spotifree.music.ACTION_NEXT".equals(action)
+                || "com.spotifree.music.ACTION_PREVIOUS".equals(action)
                 || "com.spotifree.music.ACTION_TOGGLE".equals(action)
+                || "com.spotifree.music.ACTION_SHUFFLE".equals(action)
+                || "com.spotifree.music.ACTION_LIKE".equals(action)
+                || "com.spotifree.music.ACTION_REPEAT".equals(action)
                 || ACTION_UPDATE.equals(action);
             if (mayRequireForeground && !foreground) {
                 ensureForegroundSafeForStartCommand();
@@ -989,6 +995,12 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                 send("previous", null);
             } else if ("com.spotifree.music.ACTION_TOGGLE".equals(action) || "togglepause".equalsIgnoreCase(intent.getStringExtra("command"))) {
                 if (playing) send("pause", null); else sendOrOpen("play", null);
+            } else if ("com.spotifree.music.ACTION_SHUFFLE".equals(action) || "toggleShuffle".equalsIgnoreCase(intent.getStringExtra("command"))) {
+                send("toggleShuffle", null);
+            } else if ("com.spotifree.music.ACTION_LIKE".equals(action) || "toggleLike".equalsIgnoreCase(intent.getStringExtra("command"))) {
+                send("toggleLike", null);
+            } else if ("com.spotifree.music.ACTION_REPEAT".equals(action) || "cycleRepeat".equalsIgnoreCase(intent.getStringExtra("command"))) {
+                send("cycleRepeat", null);
             }
         }
         refresh();

@@ -12,6 +12,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useSpotifyDataStore } from '../store/useSpotifyDataStore';
+import { useStatsStore } from '../store/useStatsStore';
 import { getPlaylistCover } from '../utils/playlistCover';
 import { getTrackCoverUrl } from '../utils/trackCovers';
 import { getDownloadedTracks, isPlaylistDownloaded, onDownloadsChanged } from '../utils/offlineStorage';
@@ -71,6 +72,7 @@ interface SpotifreeMediaPlugin {
     playlists: CarItem[];
   }): Promise<void>;
   updateNowPlaying(o: Record<string, unknown>): Promise<void>;
+  setListeningStats?(o: Record<string, unknown>): Promise<void>;
   stop(): Promise<void>;
   takePendingCommand(): Promise<{ command?: MediaCommand }>;
   takePendingCommands(): Promise<{ commands?: MediaCommand[] }>;
@@ -1166,6 +1168,7 @@ export function initNativeMedia() {
   refreshDownloadedIds();
   if (initialCtx) rememberContext(initialCtx, usePlayerStore.getState().currentTrack);
   pushLibrary();
+  pushListeningStatsToAndroid(true);
   void makeGenreTiles();
   onDownloadsChanged(() => {
     refreshDownloadedIds();
@@ -1219,5 +1222,84 @@ export function initNativeMedia() {
     void makeGenreTiles();
     pushLibrary();
     pushNowPlaying(true);
+    pushListeningStatsToAndroid(true);
   });
+  let lastStatsPushAt = 0;
+  let lastStatsTracks = -1;
+  let lastStatsUserId: string | null = null;
+  useStatsStore.subscribe((s) => {
+    const now = Date.now();
+    const majorChange = s.totalTracksPlayed !== lastStatsTracks || s.currentUserId !== lastStatsUserId;
+    if (!majorChange && now - lastStatsPushAt < 25_000) return;
+    lastStatsPushAt = now;
+    lastStatsTracks = s.totalTracksPlayed;
+    lastStatsUserId = s.currentUserId;
+    pushListeningStatsToAndroid(majorChange);
+  });
+}
+
+let lastStatsSig = '';
+function localDateKeyDaysAgo(daysAgo: number): { key: string; label: string } {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const letters = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+  return { key: `${y}-${m}-${day}`, label: letters[d.getDay()] || '' };
+}
+
+function computeStreakDays(daily: Record<string, number>): number {
+  let streak = 0;
+  for (let i = 0; i < 60; i++) {
+    const { key } = localDateKeyDaysAgo(i);
+    if ((daily[key] || 0) > 0) streak++;
+    else if (i > 0) break;
+  }
+  return streak;
+}
+
+function pushListeningStatsToAndroid(force = false) {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const st = useStatsStore.getState();
+    const topArtists = st.getTopArtists(1);
+    const topTracks = st.getTopTracks(1);
+    const days7 = [];
+    let weekSecs = 0;
+    for (let i = 6; i >= 0; i--) {
+      const { key, label } = localDateKeyDaysAgo(i);
+      const secs = Number(st.daily?.[key] || 0);
+      weekSecs += secs;
+      days7.push({ label, minutes: Math.round(secs / 60) });
+    }
+    const hourly = Array.isArray(st.hourly) && st.hourly.length === 24 ? st.hourly : new Array(24).fill(0);
+    const slots = [
+      { label: 'Madrugada', sum: hourly.slice(0, 6).reduce((a, b) => a + b, 0) },
+      { label: 'Mañana', sum: hourly.slice(6, 12).reduce((a, b) => a + b, 0) },
+      { label: 'Tarde', sum: hourly.slice(12, 19).reduce((a, b) => a + b, 0) },
+      { label: 'Noche', sum: hourly.slice(19, 24).reduce((a, b) => a + b, 0) },
+    ];
+    slots.sort((a, b) => b.sum - a.sum);
+    const payload = {
+      totalMinutes: Math.round((st.totalSeconds || 0) / 60),
+      weekMinutes: Math.round(weekSecs / 60),
+      tracksPlayed: st.totalTracksPlayed || 0,
+      artistsCount: Object.keys(st.artists || {}).length,
+      streakDays: computeStreakDays(st.daily || {}),
+      topArtist: topArtists[0]?.name || '',
+      topArtistMinutes: Math.round(topArtists[0]?.minutes || 0),
+      topArtistCover: topArtists[0]?.image || '',
+      topTrackTitle: topTracks[0]?.name || '',
+      topTrackArtist: topTracks[0]?.artist || '',
+      topTrackCover: topTracks[0]?.image || topArtists[0]?.image || '',
+      topTrackPlays: topTracks[0]?.plays || 0,
+      topSlotLabel: slots[0]?.sum > 0 ? slots[0].label : '',
+      days7,
+    };
+    const sig = JSON.stringify(payload);
+    if (!force && sig === lastStatsSig) return;
+    lastStatsSig = sig;
+    SpotifreeMedia.setListeningStats?.(payload).catch(() => {});
+  } catch {}
 }

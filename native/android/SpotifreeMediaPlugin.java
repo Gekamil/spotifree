@@ -408,4 +408,31 @@ public class SpotifreeMediaPlugin extends Plugin {
         }
         call.resolve();
     }
+
+    /** Persists synced listening statistics JSON and refreshes the Estadísticas home screen widget. */
+    @PluginMethod
+    public void setListeningStats(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            JSObject data = call.getData();
+            String json = data != null ? data.toString() : "{}";
+            ctx.getSharedPreferences("spotifree_stats_widget", Context.MODE_PRIVATE)
+                .edit()
+                .putString("stats_json", json)
+                .putLong("updated_at", System.currentTimeMillis())
+                .apply();
+            String coverUrl = call.getString("topTrackCover", "");
+            if (coverUrl == null || coverUrl.trim().isEmpty()) {
+                coverUrl = call.getString("topArtistCover", "");
+            }
+            if (coverUrl != null && !coverUrl.trim().isEmpty()) {
+                SpotifreeStatsWidget.refreshArtAsync(ctx, coverUrl.trim());
+            } else {
+                SpotifreeStatsWidget.update(ctx);
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.resolve();
+        }
+    }
 }

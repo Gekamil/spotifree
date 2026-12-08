@@ -1,156 +1,236 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget, bar size (4x1): blurred cover backdrop, dynamic gradient, cover, progress bar, controls -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@drawable/spotifree_widget_shape">
 
     <ImageView
-        android:id="@+id/widget_bg"
+        android:id="@+id/widget_backdrop"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:contentDescription="@null" />
+
+    <ImageView
+        android:id="@+id/widget_shade"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:src="@drawable/spotifree_widget_shade"
         android:scaleType="fitXY"
-        android:src="@drawable/spotifree_widget_shape" />
-
-    <ImageView
-        android:id="@+id/widget_bg_art"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:contentDescription="@null"
-        android:scaleType="fitXY" />
-
-    <ImageView
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:contentDescription="@null"
-        android:scaleType="fitXY"
-        android:src="@drawable/spotifree_widget_shade" />
+        android:contentDescription="@null" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="8dp">
+        android:orientation="vertical"
+        android:padding="13dp">
 
-        <FrameLayout
-            android:layout_width="56dp"
-            android:layout_height="56dp">
+        <!-- MiniPlayer top bar: Spotifree identity + synced lyric/status pill -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/widget_brand"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:src="@drawable/ic_stat_spotifree"
+                android:tint="#E6FFFFFF"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:id="@+id/widget_brand_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="Spotifree"
+                android:textColor="#D9FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:gravity="end">
+
+                <TextView
+                    android:id="@+id/widget_lyrics"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/spotifree_widget_pill_bg"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
+                    android:singleLine="true"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="@string/widget_lyrics_idle"
+                    android:textColor="#E6FFFFFF"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Track row: Cover + Title/Artist + Like -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp">
 
             <ImageView
                 android:id="@+id/widget_art"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@null"
-                android:scaleType="fitCenter"
-                android:src="@mipmap/ic_launcher_app_default" />
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:scaleType="centerCrop"
+                android:src="@drawable/spotifree_logo"
+                android:contentDescription="@string/widget_name" />
 
-            <ProgressBar
-                android:id="@+id/widget_live_ring"
-                android:layout_width="16dp"
-                android:layout_height="16dp"
-                android:layout_gravity="bottom|end"
-                android:layout_margin="2dp"
-                android:indeterminate="true"
-                android:indeterminateDrawable="@drawable/spotifree_live_ring"
-                android:indeterminateOnly="true"
-                android:indeterminateTint="#FFFFFFFF"
-                android:indeterminateTintMode="multiply"
-                android:visibility="gone" />
-        </FrameLayout>
-
-        <LinearLayout
-            android:id="@+id/widget_text"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="11dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/widget_title"
-                android:layout_width="match_parent"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif-bold"
-                android:maxLines="1"
-                android:shadowColor="#80000000"
-                android:shadowRadius="5"
-                android:text="Spotifree"
-                android:textColor="#FFFFFF"
-                android:textSize="14.5sp" />
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="6dp">
 
-            <TextView
-                android:id="@+id/widget_artist"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text=""
-                android:textColor="#B3FFFFFF"
-                android:textSize="12.5sp" />
+                <TextView
+                    android:id="@+id/widget_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="@string/widget_idle_title"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15.5sp"
+                    android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/widget_lyrics"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
-                android:ellipsize="marquee"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:fontFamily="sans-serif-medium"
-                android:marqueeRepeatLimit="marquee_forever"
-                android:scrollHorizontally="true"
-                android:singleLine="true"
-                android:text=""
-                android:textColor="#9EFFB8"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                <TextView
+                    android:id="@+id/widget_artist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:singleLine="true"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="@string/widget_idle_subtitle"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
 
-            <ProgressBar
-                android:id="@+id/widget_progress"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="3dp"
-                android:layout_marginTop="5dp"
-                android:max="1000"
-                android:progress="0"
-                android:progressDrawable="@drawable/spotifree_widget_progress" />
+            <ImageView
+                android:id="@+id/widget_like"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:padding="7dp"
+                android:src="@drawable/ic_car_heart"
+                android:tint="#CCFFFFFF"
+                android:contentDescription="@string/widget_cd_like" />
         </LinearLayout>
 
-        <ImageView
-            android:id="@+id/widget_prev"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/spotifree_widget_btn_bg"
-            android:contentDescription="Anterior"
-            android:padding="7dp"
-            android:src="@drawable/ic_stat_prev" />
+        <!-- MiniPlayer scrub bar & timestamps -->
+        <ProgressBar
+            android:id="@+id/widget_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="2dp"
+            android:max="1000"
+            android:progress="0"
+            android:progressDrawable="@drawable/spotifree_widget_progress" />
 
-        <ImageView
-            android:id="@+id/widget_play"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:background="@drawable/spotifree_widget_play_bg"
-            android:contentDescription="Reproducir"
-            android:padding="11dp"
-            android:src="@drawable/ic_stat_play" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:orientation="horizontal">
 
-        <ImageView
-            android:id="@+id/widget_next"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/spotifree_widget_btn_bg"
-            android:contentDescription="Siguiente"
-            android:padding="7dp"
-            android:src="@drawable/ic_stat_next" />
+            <TextView
+                android:id="@+id/widget_pos"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="0:00"
+                android:textColor="#99FFFFFF"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/widget_dur"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0:00"
+                android:textColor="#99FFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- MiniPlayer transport controls: Shuffle, Prev, Play, Next, Repeat -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:orientation="horizontal"
+            android:gravity="center">
+
+            <ImageView
+                android:id="@+id/widget_shuffle"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:padding="8dp"
+                android:background="@drawable/spotifree_widget_btn_bg"
+                android:src="@drawable/ic_car_shuffle_off"
+                android:tint="#D9FFFFFF"
+                android:contentDescription="@string/widget_cd_shuffle" />
+
+            <ImageView
+                android:id="@+id/widget_prev"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="10dp"
+                android:padding="8dp"
+                android:src="@drawable/ic_stat_prev"
+                android:tint="#FFFFFFFF"
+                android:contentDescription="@string/widget_cd_prev" />
+
+            <ImageView
+                android:id="@+id/widget_play"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="12dp"
+                android:padding="11dp"
+                android:background="@drawable/spotifree_widget_play_bg"
+                android:src="@drawable/ic_stat_play"
+                android:tint="#FF000000"
+                android:contentDescription="@string/widget_cd_play" />
+
+            <ImageView
+                android:id="@+id/widget_next"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="12dp"
+                android:padding="8dp"
+                android:src="@drawable/ic_stat_next"
+                android:tint="#FFFFFFFF"
+                android:contentDescription="@string/widget_cd_next" />
+
+            <ImageView
+                android:id="@+id/widget_repeat"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="10dp"
+                android:padding="8dp"
+                android:background="@drawable/spotifree_widget_btn_bg"
+                android:src="@drawable/ic_car_repeat"
+                android:tint="#D9FFFFFF"
+                android:contentDescription="@string/widget_cd_repeat" />
+        </LinearLayout>
     </LinearLayout>
-</FrameLayout>
+</RelativeLayout>

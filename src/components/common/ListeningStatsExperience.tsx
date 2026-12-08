@@ -780,18 +780,15 @@ export const ListeningStatsExperience: React.FC<ListeningStatsExperienceProps> =
                 </div>
               </div>
 
-              {/* Album Cover Sleeve (photo loads immediately, smooth crossfade to Canvas video when ready) */}
+              {/* Album Cover Sleeve: always display the song's cover artwork while the Canvas plays in the hero backdrop */}
               <div
                 key={`sleeve-${heroTrack?.id || 'empty'}-${period}`}
                 className="spf-stats-sleeve relative z-10 w-[92px] h-[92px] sm:w-32 sm:h-32 rounded-lg overflow-hidden shadow-[0_22px_55px_rgba(0,0,0,0.9)] bg-[#242424]"
               >
-                <SeamlessCanvasVideo
-                  videoUrl={heroTrackCanvas}
-                  fallbackImage={coverOrFallback(heroTrack?.image)}
-                  fallbackAlt={heroTrack?.name || 'Spotifree'}
-                  baseImgClassName="w-full h-full object-cover"
-                  videoClassName="absolute inset-0 w-full h-full object-cover"
-                  readyOpacityClass="opacity-100"
+                <img
+                  src={coverOrFallback(heroTrack?.image)}
+                  alt={heroTrack?.name || 'Spotifree'}
+                  className="w-full h-full object-cover"
                 />
               </div>
             </div>

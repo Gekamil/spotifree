@@ -371,6 +371,9 @@ const mediaService = `        <service
                 <action android:name="com.spotifree.music.ACTION_NEXT" />
                 <action android:name="com.spotifree.music.ACTION_PREVIOUS" />
                 <action android:name="com.spotifree.music.ACTION_TOGGLE" />
+                <action android:name="com.spotifree.music.ACTION_SHUFFLE" />
+                <action android:name="com.spotifree.music.ACTION_LIKE" />
+                <action android:name="com.spotifree.music.ACTION_REPEAT" />
             </intent-filter>
         </service>`;
 
@@ -393,7 +396,7 @@ ${mediaService}
         <receiver
             android:name=".SpotifreeWidget"
             android:exported="true"
-            android:label="Spotifree">
+            android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -404,13 +407,24 @@ ${mediaService}
         <receiver
             android:name=".SpotifreeTurntableWidget"
             android:exported="true"
-            android:label="Tocadiscos">
+            android:label="@string/tt_widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/spotifree_turntable_info" />
+        </receiver>
+        <receiver
+            android:name=".SpotifreeStatsWidget"
+            android:exported="true"
+            android:label="@string/stats_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/spotifree_stats_widget_info" />
         </receiver>
         <receiver
             android:name="androidx.media.session.MediaButtonReceiver"
