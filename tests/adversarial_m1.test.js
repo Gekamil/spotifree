@@ -148,13 +148,11 @@ async function runAdversarialM1Suite() {
   // =========================================================================
   console.log('\n--- Section 3: refreshAccessToken Logic & Accounts API Validation ---');
 
-  await test('3.1: Accounts API accepts refresh_token request format with Basic Auth + client_id', async () => {
+  await test('3.1: Accounts API accepts PKCE refresh_token request format with client_id', async () => {
     // Test the exact HTTP request schema Spotify expects
     const CLIENT_ID = 'ea3003771e264c4690a2ac289afd22a4';
-    const CLIENT_SECRET = '3976fc2dadf04e9c857ff2afdcc07d2b';
     const headers = {
       'Content-Type': 'application/x-www-form-urlencoded',
-      'Authorization': 'Basic ' + Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64'),
     };
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
@@ -168,8 +166,8 @@ async function runAdversarialM1Suite() {
       body: body.toString(),
     });
 
-    // 400 with invalid_grant proves client credentials, URL, headers, and body format are valid!
-    // (If client_id or basic auth were wrong, Spotify returns 401 Unauthorized or invalid_client)
+    // 400 with invalid_grant proves client_id, URL, headers, and body format are valid!
+    // (If client_id were wrong, Spotify returns 401 Unauthorized or invalid_client)
     assert.strictEqual(res.status, 400);
     const err = await res.json();
     assert.strictEqual(err.error, 'invalid_grant');

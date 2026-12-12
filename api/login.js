@@ -55,7 +55,7 @@ async function handleToken(req, res, body) {
   try {
     const { code, code_verifier, redirect_uri, refresh_token, grant_type } = body;
     const CLIENT_ID = body.client_id || 'ea3003771e264c4690a2ac289afd22a4';
-    const CLIENT_SECRET = '3976fc2dadf04e9c857ff2afdcc07d2b';
+    const CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET || '';
 
     const params = new URLSearchParams();
     params.append('client_id', CLIENT_ID);

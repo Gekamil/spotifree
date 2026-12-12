@@ -1,6 +1,5 @@
 // Spotify Authentication Service (PKCE + Client Credentials)
 export const CLIENT_ID = 'ea3003771e264c4690a2ac289afd22a4';
-export const CLIENT_SECRET = '3976fc2dadf04e9c857ff2afdcc07d2b';
 
 export function getClientId(): string {
   if (typeof window !== 'undefined') {
@@ -188,7 +187,7 @@ export async function getClientCredentialsToken(): Promise<string | null> {
     return cached;
   }
 
-  // 1. Try local backend proxy endpoint (/api/spotify/app-token) which completely bypasses browser CORS restrictions
+  // Only the backend can ask for app tokens: they need the client secret
   try {
     const res = await fetch('/api/spotify/app-token');
     if (res.ok) {
@@ -201,30 +200,6 @@ export async function getClientCredentialsToken(): Promise<string | null> {
       }
     }
   } catch {}
-
-  // 2. Direct Spotify accounts API call fallback
-  try {
-    const response = await fetch('https://accounts.spotify.com/api/token', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${btoa(`${CLIENT_ID}:${CLIENT_SECRET}`)}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
-    });
-
-    if (response.ok) {
-      const data = await response.json();
-      const expires = Date.now() + data.expires_in * 1000;
-
-      window.localStorage.setItem('spotify_app_token', data.access_token);
-      window.localStorage.setItem('spotify_app_expires_at', expires.toString());
-
-      return data.access_token;
-    }
-  } catch (err) {
-    console.error('Error fetching client credentials token:', err);
-  }
 
   return null;
 }
