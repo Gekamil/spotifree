@@ -18,6 +18,7 @@ import {
   GROUPS,
 } from '../mobile/SettingsMenu';
 import React, { useState, useRef, useEffect } from 'react';
+import QRCode from 'qrcode';
 import { useUIStore } from '../../store/useUIStore';
 import { getStorageUsage, clearOfflineCache } from '../../utils/offlineStorage';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
@@ -170,6 +171,17 @@ export const DesktopSettingsView: React.FC = () => {
   const [isExtractingCookie, setIsExtractingCookie] = useState(false);
   const [showMobileQr, setShowMobileQr] = useState(false);
   const [copiedMobileLink, setCopiedMobileLink] = useState(false);
+  const [mobileQr, setMobileQr] = useState<string | null>(null);
+  // After "#" so the browser never sends the session cookie to a server
+  const mobileLink = `${typeof window !== 'undefined' ? window.location.origin : ''}/#sp_dc=${encodeURIComponent(cleanSpDc(spotifyCookie))}`;
+
+  useEffect(() => {
+    if (!showMobileQr) return;
+    // Drawn on the device: the link carries the Spotify session
+    QRCode.toDataURL(mobileLink, { margin: 0, width: 300, errorCorrectionLevel: 'L' })
+      .then(setMobileQr)
+      .catch(() => setMobileQr(null));
+  }, [showMobileQr, mobileLink]);
 
   const handleCopyCookie = () => {
     if (!spotifyCookie) return;
@@ -592,13 +604,7 @@ export const DesktopSettingsView: React.FC = () => {
           {showMobileQr && (
             <div className="p-4 rounded-xl bg-[#181818] border border-white/10 flex flex-col sm:flex-row items-center gap-5 animate-in fade-in">
               <div className="bg-white p-2.5 rounded-lg shrink-0 shadow-lg">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
-                    `${typeof window !== 'undefined' ? window.location.origin : ''}/?sp_dc=${encodeURIComponent(cleanSpDc(spotifyCookie))}`
-                  )}`}
-                  alt="Código QR para móvil"
-                  className="w-[150px] h-[150px]"
-                />
+                {mobileQr && <img src={mobileQr} alt="Código QR para móvil" className="w-[150px] h-[150px]" />}
               </div>
               <div className="space-y-2 text-center sm:text-left">
                 <p className="text-xs font-bold text-white">Pasos para conectar tu móvil:</p>
@@ -610,8 +616,7 @@ export const DesktopSettingsView: React.FC = () => {
                 <div className="pt-1">
                   <button
                     onClick={() => {
-                      const link = `${typeof window !== 'undefined' ? window.location.origin : ''}/?sp_dc=${encodeURIComponent(cleanSpDc(spotifyCookie))}`;
-                      navigator.clipboard.writeText(link);
+                      navigator.clipboard.writeText(mobileLink);
                       setCopiedMobileLink(true);
                       setTimeout(() => setCopiedMobileLink(false), 2500);
                     }}
