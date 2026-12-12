@@ -179,6 +179,17 @@ export function translateText(text: string, targetLang: 'en' | 'fr'): string | n
     }
   }
 
+  if (out === undefined && core.endsWith('.')) {
+    // The DJ's explanation is put together from known pieces: translate it whole or leave it alone
+    const tr = core.split(/(, |: | (?=\(BPM estimado)|\.$)/).map((p, i) => {
+      if (i % 2 || /^[\dAB →↔]*$/.test(p)) return p;
+      const lower = p[0].toLowerCase() + p.slice(1);
+      const t = translateText(p, targetLang) ?? translateText(lower, targetLang);
+      return t && i === 0 ? t[0].toUpperCase() + t.slice(1) : t;
+    });
+    if (tr.length > 3 && !tr.includes(null)) out = tr.join('');
+  }
+
   if (out === undefined) return null;
   return m[1] + out + m[3];
 }
@@ -217,12 +228,10 @@ function processText(n: Text) {
   if (lang === 'es') return;
   const cur = n.data;
   if (textSet.get(n) === cur) return; // our own write
-  if (!textOrig.has(n)) {
-    textOrig.set(n, cur);
-  }
+  textOrig.set(n, cur); // React reuses text nodes: whatever it writes is the new original
   textSet.delete(n);
   if (skipElement(n.parentElement)) return;
-  const tr = translateText(textOrig.get(n) || cur, lang as 'en' | 'fr');
+  const tr = translateText(cur, lang as 'en' | 'fr');
   if (tr !== null && tr !== cur) {
     textSet.set(n, tr);
     n.data = tr;
@@ -238,12 +247,10 @@ function processAttrs(el: Element) {
     if (set?.get(a) === cur) continue;
     let orig = attrOrig.get(el);
     if (!orig) attrOrig.set(el, (orig = new Map()));
-    if (!orig.has(a)) {
-      orig.set(a, cur);
-    }
+    orig.set(a, cur);
     set?.delete(a);
     if (skipElement(el)) continue;
-    const tr = translateText(orig.get(a) || cur, lang as 'en' | 'fr');
+    const tr = translateText(cur, lang as 'en' | 'fr');
     if (tr !== null && tr !== cur) {
       let s = attrSet.get(el);
       if (!s) attrSet.set(el, (s = new Map()));
