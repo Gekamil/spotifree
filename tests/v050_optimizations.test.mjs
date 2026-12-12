@@ -56,7 +56,7 @@ describe('Spotifree v0.5 Optimizations, Live Extraction & Mood Shelves', () => {
     it('api/playlist.js clears in-memory cache and bypasses stale editorial cache on refresh=true', () => {
       const apiCode = fs.readFileSync(path.resolve('api/playlist.js'), 'utf-8');
       assert.ok(apiCode.includes('MEMORY_PLAYLIST_CACHE.delete(cleanId)'), 'Must delete cleanId from memory cache on refresh');
-      assert.ok(apiCode.includes('!refresh && isEditorial'), 'Must not serve static json when refresh is requested');
+      assert.ok(!apiCode.includes('liveExtractedSession.json'), 'Must never serve the static json, its songs are not the real ones');
     });
 
     it('MobilePlaylistView implements background SWR revalidation without blocking screen', () => {
