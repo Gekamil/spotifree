@@ -347,6 +347,7 @@ export function LyricsFullscreen(p: Props) {
             return (
               <p
                 key={`fl-${idx}-${line.timeMs}`}
+                translate="no"
                 data-fl-line={idx}
                 onClick={() => {
                   if (syncPanelOpen && p.track) {
@@ -400,7 +401,7 @@ export function LyricsFullscreen(p: Props) {
             );
           })
         ) : p.plain ? (
-          <div className="text-[22px] leading-[1.35] font-bold whitespace-pre-line -mt-[20vh]">{p.plain}</div>
+          <div translate="no" className="text-[22px] leading-[1.35] font-bold whitespace-pre-line -mt-[20vh]">{p.plain}</div>
         ) : (
           <p className="text-xl font-bold text-white/80 -mt-[16vh]">No hay letra disponible para esta canción.</p>
         )}

@@ -56,6 +56,9 @@ function build() {
 
   // English number & time patterns
   patternsEn.push(
+    { re: /^(\d+) de (\d+)$/, to: '{0} of {1}' }, // digits only: a free "{0} de {1}" rewrites half of any Spanish phrase
+    { re: /^(\d+) persona$/, to: '{0} person' },
+    { re: /^(\d+) personas$/, to: '{0} people' },
     { re: /^(\d[\d.,]*) canciones$/, to: '{0} songs' },
     { re: /^(\d[\d.,]*) canción$/, to: '{0} song' },
     { re: /^(\d[\d.,]*) canciones, (.+)$/, to: '{0} songs, {1}' },
@@ -87,6 +90,7 @@ function build() {
 
   // French number & time patterns
   patternsFr.push(
+    { re: /^(\d+) de (\d+)$/, to: '{0} sur {1}' },
     { re: /^(\d[\d.,]*) canciones$/, to: '{0} titres' },
     { re: /^(\d[\d.,]*) canción$/, to: '{0} titre' },
     { re: /^(\d[\d.,]*) canciones, (.+)$/, to: '{0} titres, {1}' },

@@ -1078,6 +1078,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                           return (
                             <span
                               key={`mw-${idx}-${wIdx}`}
+                              translate="no"
                               className={`transition-colors duration-150 inline ${
                                 isWordSung
                                   ? 'text-white'
@@ -1089,7 +1090,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                           );
                         })
                       ) : (
-                        <span>{line.text}</span>
+                        <span translate="no">{line.text}</span>
                       )}
                     </span>
                   </p>
@@ -1097,7 +1098,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
               })}
             </div>
           ) : lyrics ? (
-            <div className={`text-white font-bold leading-relaxed whitespace-pre-line text-base h-[220px] overflow-hidden`}>
+            <div translate="no" className={`text-white font-bold leading-relaxed whitespace-pre-line text-base h-[220px] overflow-hidden`}>
               {lyrics}
             </div>
           ) : (

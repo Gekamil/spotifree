@@ -89,7 +89,6 @@ export const EN_DICTIONARY: Record<string, string> = {
   'horas': 'hours',
   'De': 'From',
   'De {0}': 'From {0}',
-  '{0} de {1}': '{0} of {1}',
   '{0} y más': '{0} and more',
   'Volver al inicio': 'Back to home',
   'Volver a la música': 'Back to music',

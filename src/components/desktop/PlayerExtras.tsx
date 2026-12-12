@@ -614,6 +614,7 @@ const MiniPlayerWindow: React.FC = () => {
                       <p
                         key={`${currentTrack.id}-${i}`}
                         data-pip-line={i}
+                        translate="no"
                         style={{
                           fontSize: `${isActive ? activeLyricPx : subLyricPx}px`,
                           opacity: isActive ? 1 : dist === 1 ? 0.56 : 0.28,
