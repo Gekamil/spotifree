@@ -232,7 +232,8 @@ service cloud.firestore {
     // Multiplayer co-listening sessions: shared_sessions/{sessionId}
     // Allow read and write for active session co-listening, cursor presence, and playback sync across all devices
     match /shared_sessions/{sessionId} {
-      allow read, write: if true;
+      // Opening one needs its code: listing every session or deleting them is never allowed
+      allow get, create, update: if true;
     }
 
     // ===============================================================

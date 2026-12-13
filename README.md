@@ -1,6 +1,11 @@
 <div align="center">
 
-<a href="https://spotifreeweb.vercel.app"><img src="./docs/media/banner.jpg" alt="Spotifree en ordenador y móvil: tu música, sin anuncios y totalmente gratis" width="100%" /></a>
+<a href="./README.md"><img src="https://img.shields.io/badge/Espa%C3%B1ol-1ED760?style=for-the-badge" alt="Español" /></a>&nbsp;<a href="./README.en.md"><img src="https://img.shields.io/badge/English-2a2a2a?style=for-the-badge" alt="English" /></a>
+
+<br />
+<br />
+
+<a href="https://www.spotifree.es"><img src="./docs/media/banner.jpg" alt="Spotifree en ordenador y móvil: tu música, sin anuncios y totalmente gratis" width="100%" /></a>
 
 <br />
 <br />
@@ -10,10 +15,10 @@ Modo DJ, karaoke, escucha sin conexión y sesiones compartidas.
 
 <br />
 
-[![Abrir la web](https://img.shields.io/badge/Abrir_la_web-1ED760?style=for-the-badge&logo=spotify&logoColor=black)](https://spotifreeweb.vercel.app)
+[![Abrir la web](https://img.shields.io/badge/Abrir_la_web-1ED760?style=for-the-badge&logo=spotify&logoColor=black)](https://www.spotifree.es)
 [![Descargar APK](https://img.shields.io/badge/Descargar_APK-181818?style=for-the-badge&logo=android&logoColor=3DDC84)](https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk)
 
-[![Versión](https://img.shields.io/badge/versión-1.7.1-1ED760?style=flat-square&labelColor=181818)](./src/data/changelog.ts)
+[![Versión](https://img.shields.io/github/package-json/v/Gekamil/spotifree?style=flat-square&label=versión&labelColor=181818&color=1ED760)](./src/data/changelog.ts)
 [![Build APK](https://img.shields.io/github/actions/workflow/status/Gekamil/spotifree/android-apk.yml?branch=main&style=flat-square&label=build%20apk&labelColor=181818)](https://github.com/Gekamil/spotifree/actions/workflows/android-apk.yml)
 [![Último commit](https://img.shields.io/github/last-commit/Gekamil/spotifree?style=flat-square&label=último%20commit&labelColor=181818&color=2a2a2a)](https://github.com/Gekamil/spotifree/commits/main)
 [![Stars](https://img.shields.io/github/stars/Gekamil/spotifree?style=flat-square&labelColor=181818&color=2a2a2a)](https://github.com/Gekamil/spotifree/stargazers)
@@ -21,7 +26,7 @@ Modo DJ, karaoke, escucha sin conexión y sesiones compartidas.
 
 <br />
 
-[**Demo**](#demo) &nbsp;·&nbsp; [**Características**](#características) &nbsp;·&nbsp; [**Capturas**](#capturas) &nbsp;·&nbsp; [**Arquitectura**](#arquitectura) &nbsp;·&nbsp; [**Instalación**](#instalación)
+[**Demo**](#demo) &nbsp;·&nbsp; [**Características**](#características) &nbsp;·&nbsp; [**Capturas**](#capturas) &nbsp;·&nbsp; [**Arquitectura**](#arquitectura) &nbsp;·&nbsp; [**Instalación**](#instalación) &nbsp;·&nbsp; [**Vídeos**](#vídeos)
 
 </div>
 
@@ -199,7 +204,7 @@ npm run build:apk
 
 En GitHub Actions, [`android-apk.yml`](./.github/workflows/android-apk.yml) se ejecuta con cada `push` a `main` que toque código nativo, la configuración de Capacitor, las dependencias o los recursos de la app. Compila, firma y publica `Spotifree.apk` en la release [`android-latest`](https://github.com/Gekamil/spotifree/releases/tag/android-latest).
 
-En Vercel, el build descarga el último APK para servirlo desde [`/instalar`](https://spotifreeweb.vercel.app/instalar).
+En Vercel, el build descarga el último APK para servirlo desde [`/instalar`](https://www.spotifree.es/instalar).
 
 </details>
 
@@ -244,6 +249,23 @@ spotifree/
 
 <br />
 
+## Novedades de la 1.9
+
+- **Portadas con color propio:** cada lista o mix genera su color de fondo y muestra el título más grande.
+- **Inicio sin repeticiones:** las listas y las fotos ya no se duplican entre secciones.
+- **Mixes diarios distintos para cada cuenta:** pop, género y época, además de listas creadas a partir de YouTube Music y Spotify.
+
+## Novedades de la 1.8
+
+- **Modo invitado:** se puede entrar sin crear una cuenta.
+- **Letras sincronizables:** botón «Sincronizar» para corregir el desfase de una letra.
+- **Giras de artistas:** calendario de conciertos en el perfil.
+- **38 categorías en Explorar todo** e interfaz también en inglés y francés.
+
+<details>
+<summary><b>Versiones anteriores</b></summary>
+<br />
+
 ## Novedades de la 1.7.1
 
 - **Menu de 3 puntos en artistas:** boton de tres puntos (...) en el perfil y cabecera de artistas con opciones de seguir/dejar de seguir, anadir sus temas destacados a la cola, ir a su radio y copiar su enlace.
@@ -275,7 +297,53 @@ spotifree/
 - **Sesión SoundCloud activa bajo demanda y sostenible:** preparación anticipada del siguiente tema y mantenimiento ligero limitado temporalmente mientras escuchas pistas exclusivas de SoundCloud, sin gasto extra en reproducción normal.
 - **Versiones conservadas:** cada APK queda archivado en [Releases](https://github.com/Gekamil/spotifree/releases).
 
+</details>
+
 [Historial completo de versiones](./src/data/changelog.ts)
+
+<br />
+
+## Vídeos
+
+Grabados con la app real, en modo invitado. Pulsa cualquiera para verlo entero.
+
+<table>
+<tr>
+<td width="60%">
+<h3>How deep</h3>
+Un zoom que no para: cada función es una portada de disco y la cámara entra en la siguiente. Buscar, letras, DJ, importar listas, remixes, escucha sin conexión, ecualizador y sesiones con amigos. En inglés.
+<br /><br />
+<a href="./docs/media/video-how-deep.mp4"><b>Ver el vídeo completo</b></a>
+</td>
+<td width="40%" align="center">
+<a href="./docs/media/video-how-deep.mp4"><img src="./docs/media/video-how-deep.webp" alt="Vídeo: How deep" width="270" /></a>
+</td>
+</tr>
+<tr>
+<td width="40%" align="center">
+<a href="./docs/media/video-lights-out.mp4"><img src="./docs/media/video-lights-out.webp" alt="Vídeo: Lights out" width="270" /></a>
+</td>
+<td width="60%">
+<h3>Lights out</h3>
+Piezas reales de la app flotando en la oscuridad: la letra en directo, el editor de mezclas, la velocidad y el importador de listas. En inglés.
+<br /><br />
+<a href="./docs/media/video-lights-out.mp4"><b>Ver el vídeo completo</b></a>
+</td>
+</tr>
+<tr>
+<td width="60%">
+<h3>El mismo logo</h3>
+Un repaso rápido a las funciones que termina con todos los iconos que puedes poner a la app. En español.
+<br /><br />
+<a href="./docs/media/video-mismo-logo.mp4"><b>Ver el vídeo completo</b></a>
+</td>
+<td width="40%" align="center">
+<a href="./docs/media/video-mismo-logo.mp4"><img src="./docs/media/video-mismo-logo.webp" alt="Vídeo: El mismo logo" width="270" /></a>
+</td>
+</tr>
+</table>
+
+<sub>Música de «Lights out»: «Cardgage (Instrumental)», de N.SΔss, <a href="https://creativecommons.org/licenses/by/4.0/deed.es">CC BY 4.0</a>, editada. «How deep» solo lleva efectos de sonido.</sub>
 
 <br />
 
@@ -288,6 +356,12 @@ Este proyecto es software libre bajo licencia **[GNU Affero General Public Licen
 - **Código abierto con copyleft estricto:** puedes estudiar, modificar y distribuir el código manteniendo intactos los avisos de copyright y este archivo [NOTICE](./NOTICE).
 - **Obligación en web y forks:** cualquier versión modificada —incluida una desplegada en servidor/web pública sin distribuir instaladores— debe publicar íntegro su código fuente bajo la misma licencia `AGPL-3.0` y acreditar al autor original.
 - **Marca y firma oficial:** el nombre del proyecto, los iconos propios y la firma criptográfica de los lanzamientos oficiales permanecen reservados y no autorizan suplantar la aplicación original.
+
+<br />
+
+## Contacto
+
+Para cualquier consulta, aviso legal o solicitud de retirada de contenido: [jorgeperezvk2018@gmail.com](mailto:jorgeperezvk2018@gmail.com). Los fallos de seguridad, también por correo y no en un issue público.
 
 <br />
 
