@@ -323,7 +323,6 @@ This project is free software under the **[GNU Affero General Public License v3.
 
 - **Open source with strong copyleft:** you may study, modify and distribute the code as long as you keep the copyright notices and the [NOTICE](./NOTICE) file.
 - **Web deployments and forks:** any modified version, including one that only runs on a public server or website, must publish its full source code under `AGPL-3.0` and credit the original author.
-- **Brand and official signature:** the project name, its own icons and the cryptographic signature of official releases are reserved, and may not be used to impersonate the original app.
 
 <br />
 
