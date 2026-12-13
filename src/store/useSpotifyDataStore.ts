@@ -300,7 +300,7 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
         image: 'https://charts-images.scdn.co/assets/locale_en/regional/daily/region_gb_default.jpg',
       },
       {
-        id: '37i9dQZEVXbLiRSasKsNU9',
+        id: '37i9dQZF1DX2L0iB23Enbq',
         title: 'Top Canciones: Viral Global',
         subtitle: 'Las canciones virales que estan explotando en redes',
         image: 'https://charts-images.scdn.co/assets/locale_en/viral/daily/region_global_default.jpg',
@@ -315,7 +315,7 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
     hasSeeAll: true,
     cards: [
       {
-        id: '37i9dQZF1DX1X23oo91SSv',
+        id: '37i9dQZF1DWVuV87wUBNwc',
         title: 'Hits du Moment',
         subtitle: 'Les plus gros tubes en France et a l international',
         image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
@@ -327,7 +327,7 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
         image: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=600&auto=format&fit=crop&q=80',
       },
       {
-        id: '37i9dQZF1DWVlYsZCUQIMh',
+        id: '37i9dQZF1DX9SvXmR7wQty',
         title: 'Grand Hit',
         subtitle: 'Toutes les nouveautes francaises incontournables',
         image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=600&auto=format&fit=crop&q=80',
@@ -348,7 +348,7 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
     hasSeeAll: true,
     cards: [
       {
-        id: '37i9dQZF1DX8SfyweGQcsQ',
+        id: '37i9dQZF1DWZjqjZMudx9T',
         title: 'Mansión Reggaeton',
         subtitle: 'Los mayores exitos del reggaeton y perreo',
         image: 'https://cdn-images.dzcdn.net/images/artist/0c584f1fc8c55a604545bbae3c8a3b1b/500x500-000000-80-0-0.jpg',
@@ -428,7 +428,7 @@ export const DEFAULT_PUBLIC_PLAYLISTS: Playlist[] = [
     is_pinned: false,
   } as any,
   {
-    id: '37i9dQZF1DX1X23oo91SSv',
+    id: '37i9dQZF1DWVuV87wUBNwc',
     name: 'Hits du Moment',
     description: 'Les plus gros tubes en France et a l international.',
     images: [{ url: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg' }],

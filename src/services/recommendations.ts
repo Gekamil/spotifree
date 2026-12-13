@@ -78,7 +78,7 @@ export const CURATED_RECOMMENDATION_POOL: CuratedRecommendationEntry[] = [
     genre: 'urban_latin',
   },
   {
-    id: '37i9dQZF1DX8SfyweGQcsQ',
+    id: '37i9dQZF1DWZjqjZMudx9T',
     title: 'Mansión Reggaeton',
     subtitle: 'El sonido oficial del perreo y los hits de reggaeton más sonados.',
     image: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/b1/e2/3f/b1e23f6e-29ba-c816-cd4a-2f995c19a25d/886447345481.jpg/600x600bb.jpg',
@@ -114,7 +114,7 @@ export const CURATED_RECOMMENDATION_POOL: CuratedRecommendationEntry[] = [
     genre: 'pop_charts',
   },
   {
-    id: '37i9dQZEVXbLiRSasKsNU9',
+    id: '37i9dQZF1DWVJv1UsWItkB',
     title: 'Top Canciones: Viral España',
     subtitle: 'Las canciones y audios que se están viralizando con más fuerza.',
     image: 'https://charts-images.scdn.co/assets/locale_en/viral/daily/region_es_default.jpg',
@@ -143,14 +143,14 @@ export const CURATED_RECOMMENDATION_POOL: CuratedRecommendationEntry[] = [
     genre: 'rock_indie',
   },
   {
-    id: '37i9dQZF1DX9qNs32f2WzD',
+    id: '37i9dQZF1DWYN0zdqzbEwl',
     title: 'Rock en Español',
     subtitle: 'Las guitarras más potentes y míticas del rock hispano.',
     image: 'https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/53/f3/fc/53f3fccd-2024-789e-8858-c9562cc1edfa/886449216321.jpg/600x600bb.jpg',
     genre: 'rock_indie',
   },
   {
-    id: '37i9dQZF1DX9tBL39mXN61',
+    id: '37i9dQZF1DWU6aakG7fctq',
     title: 'Indie Español',
     subtitle: 'Sonidos frescos, independientes y alternativos de la escena actual.',
     image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/69/49/f1/6949f1a9-db34-b9cb-4e58-6321d007c79b/artwork.jpg/600x600bb.jpg',
@@ -158,14 +158,14 @@ export const CURATED_RECOMMENDATION_POOL: CuratedRecommendationEntry[] = [
   },
   // Discovery & New Music
   {
-    id: '37i9dQZEVXcQ9NknPpJyRU',
+    id: '37i9dQZF1DWWjGdmeTyeJ6',
     title: 'Descubrimiento Semanal',
     subtitle: 'Joyas ocultas y recomendaciones musicales seleccionadas para ti.',
     image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4a/b8/51/4ab851d0-7c24-2406-6647-d6622f99d39b/199066743287.jpg/600x600bb.jpg',
     genre: 'discovery_new',
   },
   {
-    id: '37i9dQZEVXbxJjY5x43H57',
+    id: '37i9dQZF1DX4JAvHpjipBk',
     title: 'Radar de Novedades',
     subtitle: 'Los últimos lanzamientos de los artistas que están despuntando.',
     image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/42/dd/bb/42ddbb2d-ff39-cf04-7667-2872e77a6ca7/197338933862.jpg/600x600bb.jpg',
@@ -236,7 +236,7 @@ export const CURATED_RECOMMENDATION_POOL: CuratedRecommendationEntry[] = [
     genre: 'discovery_new',
   },
   {
-    id: '37i9dQZF1DX2RxBhJY4Lbh',
+    id: '37i9dQZF1DX2RxBh64BHjQ',
     title: 'Most Necessary',
     subtitle: 'Sonido urbano, beats actuales y voces emergentes del hip-hop.',
     image: 'https://cdn-images.dzcdn.net/images/artist/be0a7c550567f4af0ed202d7235b74d6/500x500-000000-80-0-0.jpg',

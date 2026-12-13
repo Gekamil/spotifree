@@ -20,19 +20,19 @@ export const CATEGORY_HUBS: Record<
         title: 'Descubrir música nueva',
         cards: [
           {
-            id: '37i9dQZF1DWY1Pf31eEcxL',
+            id: '37i9dQZF1DX6PYajiT4pAf',
             title: 'Novedades Viernes España',
             subtitle: 'Lo más nuevo de Quevedo, Saiko, Myke Towers y más.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZEVXcQ9NknPpJyRU',
+            id: '37i9dQZF1DWWjGdmeTyeJ6',
             title: 'Descubrimiento semanal',
             subtitle: 'Joyas ocultas y canciones seleccionadas para ti.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4a/b8/51/4ab851d0-7c24-2406-6647-d6622f99d39b/199066743287.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZEVXbxJjY5x43H57',
+            id: '37i9dQZF1DX4JAvHpjipBk',
             title: 'Radar de Novedades',
             subtitle: 'Las novedades de los artistas que sigues.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/42/dd/bb/42ddbb2d-ff39-cf04-7667-2872e77a6ca7/197338933862.jpg/600x600bb.jpg',
@@ -112,7 +112,7 @@ export const CATEGORY_HUBS: Record<
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/e9/c5/a8/e9c5a8a0-d698-137b-2e85-cf3a8d9548f8/190295303372.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DWY1Pf31eEcxL',
+            id: '37i9dQZF1DWUa8ZRTfalHk',
             title: 'Novedades Pop',
             subtitle: 'Estrenos y tendencias del pop internacional.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
@@ -178,7 +178,7 @@ export const CATEGORY_HUBS: Record<
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/1e/14/58/1e145814-281a-58e0-3ab1-145f5d1af421/886443673441.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX35Nm1Qj1v4b',
+            id: '37i9dQZF1DXaQm3ZVg9Z2X',
             title: 'Coldplay & Alt Rock',
             subtitle: 'Himnos de estadio y rock melódico.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/f5/93/8c/f5938c49-964c-31d1-4b33-78b634f71fb7/190295978075.jpg/600x600bb.jpg',
@@ -211,7 +211,7 @@ export const CATEGORY_HUBS: Record<
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/68/7f/d5/687fd582-2387-5044-a881-0bc4f0697338/825646194315.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX8tZsk68tuED',
+            id: '37i9dQZF1DZ06evO1mCYVO',
             title: 'Tiësto Sessions',
             subtitle: 'La mejor selección electrónica actual.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/cf/81/b8/cf81b800-bc37-cb1e-008e-a1211ce21d19/075679803429.jpg/600x600bb.jpg',
@@ -238,13 +238,13 @@ export const CATEGORY_HUBS: Record<
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/69/9c/b5/699cb5d6-115c-ff73-9d26-e57ea4350d72/887828031795.png/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX7F6T2n25n8F',
+            id: '37i9dQZF1DZ06evO461VWU',
             title: 'Love of Lesbian Radio',
             subtitle: 'Letras poéticas y melodías inolvidables.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/0e/97/ff/0e97ffd8-fc2b-1d00-393b-0808495a5b56/825646482818.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX7gP9a3y8z8x',
+            id: '37i9dQZF1DZ06evO04caZO',
             title: 'The Strokes Vibes',
             subtitle: 'Clásicos y esenciales del indie rock moderno.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/9c/ae/7a/9cae7a72-29ed-08aa-1b42-913776bbb6ec/886443855571.jpg/600x600bb.jpg',
@@ -259,19 +259,19 @@ export const CATEGORY_HUBS: Record<
         title: 'Himnos y Clásicos del Fútbol',
         cards: [
           {
-            id: '37i9dQZF1DX748dD4y06Xh',
+            id: '37i9dQZF1DXaoALgva1Aqr',
             title: 'Himnos del Fútbol',
             subtitle: 'La emoción de las gradas y el día del partido.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/63/57/9f/63579f9a-794d-e397-c825-3776299e00b2/cover.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DXaW3t2z7y5aX',
+            id: '37i9dQZF1DX70RN3TfWWJh',
             title: 'Motivación & Pre-Partido',
             subtitle: 'Canciones para motivarte y darlo todo en el campo.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/f0/91/5a/f0915a91-0d8d-4206-b9bc-9de4ff94c255/876061.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX0h0MNsuTqOQ',
+            id: '37i9dQZF1DWSJHnPb1f0X3',
             title: 'Beast Mode Cardio',
             subtitle: 'Ritmo constante para entrenamientos intensos.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a5/7e/97/a57e978e-6c3c-7ff5-d683-9976e754faac/8445888314351.png/600x600bb.jpg',
@@ -325,13 +325,13 @@ export const CATEGORY_HUBS: Record<
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/b6/74/4d/b6744dbd-77ed-413a-3777-5ac6a2e780eb/197188732554.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX5h7gA6318s9',
+            id: '37i9dQZF1DZ06evO1CiLLR',
             title: 'Saiko & Nueva Ola',
             subtitle: 'Sonido futurista y barras afiladas.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/36/86/e0/3686e0dc-633a-bb7c-7e02-813b57b22049/5063010827741_cover.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DX9l9p1b0z7Y1',
+            id: '37i9dQZF1DZ06evO1AVNEQ',
             title: 'Ferxxo 100',
             subtitle: 'Los mejores perreos y barras de Feid.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/49/8d/b0/498db03e-5a0f-04fb-91c2-cd33d425f44b/22UMGIM88226.rgb.jpg/600x600bb.jpg',
@@ -346,19 +346,19 @@ export const CATEGORY_HUBS: Record<
         title: 'Descubrimientos & Novedades',
         cards: [
           {
-            id: '37i9dQZEVXcQ9NknPpJyRU',
+            id: '37i9dQZF1DWWjGdmeTyeJ6',
             title: 'Descubrimiento semanal',
             subtitle: 'Joyas ocultas y recomendaciones para ti.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4a/b8/51/4ab851d0-7c24-2406-6647-d6622f99d39b/199066743287.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZEVXbxJjY5x43H57',
+            id: '37i9dQZF1DX4JAvHpjipBk',
             title: 'Radar de Novedades',
             subtitle: 'Lo último de tus artistas preferidos.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
           },
           {
-            id: '37i9dQZF1DWY1Pf31eEcxL',
+            id: '37i9dQZF1DX6PYajiT4pAf',
             title: 'Novedades Viernes',
             subtitle: 'Los lanzamientos más frescos de la semana.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/42/dd/bb/42ddbb2d-ff39-cf04-7667-2872e77a6ca7/197338933862.jpg/600x600bb.jpg',
@@ -373,7 +373,7 @@ export const CATEGORY_HUBS: Record<
         title: 'Especialmente para ti',
         cards: [
           {
-            id: '37i9dQZEVXcQ9NknPpJyRU',
+            id: '37i9dQZF1DWWjGdmeTyeJ6',
             title: 'Descubrimiento semanal',
             subtitle: 'Tu mezcla personalizada semanal.',
             image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4a/b8/51/4ab851d0-7c24-2406-6647-d6622f99d39b/199066743287.jpg/600x600bb.jpg',
