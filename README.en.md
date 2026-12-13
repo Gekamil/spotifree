@@ -5,7 +5,7 @@
 <br />
 <br />
 
-<a href="https://www.spotifree.es"><img src="./docs/media/banner.jpg" alt="Spotifree on desktop and mobile: your music, no ads, completely free" width="100%" /></a>
+<a href="https://www.spotifree.es"><img src="./docs/media/banner.webp" alt="Spotifree: free music, no ads" width="100%" /></a>
 
 <br />
 <br />
