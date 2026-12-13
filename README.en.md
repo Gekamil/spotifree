@@ -327,6 +327,12 @@ This project is free software under the **[GNU Affero General Public License v3.
 
 <br />
 
+## Contact
+
+For questions, legal notices or content removal requests: [jorgeperezvk2018@gmail.com](mailto:jorgeperezvk2018@gmail.com). Please report security issues by email too, not in a public issue.
+
+<br />
+
 ---
 
 <div align="center">

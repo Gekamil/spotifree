@@ -359,6 +359,12 @@ Este proyecto es software libre bajo licencia **[GNU Affero General Public Licen
 
 <br />
 
+## Contacto
+
+Para cualquier consulta, aviso legal o solicitud de retirada de contenido: [jorgeperezvk2018@gmail.com](mailto:jorgeperezvk2018@gmail.com). Los fallos de seguridad, también por correo y no en un issue público.
+
+<br />
+
 ---
 
 <div align="center">
