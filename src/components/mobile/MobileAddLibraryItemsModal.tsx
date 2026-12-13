@@ -126,7 +126,7 @@ const DEFAULT_POPULAR_CANDIDATES: LibraryCandidateItem[] = [
     subtitle: 'Playlist • Spotify',
   },
   {
-    id: '37i9dQZF1DX8SfyweOX9ve',
+    id: '37i9dQZF1DWZjqjZMudx9T',
     name: 'Mansión Reggaetón',
     type: 'playlist',
     image: 'https://cdn-images.dzcdn.net/images/cover/fee4b7345f658a57a39747bf24b7466b-75aca8c6d242de6db22a9e22fbbf1ba9-7b2f6f5a8aeabafef0bd9ee26f937423-83d6fc387d304ee19772bf970ab7b477/250x250-000000-80-0-0.jpg',

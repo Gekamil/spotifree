@@ -34,7 +34,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Made For You',
     bgColor: 'rgb(30, 50, 100)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4a/b8/51/4ab851d0-7c24-2406-6647-d6622f99d39b/199066743287.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZEVXcQ9NknPpJyRU',
+    playlistId: '37i9dQZF1DWWjGdmeTyeJ6',
   },
   {
     id: 'cat-novedades',
@@ -42,7 +42,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'New Releases',
     bgColor: 'rgb(45, 70, 185)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DWY1Pf31eEcxL',
+    playlistId: '37i9dQZF1DX6PYajiT4pAf',
   },
   {
     id: 'cat-latina',
@@ -74,7 +74,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Football',
     bgColor: 'rgb(13, 115, 236)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a5/7e/97/a57e978e-6c3c-7ff5-d683-9976e754faac/8445888314351.png/600x600bb.jpg',
-    playlistId: '37i9dQZF1DX748dD4y06Xh',
+    playlistId: '37i9dQZF1DXaoALgva1Aqr',
   },
   {
     id: 'cat-listas',
@@ -122,7 +122,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'R&B',
     bgColor: 'rgb(220, 20, 140)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DX4SBhb3fqAp5',
+    playlistId: '37i9dQZF1DX4SBhb3fqCJd',
   },
   {
     id: 'cat-flamenco',
@@ -130,7 +130,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Flamenco',
     bgColor: 'rgb(188, 89, 0)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/b1/e2/3f/b1e23f6e-29ba-c816-cd4a-2f995c19a25d/886447345481.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DX6t3TkmV0wPz',
+    playlistId: '37i9dQZF1DWTfrrcwZAlVH',
   },
   {
     id: 'cat-dormir',
@@ -170,7 +170,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Party',
     bgColor: 'rgb(83, 122, 161)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/33/87/c8/3387c827-adaa-681d-bd10-ce7d8e888b9c/22UMGIM21054.rgb.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DXa2PvUikemBt',
+    playlistId: '37i9dQZF1DX9vJ2U3sN7xj',
   },
   {
     id: 'cat-coche',
@@ -226,7 +226,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Soul & Funk',
     bgColor: 'rgb(140, 25, 50)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/b1/e2/3f/b1e23f6e-29ba-c816-cd4a-2f995c19a25d/886447345481.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DWWvh2vxOiNKw',
+    playlistId: '37i9dQZF1DWWvhKV4FBciw',
   },
   {
     id: 'cat-kpop',
@@ -282,7 +282,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Acoustic',
     bgColor: 'rgb(13, 115, 236)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/b1/e2/3f/b1e23f6e-29ba-c816-cd4a-2f995c19a25d/886447345481.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DX504rAc6Rkpm',
+    playlistId: '37i9dQZF1DXd9zR7tdziuQ',
   },
   {
     id: 'cat-soundtracks',
@@ -314,6 +314,6 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Kids & Family',
     bgColor: 'rgb(141, 103, 171)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a5/7e/97/a57e978e-6c3c-7ff5-d683-9976e754faac/8445888314351.png/600x600bb.jpg',
-    playlistId: '37i9dQZF1DX1M569x29V96',
+    playlistId: '37i9dQZF1DZ06evO1AkX6w',
   },
 ];
