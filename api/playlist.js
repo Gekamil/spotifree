@@ -10,6 +10,36 @@ import {
 import { hydrateUnofficialRelease } from './_lib/unofficialCatalog.js';
 import { resolveCanonicalUnofficialId } from '../src/data/unofficialReleases.js';
 
+// Playlists that no longer exist on Spotify, still saved in user libraries and installed APKs
+export const RETIRED_PLAYLISTS = {
+  '37i9dQZEVXcQ9NknPpJyRU': '37i9dQZF1DWWjGdmeTyeJ6', // Descubrimiento semanal → Fresh Finds
+  '37i9dQZEVXbxJjY5x43H57': '37i9dQZF1DX4JAvHpjipBk', // Radar de Novedades → New Music Friday
+  '37i9dQZEVXbLiRSasKsNU9': '37i9dQZF1DX2L0iB23Enbq', // Viral → Viral Hits
+  '37i9dQZF1DWY1Pf31eEcxL': '37i9dQZF1DX6PYajiT4pAf', // Novedades Viernes España
+  '37i9dQZF1DX8SfyweGQcsQ': '37i9dQZF1DWZjqjZMudx9T', // Mansión Reggaetón
+  '37i9dQZF1DX8SfyweOX9ve': '37i9dQZF1DWZjqjZMudx9T', // Mansión Reggaetón
+  '37i9dQZF1DX748dD4y06Xh': '37i9dQZF1DXaoALgva1Aqr', // Football Anthems
+  '37i9dQZF1DX4SBhb3fqAp5': '37i9dQZF1DX4SBhb3fqCJd', // RNB X
+  '37i9dQZF1DX6t3TkmV0wPz': '37i9dQZF1DWTfrrcwZAlVH', // Flamenco 100%
+  '37i9dQZF1DXa2PvUikemBt': '37i9dQZF1DX9vJ2U3sN7xj', // Fiesta
+  '37i9dQZF1DWWvh2vxOiNKw': '37i9dQZF1DWWvhKV4FBciw', // Funk & Soul Classics
+  '37i9dQZF1DX504rAc6Rkpm': '37i9dQZF1DXd9zR7tdziuQ', // Hits acústicos
+  '37i9dQZF1DX1M569x29V96': '37i9dQZF1DZ06evO1AkX6w', // Canciones Infantiles
+  '37i9dQZF1DX35Nm1Qj1v4b': '37i9dQZF1DXaQm3ZVg9Z2X', // This Is Coldplay
+  '37i9dQZF1DX7F6T2n25n8F': '37i9dQZF1DZ06evO461VWU', // This Is Love of Lesbian
+  '37i9dQZF1DX7gP9a3y8z8x': '37i9dQZF1DZ06evO04caZO', // This Is The Strokes
+  '37i9dQZF1DX8tZsk68tuED': '37i9dQZF1DZ06evO1mCYVO', // This Is Tiësto
+  '37i9dQZF1DX0h0MNsuTqOQ': '37i9dQZF1DWSJHnPb1f0X3', // Cardio
+  '37i9dQZF1DXaW3t2z7y5aX': '37i9dQZF1DX70RN3TfWWJh', // Workout
+  '37i9dQZF1DX5h7gA6318s9': '37i9dQZF1DZ06evO1CiLLR', // This Is SAIKO
+  '37i9dQZF1DX9l9p1b0z7Y1': '37i9dQZF1DZ06evO1AVNEQ', // This Is Feid
+  '37i9dQZF1DX9tBL39mXN61': '37i9dQZF1DWU6aakG7fctq', // el nuevo indie
+  '37i9dQZF1DX9qNs32f2WzD': '37i9dQZF1DWYN0zdqzbEwl', // Rock en Español
+  '37i9dQZF1DX2RxBhJY4Lbh': '37i9dQZF1DX2RxBh64BHjQ', // Most Necessary
+  '37i9dQZF1DX1X23oo91SSv': '37i9dQZF1DWVuV87wUBNwc', // Hits du Moment
+  '37i9dQZF1DWVlYsZCUQIMh': '37i9dQZF1DX9SvXmR7wQty', // Nouveautés francophones
+};
+
 function stripHtml(text) {
   if (!text) return '';
   return text
@@ -111,6 +141,12 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
 
   if (!cleanId) {
     throw new Error('ID de playlist no proporcionado');
+  }
+
+  // Keep the requested id, so a saved playlist still matches its entry in the library
+  if (RETIRED_PLAYLISTS[cleanId]) {
+    const current = await resolveSpotifyPlaylist(RETIRED_PLAYLISTS[cleanId], { cookie, token, refresh, offset, limit });
+    return { ...current, id: cleanId };
   }
 
   // Check in-memory instant cache (valid for 3 minutes unless refresh is requested)
@@ -427,29 +463,6 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
       console.warn('[Playlist API] Artist fetch error:', e.message);
     }
   }
-
-  // 0. Check pre-extracted cached playlist details from session feed (instant resolution for recommended cards & shelves)
-  try {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const sessionFile = path.resolve('src/data/liveExtractedSession.json');
-    if (fs.existsSync(sessionFile)) {
-      const sessionData = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
-      // Only Spotify's editorial playlists (37i9dQZF1D…, the same for everyone). Personal lists of
-      // the account the file was extracted from (its mixes, its own playlists) are never served.
-      const isEditorial = /^37i9dQZF1D/.test(cleanId);
-      if (!refresh && isEditorial && sessionData.cachedPlaylistDetails && sessionData.cachedPlaylistDetails[cleanId]) {
-        const cached = sessionData.cachedPlaylistDetails[cleanId];
-        if (cached?.tracks?.items && cached.tracks.items.length > 0) {
-          const cover = cached.images?.[0]?.url || '';
-          if (cover.includes('/img/daily/') && !cached.bannerUrl) {
-            cached.bannerUrl = cover;
-          }
-          return cached;
-        }
-      }
-    }
-  } catch {}
 
   const cleanCookie = cleanSpDcString(cookie);
   const isLikedCheck = cleanId === 'collection-tracks' || cleanId === 'liked-songs' || cleanId === 'tracks' || cleanId === 'collection:tracks';
