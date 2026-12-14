@@ -378,6 +378,8 @@ describe('Playlist Automix', () => {
     const mix = P.planPlaylistPair(a, b, 27);
     assert.equal(mix.syncRate, 1);
     assert.equal(mix.compases, 2);
+    b.analysis.tempoSource = 'analysis';
+    assert.equal(P.planPlaylistPair(a, b, 27).syncRate, undefined);
   });
 
   it('only registers playlist playback contexts, leaving unrelated contexts alone', () => {

@@ -1983,7 +1983,10 @@ class AudioEngine {
       this.stopTransitionAudition();
       onEnded();
     };
+    let lastAdvance = performance.now();
+    let lastPlayed = -1;
     this.auditionInterval = window.setInterval(() => {
+      if (run !== this.auditionId) return;
       if (!started && (a.currentTime >= mixStart || a.ended)) {
         started = true;
         b.play().then(() => {
@@ -2000,6 +2003,13 @@ class AudioEngine {
       b.volume = volume * gains.inVol;
       if (p >= 0.8) b.playbackRate = 1 + (rate - 1) * (1 - p) / 0.2;
       const played = started ? mixStart - start + elapsed : a.currentTime - start;
+      if (played > lastPlayed + 0.02) {
+        lastPlayed = played;
+        lastAdvance = performance.now();
+      } else if (performance.now() - lastAdvance > 6000) {
+        finish();
+        return;
+      }
       onProgress(Math.min(1, Math.max(0, played / total)));
       if (played >= total || b.ended || b.error || a.error) finish();
     }, 25);

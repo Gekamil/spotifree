@@ -237,6 +237,13 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
   let tempoRelErr: number | undefined;
   // Fuse with Deezer's BPM when it exists: if our estimate is a metrical multiple of it
   // (x2, /2, 3:2, 2:3), take the multiple that agrees with Deezer.
+  // A fresh decode can move from a triplet subdivision to the pulse or
+  // vice versa. Keep the prior reference and withhold the disputed grid.
+  if (prev?.tempoSource === 'analysis' && prev.tempo > 40 &&
+      [1.5, 2 / 3].some(ratio => Math.abs(tempo / prev.tempo - ratio) < 0.012)) {
+    tempo = prev.tempo;
+    gridUnreliable = true;
+  }
   if (prev?.tempoSource === 'deezer' && prev.tempo > 40) {
     let best = tempo;
     let bestRatio = 1;

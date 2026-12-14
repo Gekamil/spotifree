@@ -531,6 +531,8 @@ export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number,
   const handoff = planEnergyHandoff(fallback, tail, head, end, entry, nonce);
   if (!known || !tail.bpm || !head.bpm || tail.downbeatSec == null || head.downbeatSec == null ||
       harmony.relation === 'clash') return handoff;
+  if ([a.analysis, b.analysis].some(data => data?.tempoSource === 'analysis' &&
+      data.head?.voiced && data.downbeatOffsetSec == null)) return handoff;
   const bpmA = edgeTempo(tail.bpm, a.tempo);
   const measuredB = edgeTempo(head.bpm, b.tempo);
   const bpmB = bpmA && measuredB && [measuredB, measuredB * 2, measuredB / 2].find(t => Math.abs(bpmA / t - 1) <= 0.035);

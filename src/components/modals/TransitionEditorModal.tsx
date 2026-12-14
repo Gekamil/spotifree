@@ -364,6 +364,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      auditionRunRef.current++;
       audioEngine.stopTransitionAudition();
       djTransitionService.stopAudition();
     };
@@ -508,11 +509,13 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
           trackB,
           config,
           (progress) => {
+            if (run !== auditionRunRef.current) return;
             setIsAuditionLoading(false);
             setIsPlayingAudition(true);
             setAuditionProgress(progress);
           },
           () => {
+            if (run !== auditionRunRef.current) return;
             setIsPlayingAudition(false);
             setIsAuditionLoading(false);
             setAuditionProgress(0);
@@ -527,6 +530,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
           setTimeout(() => setToastMessage(null), 3000);
         }
       } catch {
+        if (run !== auditionRunRef.current) return;
         setIsAuditionLoading(false);
         setIsPlayingAudition(false);
       }
