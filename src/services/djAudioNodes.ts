@@ -10,6 +10,7 @@ export interface DJChannelStrip {
   readonly eqHigh: BiquadFilterNode;       // highshelf, 4000Hz, gain -40dB to +6dB
   readonly filterSweep: BiquadFilterNode;  // highpass/lowpass, Q=2.0-3.5
   readonly delayNode: DelayNode;           // beat-synchronized delay line (max 5.0s)
+  readonly delayReturn: GainNode;
   readonly delayFeedback: GainNode;        // feedback gain <= 0.80
   readonly delayDampFilter: BiquadFilterNode; // highpass damping at 250Hz, Q=0.7
   readonly stutterGain: GainNode;          // rhythmic loop roll gating
@@ -39,7 +40,7 @@ export interface FilterSweepOptions {
 // ============================================================================
 
 /**
- * Creates and connects a complete 10-node DJ DSP channel strip on the provided AudioContext.
+ * Creates and connects a complete DJ DSP channel strip on the provided AudioContext.
  *
  * Graph Topology:
  * - Primary Dry Path: inputNode -> eqLow -> eqMid -> eqHigh -> filterSweep -> stutterGain -> outputNode
@@ -77,6 +78,9 @@ export function createDJChannelStrip(audioCtx: AudioContext): DJChannelStrip {
   const delayNode = audioCtx.createDelay(5.0);
   delayNode.delayTime.value = 0.0;
 
+  // A zero-delay line still carries a copy of the input, bypassing the EQ.
+  const delayReturn = audioCtx.createGain();
+  delayReturn.gain.value = 0;
   const delayFeedback = audioCtx.createGain();
   delayFeedback.gain.value = 0.65; // Safe default feedback < 0.80
 
@@ -105,7 +109,8 @@ export function createDJChannelStrip(audioCtx: AudioContext): DJChannelStrip {
   delayNode.connect(delayFeedback);
   delayFeedback.connect(delayDampFilter);
   delayDampFilter.connect(delayNode);
-  delayNode.connect(outputNode);
+  delayNode.connect(delayReturn);
+  delayReturn.connect(outputNode);
 
   return {
     inputNode,
@@ -114,6 +119,7 @@ export function createDJChannelStrip(audioCtx: AudioContext): DJChannelStrip {
     eqHigh,
     filterSweep,
     delayNode,
+    delayReturn,
     delayFeedback,
     delayDampFilter,
     stutterGain,
@@ -267,6 +273,8 @@ export function scheduleBeatDelay(
 
   // 2. Set tempo-locked delay time and initial feedback
   deck.delayNode.delayTime.setValueAtTime(delaySec, startTime);
+  deck.delayReturn.gain.setTargetAtTime(0.7, startTime, 0.02);
+  deck.delayReturn.gain.setTargetAtTime(0, startTime + duration, 0.02);
   deck.delayFeedback.gain.setValueAtTime(safeFeedback, startTime);
 
   // 3. Mute dry channel at crossover, allowing wet delay tail to wash out
@@ -338,6 +346,8 @@ export function cancelScheduledAutomations(deck: DJChannelStrip, currentTime = 0
   deck.filterSweep.frequency.cancelScheduledValues(currentTime);
   deck.filterSweep.Q.cancelScheduledValues(currentTime);
   deck.delayNode.delayTime.cancelScheduledValues(currentTime);
+  deck.delayReturn.gain.cancelScheduledValues(currentTime);
+  deck.delayReturn.gain.setValueAtTime(0, currentTime);
   deck.delayFeedback.gain.cancelScheduledValues(currentTime);
   deck.stutterGain.gain.cancelScheduledValues(currentTime);
   deck.outputNode.gain.cancelScheduledValues(currentTime);
@@ -374,6 +384,7 @@ export function disposeDJChannelStrip(strip: DJChannelStrip): void {
     strip.eqHigh,
     strip.filterSweep,
     strip.delayNode,
+    strip.delayReturn,
     strip.delayFeedback,
     strip.delayDampFilter,
     strip.stutterGain,

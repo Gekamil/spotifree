@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { Track } from '../../types/spotify';
 import {
+  bpmLabel,
   type AudioFeature,
   getTrackAnalysis,
   resolveClientSideRealFeature,
@@ -14,7 +15,8 @@ import {
   getMixTrackInfo,
   mixStyleName,
   mixStyleOf,
-  planTransition,
+  edgeLevels,
+  planPlaylistPair,
   transitionSwapPoint,
   type MixStyle,
   type PlannedTransition,
@@ -29,12 +31,11 @@ const STYLE_CHIPS: Array<{ id: Exclude<MixStyle, 'linear'>; label: string }> = [
   { id: 'build', label: 'Subidón' },
 ];
 const STYLE_TEXT: Record<MixStyle, string> = {
-  blend:
-    'B entra desde lejos sobre el final de A y va subiendo. A aguanta y luego se va, y las dos solo suenan fuerte un momento. La intro de B termina justo cuando acaba la música de A.',
-  fade: 'Fundido cruzado de potencia constante: el volumen total no baja ni sube mientras una canción da paso a la otra.',
-  linear: 'Fundido lineal: una canción baja mientras la otra sube al mismo ritmo.',
-  cut: 'A suena entera hasta el compás. B ya va sonando en silencio y entra justo en su parte fuerte, sin solapar ritmos.',
-  build: 'A sostiene y deja hueco, sube un barrido suave durante los dos últimos compases y B entra de golpe en su parte fuerte.',
+  blend: 'La intro de B se superpone al final de A con un intercambio de graves cuando la fuente lo permite.',
+  fade: 'Las dos canciones se cruzan con un fundido suave.',
+  linear: 'Una canción baja mientras la otra sube al mismo ritmo.',
+  cut: 'El relevo se concentra alrededor del punto de cambio.',
+  build: 'La entrada de B gana presencia en el tramo final.',
 };
 import { analyzeTrackAudio } from '../../services/trackAnalysisService';
 
@@ -42,15 +43,15 @@ import { analyzeTrackAudio } from '../../services/trackAnalysisService';
 function sourceLabel(f: AudioFeature): string {
   switch (f.source) {
     case 'analysis':
-      return 'Medido del audio';
+      return getTrackAnalysis(f.id)?.audioSource === 'preview' ? 'Fragmento de audio' : 'Audio analizado';
     case 'deezer':
-      return 'BPM de Deezer · tono estimado';
+      return 'BPM de Deezer';
     case 'catalog':
-      return 'Catálogo verificado';
+      return 'Referencia por título';
     case 'artist':
       return 'Estimado por artista';
     default:
-      return 'Estimado';
+      return 'Sin medir';
   }
 }
 import { formatDuration } from '../../utils/formatters';
@@ -159,58 +160,6 @@ function computeTimelineCoordinates(
   };
 }
 
-function generateSpectralWaveform(
-  seedStr: string,
-  count: number,
-  tempo: number
-): SpectralSlice[] {
-  let h = 2166136261;
-  for (let i = 0; i < seedStr.length; i++) {
-    h ^= seedStr.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const seed = h >>> 0;
-
-  const prng = (offset: number) => {
-    let s = (seed + offset * 1013904223) >>> 0;
-    s = (s ^ (s >> 15)) * 2246822507 >>> 0;
-    s = (s ^ (s >> 13)) * 3266489909 >>> 0;
-    return ((s ^ (s >> 16)) >>> 0) / 4294967296;
-  };
-
-  const safeTempo = tempo > 40 && tempo < 240 ? tempo : 128;
-  const beatInterval = Math.max(3, Math.round(120 / safeTempo));
-  const slices: SpectralSlice[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const r1 = prng(i * 3 + 1);
-    const r2 = prng(i * 3 + 2);
-    const r3 = prng(i * 3 + 3);
-
-    const phrasePhase = (i / count) * Math.PI * 4;
-    const macroEnergy = 0.65 + 0.35 * Math.sin(phrasePhase * 0.5 + (seed % 7));
-
-    const beatPhase = i % (beatInterval * 2);
-    const isKick = beatPhase === 0 || beatPhase === beatInterval;
-    const isSnare = beatPhase === Math.floor(beatInterval / 2) || beatPhase === Math.floor(beatInterval * 1.5);
-    const isHiHat = beatPhase % 2 === 1;
-
-    const lowBase = isKick ? 0.75 + r1 * 0.25 : 0.22 + r1 * 0.35;
-    const low = Math.min(1.0, Math.max(0.12, lowBase * macroEnergy));
-
-    const midBase = isSnare ? 0.70 + r2 * 0.30 : 0.28 + r2 * 0.45;
-    const mid = Math.min(1.0, Math.max(0.15, midBase * (0.8 + macroEnergy * 0.2)));
-
-    const highBase = isHiHat ? 0.65 + r3 * 0.35 : (isKick || isSnare ? 0.45 + r3 * 0.35 : 0.20 + r3 * 0.30);
-    const high = Math.min(1.0, Math.max(0.10, highBase * (0.85 + macroEnergy * 0.15)));
-
-    const peak = Math.min(1.0, Math.max(low, Math.max(mid, high)) * (1.05 + r1 * 0.15));
-    slices.push({ low, mid, high, peak });
-  }
-
-  return slices;
-}
-
 export interface TransitionEditorModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -253,6 +202,8 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   const [eqMode, setEqMode] = useState<EQFilterMode>('intercambio_graves_central');
   const [fxMode, setFxMode] = useState<DJFXMode>('ninguno');
   // Where song B enters (seconds) and why the planner chose this transition
+  const [timing, setTiming] = useState<Pick<DJTransitionConfig, 'mixStartSec' | 'syncRate' | 'compases'>>({ compases: 2 });
+  const [swapPoint, setSwapPoint] = useState(0.5);
   const [mixInSec, setMixInSec] = useState<number>(0);
   const [planReason, setPlanReason] = useState<string | null>(null);
   const [planIntensity, setPlanIntensity] = useState<DJTransitionConfig['intensity']>(undefined);
@@ -262,7 +213,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   // True once the user changes something by hand (then new analysis data won't overwrite it)
   const dirtyRef = useRef(false);
   const lastAppliedRef = useRef('');
-  const shownIdeasRef = useRef<Array<{ preset: TransitionPreset; intensity: 'basic' | 'smooth' | 'wow' }>>([]);
+  const applyingPlan = useRef(false);
 
   const applyConfig = (cfg: Partial<PlannedTransition> & Partial<DJTransitionConfig>) => {
     const next = {
@@ -271,14 +222,18 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
       volumeEnvelope: cfg.volumeEnvelope || 'superposicion',
       eqMode: cfg.eqMode || 'intercambio_graves_central',
       fxMode: cfg.fxMode || 'ninguno',
+      swapPoint: cfg.swapPoint ?? 0.5,
       mixInSec: typeof cfg.mixInSec === 'number' ? cfg.mixInSec : 0,
     } as const;
+    applyingPlan.current = true;
     lastAppliedRef.current = JSON.stringify(next);
     setCompases(next.compases);
     setPreset(next.preset);
     setVolumeEnvelope(next.volumeEnvelope);
     setEqMode(next.eqMode);
     setFxMode(next.fxMode);
+    setTiming({ mixStartSec: cfg.mixStartSec, syncRate: cfg.syncRate, compases: next.compases });
+    setSwapPoint(next.swapPoint);
     setMixInSec(next.mixInSec);
     setPlanReason(cfg.reason || null);
     setPlanIntensity(cfg.intensity);
@@ -324,7 +279,6 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   // Load the saved transition for this pair, or the planner's choice (real BPM / key / energy)
   useEffect(() => {
     dirtyRef.current = false;
-    shownIdeasRef.current = [];
     setIdeaNonce(0);
   }, [trackA?.id, trackB?.id]);
 
@@ -337,10 +291,17 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
 
   // Any state that differs from the last applied plan is a manual edit
   useEffect(() => {
+    if (applyingPlan.current) {
+      applyingPlan.current = false;
+      return;
+    }
     if (!lastAppliedRef.current) return;
-    const current = JSON.stringify({ compases, preset, volumeEnvelope, eqMode, fxMode, mixInSec });
-    if (current !== lastAppliedRef.current) dirtyRef.current = true;
-  }, [compases, preset, volumeEnvelope, eqMode, fxMode, mixInSec]);
+    const current = JSON.stringify({ compases, preset, volumeEnvelope, eqMode, fxMode, swapPoint, mixInSec });
+    if (current !== lastAppliedRef.current) {
+      dirtyRef.current = true;
+      setPlanReason(null);
+    }
+  }, [compases, preset, volumeEnvelope, eqMode, fxMode, swapPoint, mixInSec, analysisVersion, trackA?.id, trackB?.id]);
 
   // Measure both songs from their real audio when the editor opens
   useEffect(() => {
@@ -350,11 +311,11 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
       if (trackA.id.includes(id) || trackB.id.includes(id)) setAnalysisVersion((v) => v + 1);
     };
     window.addEventListener(TRACK_ANALYSIS_EVENT, onAnalysis);
-    const needsA = getTrackAnalysis(trackA.id)?.tempoSource !== 'analysis';
+    const needsA = !getTrackAnalysis(trackA.id)?.tail;
     const needsB = getTrackAnalysis(trackB.id)?.tempoSource !== 'analysis';
     if (needsA || needsB) {
       setIsMeasuring(true);
-      Promise.all([needsA ? analyzeTrackAudio(trackA) : null, needsB ? analyzeTrackAudio(trackB) : null]).finally(() =>
+      Promise.all([needsA ? analyzeTrackAudio(trackA, { measureEnd: true }) : null, needsB ? analyzeTrackAudio(trackB) : null]).finally(() =>
         setIsMeasuring(false)
       );
     }
@@ -366,19 +327,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     if (!trackA || !trackB) return;
     const a = getMixTrackInfo(trackA);
     const b = getMixTrackInfo(trackB);
-    // Everything already suggested counts as "recent", so each click explores something new
-    shownIdeasRef.current.push({ preset, intensity: planIntensity || 'smooth' });
-    if (shownIdeasRef.current.length > 4) shownIdeasRef.current.shift();
-    const recent = [...shownIdeasRef.current];
-    // Look for a different style that still fits these two songs
-    let nonce = ideaNonce;
-    let plan = planTransition(a, b, { seed: getDJSessionSeed(), recent, nonce: ++nonce });
-    for (let tries = 0; tries < 12 && plan.preset === preset && plan.compases === compases; tries++) {
-      plan = planTransition(a, b, { seed: getDJSessionSeed(), recent, nonce: ++nonce });
-    }
+    const nonce = ideaNonce + 1;
     setIdeaNonce(nonce);
-    dirtyRef.current = false;
-    applyConfig(plan);
+    applyConfig(planPlaylistPair(a, b, getDJSessionSeed(), nonce));
+    dirtyRef.current = true;
   };
 
   const analysisB = getTrackAnalysis(trackB?.id);
@@ -439,6 +391,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             : { preset: 'crescendo' as TransitionPreset, env: 'curva_s' as VolumeEnvelope, eq: 'intercambio_gradual' as EQFilterMode, bars: 2, intensity: 'wow' as const };
     const bars = fitBars(shape.bars, a.tempo);
     const dur = bars * (240 / (a.tempo > 40 && a.tempo < 240 ? a.tempo : 120));
+    setSwapPoint(style === 'build' ? 0.75 : 0.5);
     setPreset(shape.preset);
     setVolumeEnvelope(shape.env);
     setEqMode(shape.eq);
@@ -454,7 +407,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     if (!trackA || !trackB) return;
     if (p === 'automatica') {
       // Let the planner decide from the real BPM / key / energy of both songs
-      applyConfig(planTransition(getMixTrackInfo(trackA), getMixTrackInfo(trackB), { seed: getDJSessionSeed(), recent: [], nonce: ideaNonce }));
+      applyConfig(planPlaylistPair(getMixTrackInfo(trackA), getMixTrackInfo(trackB), getDJSessionSeed(), ideaNonce));
       dirtyRef.current = true;
       return;
     }
@@ -514,6 +467,9 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     }
   };
 
+  const mixStartSec = timing.compases === compases ? timing.mixStartSec : undefined;
+  const syncRate = currentStyle === 'blend' ? timing.syncRate : undefined;
+
   // Toggle Audition with Real Songs Audio
   const handleToggleAudition = async () => {
     if (!trackA || !trackB) return;
@@ -540,6 +496,9 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
         camelotA: featA.camelot,
         camelotB: featB.camelot,
         mixInSec,
+        swapPoint,
+        mixStartSec,
+        syncRate,
         intensity: planIntensity,
       };
 
@@ -590,6 +549,9 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
       camelotA: featA.camelot,
       camelotB: featB.camelot,
       mixInSec,
+      swapPoint,
+      mixStartSec,
+      syncRate,
       intensity: planIntensity,
       reason: planReason || undefined,
       isCustom: true,
@@ -668,10 +630,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
       height,
       featA.tempo,
       compases,
-      transitionSwapPoint({ preset, volumeEnvelope })
+      transitionSwapPoint({ preset, volumeEnvelope, swapPoint })
     );
     // Same gains the live mix and the preview play
-    const gainsCfg = { preset, volumeEnvelope, eqMode, fxMode, tempoA: featA.tempo };
+    const gainsCfg = { swapPoint, preset, volumeEnvelope, eqMode, fxMode, tempoA: featA.tempo };
     const gainsAt = (p: number) => computeTransitionGains(gainsCfg, p, coords.T_mix);
     const {
       W_leadIn,
@@ -765,9 +727,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
 
     // Layer 2 & 4: Dual-Deck 3-Band Spectral Waveforms
     const numSlices = 120;
-    const barsCount = numSlices;
-    const slicesA = generateSpectralWaveform(trackA.id + trackA.name, barsCount, featA.tempo);
-    const slicesB = generateSpectralWaveform(trackB.id + trackB.name, barsCount, featB.tempo);
+    const profileA = getTrackAnalysis(trackA.id);
+    const endA = profileA?.musicEndSec ?? (trackA.duration_ms || 0) / 1000;
+    const startA = mixStartSec ?? endA - coords.T_mix;
+    const silent: SpectralSlice = { low: 0, mid: 0, high: 0, peak: 0 };
 
     const barWidth = width / numSlices;
     const sliceRenderW = Math.max(1.5, barWidth * 0.82);
@@ -789,8 +752,9 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     // Render Slices across full timeline
     for (let i = 0; i < numSlices; i++) {
       const x = i * barWidth;
-      const sliceA = slicesA[i];
-      const sliceB = slicesB[i];
+      const sec = (x - W_leadIn) / W_mix * coords.T_mix;
+      const sliceA = edgeLevels(profileA?.tail, startA + sec) || silent;
+      const sliceB = edgeLevels(analysisB?.head, mixInSec + sec * (syncRate ?? 1)) || silent;
 
       let volA = 1.0;
       let bassA = 1.0;
@@ -1088,6 +1052,11 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     eqMode,
     fxMode,
     auditionProgress,
+    mixInSec,
+    swapPoint,
+    mixStartSec,
+    syncRate,
+    analysisVersion,
     isOpen,
   ]);
 
@@ -1162,7 +1131,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             {/* Right BPM & Camelot info */}
             <div className="flex flex-col items-end shrink-0 pl-2">
               <span className="text-xs text-[#a7a7a7] font-medium font-['SpotifyMixUI'] tabular-nums">
-                {featA.tempo} bpm
+                {bpmLabel(featA)} bpm
               </span>
               <div className="flex items-center gap-1.5 mt-0.5">
                 <span
@@ -1172,7 +1141,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                     color: featA.textColor || '#000000',
                   }}
                 >
-                  {featA.camelot}
+                  {featA.camelot || '—'}
                 </span>
                 <span className="text-xs text-[#a7a7a7] font-['SpotifyMixUI'] tabular-nums">
                   {formatDuration(trackA.duration_ms)}
@@ -1206,11 +1175,11 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             <div className="flex items-center gap-2 font-medium">
               <span className="text-[#1ed760] flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#1ed760] animate-pulse" />
-                Sin vacíos
+                {getTrackAnalysis(trackA.id)?.tail && analysisB?.head ? 'Audio medido' : 'Curvas de volumen'}
               </span>
               <span>•</span>
               <span>Camelot:</span>
-              <span className="font-bold text-white">{featA.camelot} → {featB.camelot}</span>
+              <span className="font-bold text-white">{featA.camelot || '—'} → {featB.camelot || '—'}</span>
             </div>
           </div>
 
@@ -1311,7 +1280,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             {/* Right BPM & Camelot info */}
             <div className="flex flex-col items-end shrink-0 pl-2">
               <span className="text-xs text-[#a7a7a7] font-medium font-['SpotifyMixUI'] tabular-nums">
-                {featB.tempo} bpm
+                {bpmLabel(featB)} bpm
               </span>
               <div className="flex items-center gap-1.5 mt-0.5">
                 <span
@@ -1321,7 +1290,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                     color: featB.textColor || '#000000',
                   }}
                 >
-                  {featB.camelot}
+                  {featB.camelot || '—'}
                 </span>
                 <span className="text-xs text-[#a7a7a7] font-['SpotifyMixUI'] tabular-nums">
                   {formatDuration(trackB.duration_ms)}
@@ -1343,9 +1312,9 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-[#a7a7a7]">
-                <span>Tempo: <strong className="text-white">{featA.tempo}</strong> → <strong className="text-white">{featB.tempo} BPM</strong></span>
+                <span>Tempo: <strong className="text-white">{bpmLabel(featA)}</strong> → <strong className="text-white">{bpmLabel(featB)} BPM</strong></span>
                 <span>•</span>
-                <span>Clave: <strong className="text-white">{featA.camelot}</strong> → <strong className="text-white">{featB.camelot}</strong></span>
+                <span>Clave: <strong className="text-white">{featA.camelot || '—'}</strong> → <strong className="text-white">{featB.camelot || '—'}</strong></span>
               </div>
             </div>
             {planReason && (
@@ -1381,17 +1350,29 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
               </button>
             </div>
 
+            <label className="block space-y-1 pt-2 border-t border-white/10">
+              <span className="flex justify-between text-xs font-bold text-white">
+                Punto de relevo
+                <span>{Math.round(swapPoint * 100)} %</span>
+              </span>
+              <input type="range" min="20" max="80" step="1" value={Math.round(swapPoint * 100)}
+                aria-label="Punto de relevo" className="w-full accent-[#1ed760]"
+                onChange={event => {
+                  setSwapPoint(Number(event.target.value) / 100);
+                  setPlanReason(null);
+                }} />
+            </label>
             {/* Song B entry point */}
             <div className="pt-2 border-t border-white/5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-[#a7a7a7] uppercase tracking-wider">Entrada de B</span>
-                <span className="text-xs font-bold text-white tabular-nums">{formatDuration(Math.round(mixInSec * 1000))}</span>
+                <span className="text-xs font-bold text-white tabular-nums">{mixInSec.toFixed(2)} s</span>
               </div>
               <input
                 type="range"
                 min={0}
-                max={45}
-                step={0.5}
+                max={Math.max(0, Math.min(45, (trackB.duration_ms || 180000) / 1000 - djTransitionService.calculateDurationSeconds(featA.tempo, compases) - 1))}
+                step={0.01}
                 value={mixInSec}
                 onChange={(e) => setMixInSec(Number(e.target.value))}
                 aria-label="Segundo de la canción B en el que empieza la mezcla"

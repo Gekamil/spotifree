@@ -2,18 +2,14 @@ import realFeaturesData from '../data/realAudioFeatures.json';
 
 export interface AudioFeature {
   id: string;
-  tempo: number; // BPM rounded to integer
+  tempo: number; // BPM, including fractional measurements
   key: number; // 0-11
   mode: number; // 0 = Minor, 1 = Major
   camelot: string; // e.g. "9A", "11A", "7B"
   color: string; // Background color for badge chip
   textColor: string; // Foreground text color
   time_signature?: number;
-  /**
-   * Where the values come from: 'analysis' (measured from the real audio), 'deezer' (real BPM
-   * from Deezer), 'catalog' (verified local list), 'artist' (genre/artist heuristic) or
-   * 'estimated' (deterministic placeholder; must not be trusted for harmonic decisions).
-   */
+  /** Only audio and Deezer are measurements. Legacy estimates are display-ineligible. */
   source?: 'analysis' | 'deezer' | 'catalog' | 'artist' | 'estimated';
 }
 
@@ -113,6 +109,9 @@ const VERIFIED_CLIENT_DB = realFeaturesData as Record<string, { tempo: number; k
 // ============================================================================
 
 export interface TrackAnalysisData {
+  head?: import('./audioAnalysis').MixEdge;
+  tail?: import('./audioAnalysis').MixEdge;
+  recording?: string;
   tempo: number;
   tempoSource: 'analysis' | 'deezer';
   tempoConfidence?: number;
@@ -160,7 +159,7 @@ export function snapToBarGrid(an: TrackAnalysisData | null | undefined, atSec: n
 }
 
 export const TRACK_ANALYSIS_EVENT = 'spotifree_track_analysis_updated';
-const ANALYSIS_STORAGE_PREFIX = 'spotifree_track_analysis_v1_';
+const ANALYSIS_STORAGE_PREFIX = 'spotifree_track_analysis_v2_';
 const analysisMemory = new Map<string, TrackAnalysisData | null>();
 
 export function cleanTrackId(id?: string | null): string {
@@ -203,16 +202,22 @@ export function setTrackAnalysis(trackId: string, data: TrackAnalysisData): void
   } catch {}
 }
 
-/**
- * Resolves a track's BPM / key. Measured data (real audio analysis or Deezer BPM) wins over
- * the local catalog and the heuristics, and the result says where it came from (`source`).
- */
-export function resolveClientSideRealFeature(trackId: string, trackName?: string, artistName?: string): AudioFeature {
-  const base = resolveBaseFeature(trackId, trackName, artistName);
+/** Do not display the neutral editing clock as a measurement. */
+export function bpmLabel(feature: AudioFeature): string {
+  const data = getTrackAnalysis(feature.id);
+  if (feature.source === 'deezer') return String(feature.tempo);
+  if (feature.source === 'catalog') return '≈' + feature.tempo;
+  if (feature.source !== 'analysis' || (data?.tempoConfidence ?? 0) < 0.2) return '—';
+  return String(feature.tempo);
+}
+
+export function resolveClientSideRealFeature(trackId: string, trackName?: string, _artistName?: string): AudioFeature {
+  const base = resolveBaseFeature(trackId, trackName);
   const measured = getTrackAnalysis(trackId);
   if (!measured) return base;
 
-  let { key, mode, camelot } = base;
+  let { key, mode } = base;
+  let camelot = '';
   let source: AudioFeature['source'] = measured.tempoSource;
   if (measured.keySource === 'analysis' && typeof measured.key === 'number' && typeof measured.mode === 'number') {
     key = measured.key;
@@ -223,7 +228,7 @@ export function resolveClientSideRealFeature(trackId: string, trackName?: string
   const visuals = getCamelotVisuals(camelot);
   return {
     ...base,
-    tempo: Math.round(measured.tempo),
+    tempo: measured.tempo,
     key,
     mode,
     camelot,
@@ -233,128 +238,25 @@ export function resolveClientSideRealFeature(trackId: string, trackName?: string
   };
 }
 
-/**
- * Resolves a feature from local verified database or genre analysis (no measured data)
- */
-function resolveBaseFeature(trackId: string, trackName?: string, artistName?: string): AudioFeature {
-  const tNorm = normalizeTitle(trackName);
-  const aNorm = normalizeTitle(artistName);
-
-  // If both trackName and artistName are absent/empty, safely return neutral baseline
-  if (!tNorm && !aNorm) {
-    const visuals = getCamelotVisuals('9A');
-    return {
-      id: trackId,
-      tempo: 130,
-      key: 4,
-      mode: 0,
-      camelot: '9A',
-      color: visuals.bg,
-      textColor: visuals.text,
-      time_signature: 4,
-      source: 'estimated',
-    };
-  }
-
-  let tempo = 130;
-  let key = 4;
-  let mode = 0;
-  let camelot = '9A';
-  let matched = false;
-  let source: AudioFeature['source'] = 'estimated';
-
-  // 1. Direct or partial catalog match in verified DB
-  if (tNorm && VERIFIED_CLIENT_DB[tNorm]) {
-    const item = VERIFIED_CLIENT_DB[tNorm];
-    tempo = item.tempo;
-    key = item.key;
-    mode = item.mode;
-    camelot = item.camelot || getCamelotKey(key, mode);
-    matched = true;
-  } else if (tNorm) {
-    for (const [keyName, item] of Object.entries(VERIFIED_CLIENT_DB)) {
-      if (tNorm.includes(keyName) || keyName.includes(tNorm)) {
-        tempo = item.tempo;
-        key = item.key;
-        mode = item.mode;
-        camelot = item.camelot || getCamelotKey(key, mode);
-        matched = true;
-        break;
-      }
-    }
-  }
-
-  if (matched) source = 'catalog';
-
-  // 2. Genre & Artist Heuristics when not in verified database
-  if (!matched) {
-    const isBachata =
-      aNorm.includes('prince royce') ||
-      aNorm.includes('romeo santos') ||
-      aNorm.includes('xtreme') ||
-      aNorm.includes('aventura') ||
-      tNorm.includes('bachata');
-
-    if (isBachata) {
-      tempo = 130;
-      key = 4;
-      mode = 0;
-      camelot = '9A';
-      matched = true;
-    } else if (aNorm.includes('bad bunny')) {
-      tempo = 96; key = 6; mode = 0; camelot = '11A'; matched = true;
-    } else if (aNorm.includes('feid')) {
-      tempo = 92; key = 8; mode = 0; camelot = '1A'; matched = true;
-    } else if (aNorm.includes('quevedo')) {
-      tempo = 100; key = 9; mode = 0; camelot = '8A'; matched = true;
-    } else if (aNorm.includes('rauw')) {
-      tempo = 118; key = 6; mode = 0; camelot = '11A'; matched = true;
-    } else if (aNorm.includes('mora')) {
-      tempo = 105; key = 5; mode = 1; camelot = '7B'; matched = true;
-    } else if (aNorm.includes('ozuna')) {
-      tempo = 96; key = 11; mode = 0; camelot = '10A'; matched = true;
-    } else if (aNorm.includes('anuel') || aNorm.includes('myke towers') || aNorm.includes('karol g') || aNorm.includes('daddy yankee') || aNorm.includes('balvin')) {
-      tempo = 94; key = 8; mode = 0; camelot = '1A'; matched = true;
-    } else if (aNorm.includes('david guetta') || aNorm.includes('calvin harris') || aNorm.includes('tiesto') || aNorm.includes('garrix') || aNorm.includes('avicii') || aNorm.includes('fred again')) {
-      tempo = 126; key = 9; mode = 0; camelot = '8A'; matched = true;
-    } else if (aNorm.includes('dua lipa') || aNorm.includes('the weeknd') || aNorm.includes('harry styles') || aNorm.includes('taylor swift')) {
-      tempo = 120; key = 9; mode = 1; camelot = '11B'; matched = true;
-    } else if (aNorm.includes('drake') || aNorm.includes('travis scott') || aNorm.includes('eminem') || aNorm.includes('bizarrap') || aNorm.includes('duki')) {
-      tempo = 140; key = 2; mode = 0; camelot = '7A'; matched = true;
-    } else if (aNorm.includes('coldplay') || aNorm.includes('imagine dragons') || aNorm.includes('arctic monkeys')) {
-      tempo = 124; key = 0; mode = 1; camelot = '8B'; matched = true;
-    } else {
-      // 3. Deterministic musical dispersion for arbitrary tracks
-      let hash = 0;
-      const combined = `${tNorm} ${aNorm}`;
-      for (let i = 0; i < combined.length; i++) {
-        hash = (hash * 31 + combined.charCodeAt(i)) & 0x7fffffff;
-      }
-      tempo = 95 + (hash % 36); // Realistic tempos between 95 and 130 BPM
-      key = (hash >> 3) % 12;
-      mode = (hash >> 7) % 2;
-      camelot = getCamelotKey(key, mode);
-    }
-    if (matched) source = 'artist';
-  }
-
+// Titles alone cannot distinguish recordings. Treat catalogue matches as references only.
+function resolveBaseFeature(trackId: string, trackName?: string): AudioFeature {
+  const title = normalizeTitle(trackName);
+  const item = Object.hasOwn(VERIFIED_CLIENT_DB, title) ? VERIFIED_CLIENT_DB[title] : undefined;
+  const camelot = item ? item.camelot || getCamelotKey(item.key, item.mode) : '';
   const visuals = getCamelotVisuals(camelot);
   return {
     id: trackId,
-    tempo,
-    key,
-    mode,
+    tempo: item?.tempo ?? 120,
+    key: item?.key ?? -1,
+    mode: item?.mode ?? 0,
     camelot,
     color: visuals.bg,
     textColor: visuals.text,
     time_signature: 4,
-    source,
+    source: item ? 'catalog' : 'estimated',
   };
 }
 
-/**
- * Batch fetch audio features (BPM, Key, Mode, Camelot) for an array of track objects
- */
 export async function fetchAudioFeaturesBatch(
   tracks: Array<{ id: string; name?: string; artists?: Array<{ name: string }> }>
 ): Promise<Record<string, AudioFeature>> {
@@ -366,6 +268,10 @@ export async function fetchAudioFeaturesBatch(
   for (const t of tracks) {
     const cleanId = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
     if (!cleanId) continue;
+    if (cleanId.startsWith('local-')) {
+      result[cleanId] = resolveClientSideRealFeature(cleanId, t.name, t.artists?.[0]?.name);
+      continue;
+    }
 
     if (FEATURE_CACHE.has(cleanId)) {
       result[cleanId] = FEATURE_CACHE.get(cleanId)!;

@@ -48,6 +48,9 @@ export interface DJTransitionConfig {
   trackBId: string;
   /** Second of song B where it enters (skips silent intros / enters at the drop). */
   mixInSec?: number;
+  swapPoint?: number;
+  mixStartSec?: number;
+  syncRate?: number;
   /** 'basic' | 'smooth' | 'wow' — used to keep variety across a DJ set. */
   intensity?: 'basic' | 'smooth' | 'wow';
   /** Plain-language reason for this choice, shown in the editor. */
@@ -240,8 +243,8 @@ class DJTransitionService {
    * Transition used by the live DJ mix and the editor: the user's saved one for the pair,
    * otherwise the planner's choice (real BPM / key / energy, varied per session).
    */
-  public getPlannedTransition(trackA: Track, trackB: Track): DJTransitionConfig {
-    const plan = getSessionPlan(trackA, trackB);
+  public getPlannedTransition(trackA: Track, trackB: Track, playlist = true): DJTransitionConfig {
+    const plan = getSessionPlan(trackA, trackB, playlist);
     const saved = this.getSavedTransitionConfig(trackA.id, trackB.id);
     if (saved) {
       return {

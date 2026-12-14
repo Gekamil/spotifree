@@ -6,12 +6,12 @@
  *
  * When audio is not reachable, the real BPM from Deezer (via /api/audio-features) is used.
  */
+import { getLocalTrackUrl, isLocalTrackId } from '../utils/localFiles';
 import { API_BASE } from '../config';
 import type { Track } from '../types/spotify';
 import { analyzeAudio, toAnalysisSignal, type AudioAnalysisResult } from '../utils/audioAnalysis';
 import {
   cleanTrackId,
-  fetchAudioFeaturesBatch,
   getCamelotKey,
   getTrackAnalysis,
   setTrackAnalysis,
@@ -19,6 +19,44 @@ import {
 } from '../utils/audioFeatures';
 
 type AnalyzableTrack = Pick<Track, 'id' | 'name' | 'artists' | 'duration_ms'>;
+
+// Temporary audio for the playlist DJ only. Never persist it in the downloads library.
+export async function readDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
+  const title = track.name || '';
+  const artist = track.artists?.[0]?.name || '';
+  const params = new URLSearchParams({ title, artist, q: (title + ' ' + artist).trim(), trackId: cleanTrackId(track.id) });
+  if (track.duration_ms > 35000) params.set('duration', String(Math.round(track.duration_ms / 1000)));
+  if (videoId) params.set('videoId', videoId);
+  const limit = 16 * 1024 * 1024;
+  const parts: ArrayBuffer[] = [];
+  let offset = 0;
+  let total = 0;
+  let type = '';
+  const signal = AbortSignal.timeout?.(35000);
+  for (let i = 0; i < 32; i++) {
+    const end = Math.min(total || limit, offset + 2097152) - 1;
+    const res = await fetch(API_BASE + '/api/audio/stream?' + params, {
+      headers: { Range: 'bytes=' + offset + '-' + end }, signal,
+    });
+    if (!res.ok || res.headers.get('x-audio-source') === 'preview') return null;
+    const range = res.headers.get('content-range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+    if (res.status === 206 ? !range || Number(range[1]) !== offset : offset !== 0) return null;
+    const length = Number(range?.[3] || res.headers.get('x-total-length') || res.headers.get('content-length'));
+    if (!Number.isSafeInteger(length) || length < 60000 || length > limit || (total && total !== length)) return null;
+    total = length;
+    const source = res.headers.get('x-video-id');
+    if (source && params.has('videoId') && params.get('videoId') !== source) return null;
+    if (source) params.set('videoId', source);
+    type ||= res.headers.get('content-type') || 'audio/mp4';
+    const part = await res.arrayBuffer();
+    if (!part.byteLength || (range && Number(range[2]) !== offset + part.byteLength - 1)) return null;
+    offset += part.byteLength;
+    if (offset > total) return null;
+    parts.push(part);
+    if (offset === total) return new Blob(parts, { type });
+  }
+  return null;
+}
 
 const inflight = new Map<string, Promise<TrackAnalysisData | null>>();
 const failedAt = new Map<string, number>();
@@ -84,44 +122,60 @@ export function hasMeasuredAudio(trackId: string): boolean {
  * Measures a track from its real audio. Serialised (one download at a time) and cached.
  * Pass `videoId` when known to skip the search on the server.
  */
-export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: string | null } = {}): Promise<TrackAnalysisData | null> {
+export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: string | null; audioUrl?: string | null; measureEnd?: boolean } = {}): Promise<TrackAnalysisData | null> {
   const id = cleanTrackId(track?.id);
   if (!id) return Promise.resolve(null);
   const existing = getTrackAnalysis(id);
-  if (existing?.tempoSource === 'analysis') return Promise.resolve(existing);
-  const failed = failedAt.get(id);
+  const local = isLocalTrackId(id);
+  const blob = opts.audioUrl?.startsWith('blob:') ? opts.audioUrl : null;
+  const full = opts.measureEnd && !local && !blob && /^[a-zA-Z0-9]{22}$/.test(id);
+  const recording = local ? id : blob || (full ? 'stream:' + (opts.videoId || id) : opts.videoId || 'lookup');
+  const key = id + ':' + recording;
+  if (existing?.tempoSource === 'analysis' && existing.recording &&
+      (existing.recording === recording || recording === 'lookup')) return Promise.resolve(existing);
+  const failed = failedAt.get(key);
   if (failed && Date.now() - failed < RETRY_AFTER_MS) return Promise.resolve(existing);
-  const running = inflight.get(id);
+  const running = inflight.get(key);
   if (running) return running;
-
-  const job = (chain = chain.then(() => doAnalyze(track, id, opts.videoId), () => doAnalyze(track, id, opts.videoId))) as Promise<TrackAnalysisData | null>;
+  const run = () => doAnalyze(track, id, recording, blob, opts.videoId);
+  const job = chain.then(run, run);
+  chain = job;
   const p = job
     .catch((err) => {
-      failedAt.set(id, Date.now());
+      failedAt.set(key, Date.now());
       console.info('[TrackAnalysis] Real audio not available for', track?.name, '-', err?.message || err);
       return getTrackAnalysis(id);
     })
-    .finally(() => inflight.delete(id));
-  inflight.set(id, p);
+    .finally(() => inflight.delete(key));
+  inflight.set(key, p);
   return p;
 }
 
-async function doAnalyze(track: AnalyzableTrack, id: string, videoId?: string | null): Promise<TrackAnalysisData | null> {
+async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, blob: string | null, videoId?: string | null): Promise<TrackAnalysisData | null> {
   if (typeof window === 'undefined') return null;
   const already = getTrackAnalysis(id);
-  if (already?.tempoSource === 'analysis') return already;
+  if (already?.tempoSource === 'analysis' && (already.recording === recording || (recording === 'lookup' && already.recording))) return already;
+  if (isLocalTrackId(id)) {
+    blob = await getLocalTrackUrl(id);
+    if (!blob) return null;
+  }
 
   const q = `${track.name || ''} ${track.artists?.[0]?.name || ''}`.trim();
   const params = new URLSearchParams({ q, title: track.name || '', artist: track.artists?.[0]?.name || '' });
   if (videoId && /^[\w-]{11}$/.test(videoId)) params.set('id', videoId);
-  const url = `${API_BASE}/api/audio/chunk?${params.toString()}`;
+  const url = blob || `${API_BASE}/api/audio/chunk?${params.toString()}`;
 
   // YouTube's media servers fail intermittently (403/5xx): retry once after a short pause.
   // The server falls back to the song's official 30 s preview when the full audio is blocked.
   let buf: ArrayBuffer | null = null;
+  if (recording.startsWith('stream:')) {
+    const entry = await readDJStream(track, videoId);
+    if (entry) buf = await entry.arrayBuffer();
+    if (!buf && already?.head) throw new Error('incomplete stream');
+  }
   let isPreview = false;
   let lastErr = '';
-  for (let attempt = 0; attempt < 2 && !buf; attempt++) {
+  for (let attempt = 0; attempt < (blob ? 1 : 2) && !buf; attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 2500));
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined });
@@ -130,6 +184,7 @@ async function doAnalyze(track: AnalyzableTrack, id: string, videoId?: string | 
         if (res.status === 404) break;
         continue;
       }
+      if (Number(res.headers.get('Content-Length')) > 64 * 1024 * 1024) return already;
       const b = await res.arrayBuffer();
       if (b.byteLength < 60000) {
         lastErr = 'chunk too small';
@@ -145,7 +200,7 @@ async function doAnalyze(track: AnalyzableTrack, id: string, videoId?: string | 
 
   const Ctx: typeof OfflineAudioContext | undefined = (window as any).OfflineAudioContext || (window as any).webkitOfflineAudioContext;
   if (!Ctx) throw new Error('no OfflineAudioContext');
-  const ctx = new Ctx(1, 44100, 44100);
+  const ctx = new Ctx(1, 22050, 22050);
   const audio = await ctx.decodeAudioData(buf);
   const channels: Float32Array[] = [];
   for (let c = 0; c < Math.min(2, audio.numberOfChannels); c++) channels.push(audio.getChannelData(c));
@@ -153,10 +208,10 @@ async function doAnalyze(track: AnalyzableTrack, id: string, videoId?: string | 
   const r = await runAnalysis(channels, audio.sampleRate);
   const trackDur = track.duration_ms ? track.duration_ms / 1000 : 0;
   // The chunk may not reach the end of long songs: only keep outro info if it does
-  const coversEnd = !isPreview && (!trackDur || r.durationSec >= trackDur - 4);
+  const coversEnd = !isPreview && (blob !== null || (trackDur > 0 && Math.abs(r.durationSec - trackDur) <= 1.5));
   const prev = getTrackAnalysis(id);
-  const tempoOk = r.tempoConfidence >= 0.12 || !prev;
-  let tempo = tempoOk ? r.tempo : prev!.tempo;
+  if (r.tempoConfidence < 0.2 && prev?.tempoSource === 'deezer') return prev;
+  let tempo = r.tempo;
   let gridUnreliable = false;
   let tempoRelErr: number | undefined;
   // Fuse with Deezer's BPM when it exists: if our estimate is a metrical multiple of it
@@ -192,6 +247,9 @@ async function doAnalyze(track: AnalyzableTrack, id: string, videoId?: string | 
   if (isPreview) gridUnreliable = true;
 
   const data: TrackAnalysisData = {
+    recording,
+    head: isPreview ? undefined : r.head,
+    tail: coversEnd ? r.tail : undefined,
     tempo,
     tempoSource: 'analysis',
     tempoConfidence: r.tempoConfidence,
@@ -220,16 +278,22 @@ async function doAnalyze(track: AnalyzableTrack, id: string, videoId?: string | 
   return data;
 }
 
-/**
- * Prepares a DJ set: real BPM from Deezer for every track (fast, one request), then deep
- * audio analysis in the background for the first `deep` tracks.
- */
-export async function prepareDJAnalyses(tracks: AnalyzableTrack[], deep = 3): Promise<void> {
-  if (!tracks || tracks.length === 0) return;
-  try {
-    await fetchAudioFeaturesBatch(tracks);
-  } catch {}
-  for (const t of tracks.slice(0, deep)) {
-    void analyzeTrackAudio(t);
+// Feed one track at a time so an editor request or the current pair can jump the queue.
+export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: AbortSignal): Promise<void> {
+  let previous: AnalyzableTrack | undefined;
+  for (const track of tracks) {
+    if (signal.aborted) return;
+    if (!isLocalTrackId(track.id) && typeof navigator !== 'undefined' && navigator.onLine === false) continue;
+    const current = await analyzeTrackAudio(track);
+    if (signal.aborted) return;
+    if (previous && current?.head && !isLocalTrackId(previous.id)) {
+      const a = getTrackAnalysis(previous.id);
+      // Only request the longer stream when the two pulses could align.
+      if (a?.head && !a.tail && a.recording === 'lookup' &&
+          [1, 2, 0.5].some(f => Math.abs(a.tempo / current.tempo * f - 1) <= 0.045)) {
+        await analyzeTrackAudio(previous, { measureEnd: true });
+      }
+    }
+    previous = track;
   }
 }

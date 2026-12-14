@@ -1,3 +1,4 @@
+import { PlaylistFusion } from '../PlaylistFusion';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { Playlist, Track } from '../../types/spotify';
 import {
@@ -38,9 +39,9 @@ import {
   onDownloadsChanged,
 } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
-import { cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
+import { bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { djTransitionService } from '../../services/djTransitionService';
-import { buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { AIDJView } from '../dj/AIDJView';
@@ -614,6 +615,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   useEffect(() => {
     if (!isAutomixActive || dynamicTracks.length === 0) return;
     let cancelled = false;
+    const stop = new AbortController();
+    registerDJPlaylist(playlist.id);
+    void prepareDJAnalyses(dynamicTracks, stop.signal);
     fetchAudioFeaturesBatch(dynamicTracks).then((feats) => {
       if (!cancelled) {
         setAudioFeatures((prev) => ({ ...prev, ...feats }));
@@ -621,8 +625,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     });
     return () => {
       cancelled = true;
+      stop.abort();
     };
-  }, [isAutomixActive, dynamicTracks]);
+  }, [isAutomixActive, dynamicTracks, playlist.id]);
 
   // Refresh BPM / key badges as soon as a song's real audio analysis arrives
   useEffect(() => {
@@ -696,9 +701,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       const seed = startNewDJSession();
       const { order, strategy } = buildDJSetOrder(dynamicTracks, seed);
       console.info(`[DJ] Nueva sesión: orden "${SET_STRATEGY_LABELS[strategy]}" (${getSessionFlavour(seed)})`);
-      setDynamicTracks(deduplicateTracks(order));
-      // Real BPM for every song (Deezer) + full audio analysis of the first ones, in background
-      void prepareDJAnalyses(order, 3);
+      const current = pState.currentTrack;
+      const active = current && order.find(t => t.id === current.id);
+      const ordered = deduplicateTracks(active ? [active, ...order.filter(t => t.id !== active.id)] : order);
+      setDynamicTracks(ordered);
+      if (active && pState.currentContextId === playlist.id) pState.syncContextQueue(ordered);
     } else {
       // 3. Restore exact original order when leaving DJ mode
       if (originalTracksRef.current && originalTracksRef.current.length > 0) {
@@ -3146,7 +3153,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                     {/* BPM Column (Modo DJ) */}
                     {isAutomixActive && (
                       <div className="text-xs text-[#a7a7a7] font-['SpotifyMixUI'] tabular-nums font-medium">
-                        {feat?.tempo || 128} bpm
+                        {bpmLabel(feat)} bpm
                       </div>
                     )}
 
@@ -3160,7 +3167,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                             color: feat?.textColor || '#000000',
                           }}
                         >
-                          {feat?.camelot || '9A'}
+                          {feat?.camelot || '—'}
                         </span>
                       </div>
                     )}
@@ -3248,8 +3255,13 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                     const nextTrack = tracks[index + 1];
                     // Same plan the live mix and the editor use
                     const plannedTrans = djTransitionService.getPlannedTransition(track, nextTrack);
+                    if (plannedTrans.syncRate && plannedTrans.volumeEnvelope === 'superposicion') {
+                      return <PlaylistFusion a={track} b={nextTrack} bars={plannedTrans.compases}
+                        detail={plannedTrans.reason || 'Editar fusión'}
+                        onEdit={() => setTransitionModalPair({ trackA: track, trackB: nextTrack })} />;
+                    }
                     const smartTrans = {
-                      title: mixStyleName(mixStyleOf(plannedTrans)),
+                      title: plannedTrans.title || mixStyleName(mixStyleOf(plannedTrans)),
                       detail: plannedTrans.reason || plannedTrans.detail || '',
                     };
 

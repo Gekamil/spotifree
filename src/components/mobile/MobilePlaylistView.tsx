@@ -1,3 +1,4 @@
+import { PlaylistFusion } from '../PlaylistFusion';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { Playlist, Track } from '../../types/spotify';
@@ -30,7 +31,7 @@ import {
 } from '../icons/SpotifyNativeIcons';
 import { formatDuration, sanitizePlaylistDescription, toHDImage } from '../../utils/formatters';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
-import { cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
+import { bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { searchSpotify, fetchPlaylistRecommendations } from '../../services/spotifyApi';
 import { fetchArtistTopTracks, resolveArtistName } from '../../services/artistService';
 import { fetchAlbumTracks } from '../../services/albumService';
@@ -83,7 +84,7 @@ import { findDeviceMatch } from '../../utils/nativeLocalMusic';
 import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../../utils/playlistCover';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { djTransitionService } from '../../services/djTransitionService';
-import { buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { audioEngine } from '../../services/audioEngine';
 import { AIDJView } from '../dj/AIDJView';
@@ -1422,6 +1423,10 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+    if (!isAutomixActive) return;
+    const stop = new AbortController();
+    registerDJPlaylist(playlist.id);
+    void prepareDJAnalyses(tracks || [], stop.signal);
     if (tracks && tracks.length > 0) {
       fetchAudioFeaturesBatch(tracks).then((feats) => {
         if (!cancelled && feats) {
@@ -1431,8 +1436,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     }
     return () => {
       cancelled = true;
+      stop.abort();
     };
-  }, [tracks, isAutomixActive]);
+  }, [tracks, isAutomixActive, playlist.id]);
 
   // Refresh BPM / key badges as soon as a song's real audio analysis arrives
   useEffect(() => {
@@ -1682,15 +1688,13 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           queue: deduplicateTracks(finalOrder),
           originalQueue: deduplicateTracks(finalOrder),
         });
-      } else if (pState.isPlaying) {
+      } else if (pState.currentContextId === playlist.id && currentTrk) {
         // Keep upcoming tracks in DJ set order without interrupting current playback
         usePlayerStore.setState({
           queue: deduplicateTracks(finalOrder),
         });
       }
 
-      // Real BPM for every song (Deezer) + full audio analysis of the first ones, in background
-      void prepareDJAnalyses(finalOrder, 3);
     } else {
       // 3. Restore exact original order when leaving DJ mode
       if (originalTracksRef.current && originalTracksRef.current.length > 0) {
@@ -2478,7 +2482,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         {/* Top: BPM */}
                         <span className="text-[12px] font-bold text-white/90 font-['SpotifyMixUI'] tracking-tight">
-                          {feat?.tempo || 130} bpm
+                          {bpmLabel(feat)} bpm
                         </span>
 
                         {/* Bottom: Camelot chip + Duration + Options */}
@@ -2490,7 +2494,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                               color: feat?.textColor || '#ffffff',
                             }}
                           >
-                            {feat?.camelot || '9A'}
+                            {feat?.camelot || '—'}
                           </span>
 
                           <button
@@ -2560,8 +2564,13 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     const nextTrack = displayTracks[idx + 1];
                     // Same plan the live mix and the editor use
                     const plannedTrans = djTransitionService.getPlannedTransition(track, nextTrack);
+                    if (plannedTrans.syncRate && plannedTrans.volumeEnvelope === 'superposicion') {
+                      return <PlaylistFusion a={track} b={nextTrack} bars={plannedTrans.compases}
+                        detail={plannedTrans.reason || 'Editar fusión'}
+                        onEdit={() => setTransitionModalPair({ trackA: track, trackB: nextTrack })} />;
+                    }
                     const smartTrans = {
-                      title: mixStyleName(mixStyleOf(plannedTrans)),
+                      title: plannedTrans.title || mixStyleName(mixStyleOf(plannedTrans)),
                       detail: plannedTrans.reason || plannedTrans.detail || '',
                     };
 

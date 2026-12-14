@@ -90,7 +90,7 @@ describe('Measured data overrides estimates', () => {
     assert.equal(before.source, 'estimated');
     F.setTrackAnalysis('measure_1', { tempo: 122.6, tempoSource: 'analysis', key: 9, mode: 0, keySource: 'analysis', analyzedAt: 1 });
     const after = F.resolveClientSideRealFeature('measure_1', 'Some Unknown Song', 'Unknown Artist');
-    assert.equal(after.tempo, 123);
+    assert.equal(after.tempo, 122.6);
     assert.equal(after.camelot, '8A');
     assert.equal(after.source, 'analysis');
   });
@@ -340,6 +340,55 @@ describe('Unified transition renderer (live mix == preview)', () => {
     assert.ok(Math.abs(cutIn + swap * 2 - 18) < 0.01, `cut entry ${cutIn}`);
     // Unknown structure: B just skips its silent start
     assert.equal(P.alignEntry({ ...b, analysis: { ...b.analysis, introEndSec: undefined } }, 'blend', dur), 1);
+  });
+});
+
+describe('Playlist Automix', () => {
+  it('only registers playlist playback contexts, leaving unrelated contexts alone', () => {
+    P.registerDJPlaylist('playlist-a');
+    assert.equal(P.isDJPlaylist('playlist-a'), true);
+    for (const id of [null, undefined, '', 'search', 'playlist-b']) assert.equal(P.isDJPlaylist(id), false);
+  });
+
+  it('keeps the kick at 122 BPM when the hats suggest a 3:2 pulse', () => {
+    const sr = 22050;
+    const pcm = Float32Array.from({ length: 36 * sr }, (_, i) => {
+      const t = i / sr;
+      const beat = t * 122 / 60;
+      const f = beat % 1;
+      const b = Math.floor(beat);
+      const note = [329.63, 392, 523.25, 261.63][b % 4];
+      return Math.sin(2 * Math.PI * 62 * t) * Math.exp(-12 * f) * (b % 4 === 0 ? 0.52 : 0.32)
+        + Math.sin(2 * Math.PI * note * t) * Math.exp(-3 * f) * 0.14
+        + Math.sin(2 * Math.PI * 3700 * t) * Math.exp(-22 * (beat * 2 % 1)) * 0.07;
+    });
+    const data = A.analyzeAudio([pcm], sr);
+    for (const bpm of [data.tempo, data.head.bpm, data.tail.bpm]) assert.ok(Math.abs(bpm - 122) < 0.3);
+  });
+
+  it('uses the measured edges, rejects previews and respects the editable crossover', () => {
+    const edge = { startSec: 0, bands: Array(768).fill(46), bpm: 120, downbeatSec: 0 };
+    const a = { id: 'a', tempo: 120, tempoReliable: true, analysis: { musicEndSec: 32, tail: edge } };
+    const b = { id: 'b', tempo: 122, tempoReliable: true, analysis: { head: { ...edge, bpm: 122 } } };
+    const mix = P.planPlaylistPair(a, b, 27);
+    assert.equal(mix.syncRate, 120 / 122);
+    assert.equal(mix.mixStartSec + mix.compases * 2, 32);
+    assert.deepEqual(P.transitionFXLayers(mix, 8), []);
+    for (const swapPoint of [0.2, 0.5, 0.8]) {
+      const g = P.computeTransitionGains({ ...mix, swapPoint }, swapPoint, 8);
+      assert.ok(Math.abs(g.inVol - Math.SQRT1_2) < 1e-6);
+      assert.ok(Math.abs(g.inVol - g.outVol) < 1e-6);
+    }
+    const doubleTime = { ...a, analysis: { ...a.analysis, tail: { ...edge, bpm: 160 } }, tempo: 80 };
+    const halfTime = { ...b, tempo: 80, analysis: { head: { ...edge, bpm: 80 } } };
+    assert.equal(P.planPlaylistPair(doubleTime, halfTime, 27).syncRate, 1);
+    assert.equal(P.planPlaylistPair({ ...doubleTime, tempo: 160 }, halfTime, 27).syncRate, 1);
+    assert.equal(P.planPlaylistPair(a, halfTime, 27).syncRate, undefined);
+    assert.equal(P.planPlaylistPair({ ...a, analysis: {} }, b, 27).syncRate, undefined);
+    assert.equal(P.planPlaylistPair(a, b, 27, 1).syncRate, undefined);
+    b.analysis.audioSource = 'preview';
+    assert.equal(P.planPlaylistPair(a, b, 27).preset, 'fundido');
+    assert.equal(P.planPlaylistPair(a, { ...b, tempoReliable: false }, 27).compases, 1);
   });
 });
 
