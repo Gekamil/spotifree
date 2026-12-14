@@ -1230,7 +1230,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                   onClick={() => setIsCompasesMenuOpen(!isCompasesMenuOpen)}
                   className="px-3.5 py-1 rounded-full bg-[#282828] hover:bg-[#333333] border border-white/10 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer"
                 >
-                  <span>{compases} compases</span>
+                  <span>{compases} {compases === 1 ? 'compás' : 'compases'}</span>
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <polyline points="6 9 12 15 18 9" />
                   </svg>

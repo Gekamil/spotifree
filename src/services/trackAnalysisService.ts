@@ -21,7 +21,28 @@ import {
 type AnalyzableTrack = Pick<Track, 'id' | 'name' | 'artists' | 'duration_ms'>;
 
 // Temporary audio for the playlist DJ only. Never persist it in the downloads library.
-export async function readDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
+const recentAudio = new Map<string, Blob>();
+const pendingAudio = new Map<string, Promise<Blob | null>>();
+
+export function readDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
+  const key = cleanTrackId(track.id) + ':' + (videoId || '');
+  const cached = recentAudio.get(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = pendingAudio.get(key);
+  if (pending) return pending;
+  const job = fetchDJStream(track, videoId).then(audio => {
+    if (audio) {
+      // Only retain the last pair, never the entire playlist.
+      if (recentAudio.size >= 2) recentAudio.delete(recentAudio.keys().next().value!);
+      recentAudio.set(key, audio);
+    }
+    return audio;
+  }).finally(() => pendingAudio.delete(key));
+  pendingAudio.set(key, job);
+  return job;
+}
+
+async function fetchDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
   const title = track.name || '';
   const artist = track.artists?.[0]?.name || '';
   const params = new URLSearchParams({ title, artist, q: (title + ' ' + artist).trim(), trackId: cleanTrackId(track.id) });
@@ -200,7 +221,7 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
 
   const Ctx: typeof OfflineAudioContext | undefined = (window as any).OfflineAudioContext || (window as any).webkitOfflineAudioContext;
   if (!Ctx) throw new Error('no OfflineAudioContext');
-  const ctx = new Ctx(1, 22050, 22050);
+  const ctx = new Ctx(1, 1, 22050);
   const audio = await ctx.decodeAudioData(buf);
   const channels: Float32Array[] = [];
   for (let c = 0; c < Math.min(2, audio.numberOfChannels); c++) channels.push(audio.getChannelData(c));
@@ -284,6 +305,11 @@ export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: Abort
   for (const track of tracks) {
     if (signal.aborted) return;
     if (!isLocalTrackId(track.id) && typeof navigator !== 'undefined' && navigator.onLine === false) continue;
+    if (!getTrackAnalysis(track.id)?.recording) {
+      // Leave bandwidth and a rendering window for the active decks.
+      await new Promise(resolve => setTimeout(resolve, 750));
+      if (signal.aborted) return;
+    }
     const current = await analyzeTrackAudio(track);
     if (signal.aborted) return;
     if (previous && current?.head && !isLocalTrackId(previous.id)) {

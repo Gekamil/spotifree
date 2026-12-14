@@ -1840,7 +1840,7 @@ class AudioEngine {
       if (file || isLocalTrackId(track.id)) return file;
       // Seek locally for the outgoing deck. Streaming a late range can stall on
       // providers serving small chunks or ignoring a seek during initial load.
-      if (track === trackA && !getSourceOverride(track.id)) {
+      if (!getSourceOverride(track.id) && /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(track.id))) {
         const entry = await readDJStream(track).catch(() => null);
         if (run !== this.auditionId) return null;
         if (entry) {
@@ -5242,11 +5242,40 @@ class AudioEngine {
         }
         if (scDirectMatch) this.activateSoundCloudWarmSession();
         try {
-          await this.audio.play();
+          if (useCatalogStream && curTrk && curTrk.id === trackId) {
+            const deck = this.audio;
+            const stillCurrent = () => this.playSequenceId === currentSeq && this.audio === deck &&
+              !this.isExplicitlyPaused && !this.isAuditioning && !this.isCrossfading;
+            // Keep the instant streaming path. A provider can leave play() pending
+            // forever on the first range, even when the complete file is available.
+            const play = deck.play();
+            const playing = play.then(() => true);
+            const started = await Promise.race([playing, new Promise<false>(resolve => setTimeout(() => resolve(false), 6000))]);
+            if (!started && stillCurrent()) {
+              const data = await Promise.race([playing, readDJStream(curTrk).catch(() => null)]);
+              if (!stillCurrent()) return;
+              if (data instanceof Blob && deck.currentTime <= startSeconds + 0.05) {
+                this.setHtml5DeckSource(this.activeAudioIndex, URL.createObjectURL(data), startSeconds);
+                await deck.play();
+              } else if (!data && deck.readyState < 2) {
+                throw new Error('Playlist audio did not load');
+              } else {
+                await play;
+              }
+            }
+            if (!stillCurrent()) return;
+          } else {
+            await this.audio.play();
+          }
         } catch (playErr: any) {
           if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) return;
+          if (useCatalogStream && (this.isExplicitlyPaused || this.isAuditioning || playErr?.name === 'AbortError' || playErr?.name === 'NotAllowedError')) {
+            this.isTransitioning = false;
+            if (!this.isAuditioning) usePlayerStore.setState({ isPlaying: false });
+            return;
+          }
           if (playErr?.name !== 'NotAllowedError' && playErr?.name !== 'AbortError') {
-            console.warn('[AudioEngine] SoundCloud HTML5 play rejected, resolving alternate:', playErr?.message);
+            console.warn('[AudioEngine] HTML5 play rejected, resolving alternate:', playErr?.message);
             if (this.playSequenceId === currentSeq) this.isTransitioning = false;
             await this.resolveAndPlayAlternate(query, scExplicit ?? undefined);
             return;
