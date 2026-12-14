@@ -1939,15 +1939,18 @@ class AudioEngine {
     onProgress: (progress: number) => void, onEnded: () => void
   ): Promise<boolean> {
     const run = this.auditionId;
+    // Share one preparation budget across both decks. The downloads may
+    // finish in the cache while the editor starts the direct streams.
+    const deadline = new Promise<null>(resolve => window.setTimeout(() => resolve(null), 9000));
     const source = async (track: Track) => {
       const file = await this.resolveOfflinePlaybackUrl(track);
       if (file || isLocalTrackId(track.id)) return file;
       // Seek locally for the outgoing deck. Streaming a late range can stall on
       // providers serving small chunks or ignoring a seek during initial load.
       if (!getSourceOverride(track.id) && /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(track.id))) {
-        const videoId = await this.playlistRecording(track);
+        const videoId = await Promise.race([this.playlistRecording(track), deadline]);
         if (run !== this.auditionId) return null;
-        const entry = await readDJStream(track, videoId).catch(() => null);
+        const entry = await Promise.race([readDJStream(track, videoId).catch(() => null), deadline]);
         if (run !== this.auditionId) return null;
         if (entry) {
           const url = URL.createObjectURL(entry);
@@ -1994,7 +1997,7 @@ class AudioEngine {
     try {
       await Promise.race([
         a.play(),
-        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Preview stalled')), 18000)),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Preview stalled')), 10000)),
       ]);
     } catch {
       if (run === this.auditionId) this.stopTransitionAudition();
