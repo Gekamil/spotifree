@@ -285,7 +285,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   useEffect(() => {
     if (!trackA?.id || !trackB?.id) return;
     if (dirtyRef.current) return; // never overwrite the user's manual edits
-    applyConfig(djTransitionService.getPlannedTransition(trackA, trackB, true, true));
+    applyConfig(djTransitionService.getSavedTransitionConfig(trackA.id, trackB.id) ?? djTransitionService.getPlannedTransition(trackA, trackB));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackA?.id, trackB?.id, analysisVersion]);
 

@@ -1957,7 +1957,7 @@ class AudioEngine {
           this.previewObjectUrls.push(url);
           return url;
         }
-        if (videoId) return this.buildStreamUrl(track, track.name, videoId);
+        // The pinned upload can be unavailable. Let the normal resolver try another source.
       }
       return this.buildStreamUrl(track, [track.name, track.artists?.[0]?.name].filter(Boolean).join(' '));
     };
