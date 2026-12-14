@@ -1426,7 +1426,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     if (!isAutomixActive) return;
     const stop = new AbortController();
     registerDJPlaylist(playlist.id);
-    void prepareDJAnalyses(tracks || [], stop.signal);
+    void prepareDJAnalyses(tracks || [], stop.signal, () => audioEngine.djNetworkBusy());
     if (tracks && tracks.length > 0) {
       fetchAudioFeaturesBatch(tracks).then((feats) => {
         if (!cancelled && feats) {

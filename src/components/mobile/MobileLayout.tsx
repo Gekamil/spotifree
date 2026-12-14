@@ -69,8 +69,23 @@ import { SpotifyHomeSkeleton } from '../common/SpotifyHomeSkeleton';
 import { isAIDJPlaylist } from '../../utils/djIdentifiers';
 import { pickPlaylistStartTrack } from '../../utils/shuffleOrder';
 
+// A transient change of viewport can unmount the mobile layout while the
+// audio engine continues. Keep only the open DJ view across that remount.
+type DJView = { playlist: Playlist; player: boolean; user: string | undefined; at: number };
+let recentDJView: DJView | null = null;
+
+function restoredDJView() {
+  const account = useSpotifyDataStore.getState();
+  if (!recentDJView || !account.isAuthenticated || account.user?.id !== recentDJView.user ||
+      Date.now() - recentDJView.at > 30000) return null;
+  try {
+    return localStorage.getItem('spotifree_dj_mode') === 'true' ? recentDJView : null;
+  } catch { return null; }
+}
+
 export const MobileLayout: React.FC = () => {
-  const [mobileTab, setMobileTab] = useState<'home' | 'search' | 'library' | 'playlist' | 'profile' | 'settings' | 'dj' | 'local' | 'recents' | 'stats'>('home');
+  const [restored] = useState(restoredDJView);
+  const [mobileTab, setMobileTab] = useState<'home' | 'search' | 'library' | 'playlist' | 'profile' | 'settings' | 'dj' | 'local' | 'recents' | 'stats'>(restored ? 'playlist' : 'home');
   const [scrollOffset, setScrollOffset] = useState(0);
   const [localCount, setLocalCount] = useState(0);
   useEffect(() => {
@@ -100,8 +115,19 @@ export const MobileLayout: React.FC = () => {
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'playlists' | 'artists' | 'downloaded'>('all');
   const [isLibrarySearching, setIsLibrarySearching] = useState(false);
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
-  const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
-  const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(false);
+  const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(restored?.playlist ?? null);
+  const [isFullPlayerOpen, setIsFullPlayerOpen] = useState(restored?.player ?? false);
+  React.useLayoutEffect(() => {
+    recentDJView = null;
+    return () => {
+      if (mobileTab !== 'playlist' || !selectedPlaylist) return;
+      try {
+        if (localStorage.getItem('spotifree_dj_mode') !== 'true') return;
+        recentDJView = { playlist: selectedPlaylist, player: isFullPlayerOpen,
+          user: useSpotifyDataStore.getState().user?.id, at: Date.now() };
+      } catch {}
+    };
+  }, [mobileTab, selectedPlaylist, isFullPlayerOpen]);
 
   useEffect(() => {
     const handleOpenFull = () => setIsFullPlayerOpen(true);

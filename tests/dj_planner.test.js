@@ -344,6 +344,31 @@ describe('Unified transition renderer (live mix == preview)', () => {
 });
 
 describe('Playlist Automix', () => {
+  it('prepares one incoming track at halfway, two for a fusion, including seeks', () => {
+    assert.equal(P.playlistPreloadDepth(89.9, 180, false), 0);
+    assert.equal(P.playlistPreloadDepth(90, 180, false), 1);
+    assert.equal(P.playlistPreloadDepth(90, 180, true), 2);
+    assert.equal(P.playlistPreloadDepth(170, 180, true), 2);
+    assert.equal(P.playlistPreloadDepth(10, 40, false), 1);
+    assert.equal(P.playlistPreloadDepth(0, 40, true), 0);
+    assert.equal(P.playlistPreloadDepth(1, Infinity, true), 0);
+    assert.equal(P.playlistPreloadDepth(NaN, 180, true), 0);
+  });
+  it('keeps the matched grid through background updates but drops it for another recording', () => {
+    const a = { id: 'grid-a', name: 'A', artists: [], duration_ms: 32000 };
+    const b = { id: 'grid-b', name: 'B', artists: [], duration_ms: 32000 };
+    const edge = { startSec: 0, bands: Array(768).fill(46), bpm: 120, downbeatSec: 0 };
+    const base = { tempo: 120, tempoSource: 'analysis', tempoConfidence: 1, recording: 'lookup', analyzedAt: 1 };
+    F.setTrackAnalysis(a.id, { ...base, tail: edge, musicEndSec: 32 });
+    F.setTrackAnalysis(b.id, { ...base, head: edge });
+    const first = P.getSessionPlan(a, b);
+    assert.equal(first.syncRate, 1);
+    F.setTrackAnalysis(b.id, { ...base, analyzedAt: 2, head: edge, tempo: 120.1 });
+    assert.equal(P.getSessionPlan(a, b), first);
+    F.setTrackAnalysis(b.id, { ...base, recording: 'different', analyzedAt: 3, tempo: 90, head: { ...edge, bpm: 90 } });
+    assert.equal(P.getSessionPlan(a, b).syncRate, undefined);
+  });
+
   it('only registers playlist playback contexts, leaving unrelated contexts alone', () => {
     P.registerDJPlaylist('playlist-a');
     assert.equal(P.isDJPlaylist('playlist-a'), true);

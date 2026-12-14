@@ -62,6 +62,14 @@ export function hashString(s: string): number {
 const SEED_KEY = 'spotifree_dj_session_seed';
 let memorySeed = Math.floor(Math.random() * 2 ** 31);
 const recentPresets: Array<{ preset: TransitionPreset; intensity: MixIntensity }> = [];
+// Audio prefetch is separate from inexpensive metadata lookups.
+export function playlistPreloadDepth(position: number, duration: number, fusion: boolean) {
+  if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0 || position <= 0) return 0;
+  // Leave enough time for two slow requests even on short tracks.
+  const at = Math.min(duration / 2, Math.max(duration * 0.15, duration - 45));
+  return position >= at ? (fusion ? 2 : 1) : 0;
+}
+
 const planMemo = new Map<string, PlannedTransition>();
 
 export function getDJSessionSeed(): number {
@@ -574,10 +582,17 @@ export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): P
   const a = getMixTrackInfo(trackA);
   const b = getMixTrackInfo(trackB);
   // Re-plan when better data arrives (estimated → measured)
-  const key = [playlist, seed, a.id, b.id, a.tempo, b.tempo, a.camelot, b.camelot, a.analysis?.analyzedAt, b.analysis?.analyzedAt, a.durationSec, b.durationSec].join(':');
+  const pair = [playlist, seed, a.id, b.id].join(':');
+  // A later background pass can refine BPM. Keep an already matched pair on
+  // its advertised grid for this session unless the source actually changes.
+  const sourceKey = [pair, a.analysis?.recording, b.analysis?.recording].join(':');
+  const matched = planMemo.get(sourceKey);
+  if (matched) return matched;
+  const key = [sourceKey, a.tempo, b.tempo, a.camelot, b.camelot, a.analysis?.analyzedAt, b.analysis?.analyzedAt, a.durationSec, b.durationSec].join(':');
   const memo = planMemo.get(key);
   if (memo) return memo;
   const plan = playlist ? planPlaylistPair(a, b, seed) : planTransition(a, b, { seed });
+  if (playlist && plan.syncRate) planMemo.set(sourceKey, plan);
   planMemo.set(key, plan);
   return plan;
 }

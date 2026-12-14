@@ -617,7 +617,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     let cancelled = false;
     const stop = new AbortController();
     registerDJPlaylist(playlist.id);
-    void prepareDJAnalyses(dynamicTracks, stop.signal);
+    void prepareDJAnalyses(dynamicTracks, stop.signal, () => audioEngine.djNetworkBusy());
     fetchAudioFeaturesBatch(dynamicTracks).then((feats) => {
       if (!cancelled) {
         setAudioFeatures((prev) => ({ ...prev, ...feats }));

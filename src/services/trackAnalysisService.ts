@@ -300,19 +300,18 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
 }
 
 // Feed one track at a time so an editor request or the current pair can jump the queue.
-export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: AbortSignal): Promise<void> {
+export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: AbortSignal, busy: () => boolean = () => false): Promise<void> {
   let previous: AnalyzableTrack | undefined;
   for (const track of tracks) {
     if (signal.aborted) return;
     if (!isLocalTrackId(track.id) && typeof navigator !== 'undefined' && navigator.onLine === false) continue;
-    if (!getTrackAnalysis(track.id)?.recording) {
-      // Leave bandwidth and a rendering window for the active decks.
-      await new Promise(resolve => setTimeout(resolve, 750));
-      if (signal.aborted) return;
-    }
+    // Give starts, seeks and deck preloads priority over background analysis.
+    if (!getTrackAnalysis(track.id)?.recording) await new Promise(resolve => setTimeout(resolve, 750));
+    while (!signal.aborted && busy()) await new Promise(resolve => setTimeout(resolve, 1200));
+    if (signal.aborted) return;
     const current = await analyzeTrackAudio(track);
     if (signal.aborted) return;
-    if (previous && current?.head && !isLocalTrackId(previous.id)) {
+    if (!busy() && previous && current?.head && !isLocalTrackId(previous.id)) {
       const a = getTrackAnalysis(previous.id);
       // Only request the longer stream when the two pulses could align.
       if (a?.head && !a.tail && a.recording === 'lookup' &&
