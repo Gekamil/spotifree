@@ -762,6 +762,27 @@ class AudioEngine {
       (isPlaying && (this.isTransitioning || progressMs < 12000 || durationMs - progressMs < 22000));
   }
 
+  private readonly djSources = new Map<string, Promise<string | undefined>>();
+
+  private playlistRecording(track: Track): Promise<string | undefined> {
+    const cached = this.djSources.get(track.id);
+    if (cached) return cached;
+    const lookup = this.fetchSourceCandidates(track).then(candidates => {
+      const expected = track.duration_ms / 1000;
+      const match = candidates.find(c => c.match && c.kind === 'audio' &&
+        c.durationSec > 0 && (expected <= 35 || Math.abs(c.durationSec - expected) <= 3));
+      if (!match) this.djSources.delete(track.id);
+      return match?.videoId;
+    });
+    if (this.djSources.size >= 24) this.djSources.delete(this.djSources.keys().next().value!);
+    this.djSources.set(track.id, lookup);
+    return lookup;
+  }
+
+  private async readPlaylistRecording(track: Track) {
+    return readDJStream(track, await this.playlistRecording(track));
+  }
+
   private preparePlaylistQueue(current: Track, next: Track, seconds: number, duration: number, fusion: boolean) {
     if (!this.playlistMixActive() || this.karaokeState.active || !usePlayerStore.getState().isPlaying || this.currentTrackId !== current.id) return;
     if (this.djMeasuredSequence !== this.playSequenceId && seconds >= Math.min(12, duration / 4)) {
@@ -788,7 +809,7 @@ class AudioEngine {
     if (this.djStandby?.forId === next.id && this.djStandby.id === second.id) return;
     if (depth !== 2 && !djTransitionService.getPlannedTransition(next, second, true, true).syncRate) return;
     // Do not touch the live decks for C. Promote this buffer when B becomes active.
-    this.djStandby = { forId: next.id, id: second.id, audio: readDJStream(second).catch(() => null) };
+    this.djStandby = { forId: next.id, id: second.id, audio: this.readPlaylistRecording(second).catch(() => null) };
     console.info('[DJ] Segunda pista preparada en cola para la fusión:', second.name);
   }
 
@@ -998,7 +1019,7 @@ class AudioEngine {
           const prepared = standby?.forId === ownerTrackId && standby.id === next1.id;
           // A jump into the outro should not start a second full download.
           if (prepared || left > 20) {
-            const ready = prepared ? standby.audio : readDJStream(next1).catch(() => null);
+            const ready = prepared ? standby.audio : this.readPlaylistRecording(next1).catch(() => null);
             const timeout = Math.min(30000, Math.max(50, (left - 15) * 1000));
             buffered = await Promise.race([ready, new Promise<null>(r => setTimeout(() => r(null), timeout))]);
           }
@@ -1924,13 +1945,16 @@ class AudioEngine {
       // Seek locally for the outgoing deck. Streaming a late range can stall on
       // providers serving small chunks or ignoring a seek during initial load.
       if (!getSourceOverride(track.id) && /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(track.id))) {
-        const entry = await readDJStream(track).catch(() => null);
+        const videoId = await this.playlistRecording(track);
+        if (run !== this.auditionId) return null;
+        const entry = await readDJStream(track, videoId).catch(() => null);
         if (run !== this.auditionId) return null;
         if (entry) {
           const url = URL.createObjectURL(entry);
           this.previewObjectUrls.push(url);
           return url;
         }
+        if (videoId) return this.buildStreamUrl(track, track.name, videoId);
       }
       return this.buildStreamUrl(track, [track.name, track.artists?.[0]?.name].filter(Boolean).join(' '));
     };
