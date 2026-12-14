@@ -378,6 +378,7 @@ class AudioEngine {
   private stuckRecoveryAttempts = 0;
   private seekResetTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSeekTime = 0;
+  private djSeekTarget: { sequence: number; seconds: number } | null = null;
   private pendingHtml5Seek: { deckIndex: 0 | 1; sec: number } | null = null;
   private html5LastSec = -1;
   private html5LastAdvanceTime = 0;
@@ -5317,17 +5318,19 @@ class AudioEngine {
             // forever on the first range, even when the complete file is available.
             const play = deck.play();
             const playing = play.then(() => true);
-            const started = await Promise.race([playing, new Promise<false>(resolve => setTimeout(() => resolve(false), 6000))]);
+            const deadline = (ms: number) => new Promise<null>(resolve => setTimeout(() => resolve(null), ms));
+            const started = await Promise.race([playing, deadline(4000)]);
             if (!started && stillCurrent()) {
-              const data = await Promise.race([playing, readDJStream(curTrk).catch(() => null)]);
+              const data = await Promise.race([playing, readDJStream(curTrk).catch(() => null), deadline(3000)]);
               if (!stillCurrent()) return;
-              if (data instanceof Blob && deck.currentTime <= startSeconds + 0.05) {
-                this.setHtml5DeckSource(this.activeAudioIndex, URL.createObjectURL(data), startSeconds);
-                await deck.play();
-              } else if (!data && deck.readyState < 2) {
+              if (data instanceof Blob) {
+                const position = this.djSeekTarget?.sequence === currentSeq ? this.djSeekTarget.seconds : startSeconds;
+                this.setHtml5DeckSource(this.activeAudioIndex, URL.createObjectURL(data), position);
+                if (!await Promise.race([deck.play().then(() => true), deadline(3000)])) {
+                  throw new Error('Buffered playlist audio did not start');
+                }
+              } else if (!data) {
                 throw new Error('Playlist audio did not load');
-              } else {
-                await play;
               }
             }
             if (!stillCurrent()) return;
@@ -5344,7 +5347,7 @@ class AudioEngine {
           if (playErr?.name !== 'NotAllowedError' && playErr?.name !== 'AbortError') {
             console.warn('[AudioEngine] HTML5 play rejected, resolving alternate:', playErr?.message);
             if (this.playSequenceId === currentSeq) this.isTransitioning = false;
-            await this.resolveAndPlayAlternate(query, scExplicit ?? undefined);
+            await this.resolveAndPlayAlternate(query, scExplicit ?? undefined, useCatalogStream);
             return;
           }
         }
@@ -5516,14 +5519,17 @@ class AudioEngine {
     }
   }
 
-  private async resolveAndPlayAlternate(originalQuery: string, failedId?: string) {
+  private async resolveAndPlayAlternate(originalQuery: string, failedId?: string, djStartup = false) {
     if (failedId) {
       this.failedVideoIds.add(failedId);
     }
     const ownerSeq = this.playSequenceId;
     const ownerTrackId = this.currentTrackId;
     // If the user moved to another song while we searched an alternate, never load the old song's audio
-    const isStale = () => this.playSequenceId !== ownerSeq || this.currentTrackId !== ownerTrackId;
+    const isStale = () => this.playSequenceId !== ownerSeq || this.currentTrackId !== ownerTrackId ||
+      (djStartup && (this.isExplicitlyPaused || this.isAuditioning));
+    const resumePosition = () => djStartup && this.djSeekTarget?.sequence === ownerSeq
+      ? this.djSeekTarget.seconds : Math.max(0, (usePlayerStore.getState().progressMs || 0) / 1000);
     try {
       // Another upload of the SAME song (same title, artist and length), never a loose
       // "official video" search, which could bring a different song
@@ -5536,7 +5542,7 @@ class AudioEngine {
 
       if (videoId && this.ytPlayer && typeof this.ytPlayer.loadVideoById === 'function') {
         // Continue from where the song was (same song, so the same second)
-        const pos = Math.max(0, (usePlayerStore.getState().progressMs || 0) / 1000);
+        const pos = resumePosition();
         for (const a of this.audios) this.silenceHtml5Deck(a, true);
         if (this.secondaryYtPlayer) this.silenceYtDeck(this.secondaryYtPlayer, true);
         this.isSeeking = false;
@@ -5554,7 +5560,7 @@ class AudioEngine {
         if (typeof this.ytPlayer.setVolume === 'function') {
           this.ytPlayer.setVolume(isMuted ? 0 : Math.round(this.getEffectiveVolume() * 100));
         }
-        this.ytPlayer.loadVideoById({ videoId, startSeconds: pos > 3 ? pos : 0 });
+        this.ytPlayer.loadVideoById({ videoId, startSeconds: djStartup || pos > 3 ? pos : 0 });
         this.ytPlayer.playVideo();
         this.consecutiveFailedTracks = 0;
         this.startBackgroundCarrier();
@@ -5585,7 +5591,7 @@ class AudioEngine {
         const { isMuted } = usePlayerStore.getState();
         this.audio.muted = isMuted;
         this.audio.volume = isMuted ? 0 : this.getEffectiveVolume();
-        this.setHtml5DeckSource(this.activeAudioIndex, altUrl, 0);
+        this.setHtml5DeckSource(this.activeAudioIndex, altUrl, djStartup ? resumePosition() : 0);
         await this.audio.play();
         if (isStale()) {
           this.silenceHtml5Deck(this.audio, true);
@@ -5919,6 +5925,7 @@ class AudioEngine {
   public seek(seconds: number) {
     if (!isFinite(seconds)) return;
     seconds = Math.max(0, seconds);
+    if (this.playlistMixActive()) this.djSeekTarget = { sequence: this.playSequenceId, seconds };
     this.isSeeking = true;
     this.lastSeekTime = Date.now();
     this.lastObservedSec = seconds;
