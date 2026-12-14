@@ -766,7 +766,7 @@ class AudioEngine {
     if (!this.playlistMixActive() || this.karaokeState.active || !usePlayerStore.getState().isPlaying || this.currentTrackId !== current.id) return;
     if (this.djMeasuredSequence !== this.playSequenceId && seconds >= Math.min(12, duration / 4)) {
       this.djMeasuredSequence = this.playSequenceId;
-      if (this.usePlaylistDeck(current.id) && !getTrackAnalysis(current.id)?.tail) {
+      if (this.usePlaylistDeck(current.id) && !getTrackAnalysis(current.id)?.tail?.voiced) {
         void analyzeTrackAudio(current, { measureEnd: true, audioUrl: this.audio?.src });
       }
     }
@@ -786,7 +786,7 @@ class AudioEngine {
     if (!AudioEngine.isSameTrack(first, next) || !second || second.id === current.id || second.id === next.id ||
         !this.usePlaylistDeck(second.id) || findDeviceMatch(second) || this.isDownloadedContextActive()) return;
     if (this.djStandby?.forId === next.id && this.djStandby.id === second.id) return;
-    if (depth !== 2 && !djTransitionService.getPlannedTransition(next, second).syncRate) return;
+    if (depth !== 2 && !djTransitionService.getPlannedTransition(next, second, true, true).syncRate) return;
     // Do not touch the live decks for C. Promote this buffer when B becomes active.
     this.djStandby = { forId: next.id, id: second.id, audio: readDJStream(second).catch(() => null) };
     console.info('[DJ] Segunda pista preparada en cola para la fusión:', second.name);
@@ -831,7 +831,25 @@ class AudioEngine {
     if (isDjMode) {
       if (curTrack && nextTrack) {
         // Real measured BPM / key / energy + per-session variety (or the user's saved transition)
-        djConfig = djTransitionService.getPlannedTransition(curTrack, nextTrack, this.playlistMixActive());
+        const playlist = this.playlistMixActive();
+        if (playlist) {
+          const candidate = djTransitionService.getPlannedTransition(curTrack, nextTrack, true, true);
+          this.preparePlaylistQueue(curTrack, nextTrack, curSec, durSec, !!candidate.syncRate);
+          const outgoing = getTrackAnalysis(curTrack.id);
+          const incoming = getTrackAnalysis(nextTrack.id);
+          const source = this.audio?.src;
+          const queued = this.preloadedNext;
+          const sameOutgoing = source?.startsWith('blob:')
+            ? outgoing?.recording === source || isLocalTrackId(curTrack.id)
+            : outgoing?.recording === 'stream:' + AudioEngine.cleanId(curTrack.id);
+          const ready = this.activeEngine === 'html5' && this.currentSpeedRate === 1 &&
+            this.currentTrackId === curTrack.id && !!sameOutgoing && !!outgoing?.tail?.voiced &&
+            Math.abs((outgoing.durationSec ?? 0) - durSec) < 1 &&
+            !!queued?.offlineUrl && AudioEngine.isSameTrack(queued.track, nextTrack) &&
+            !!incoming?.head?.voiced && (incoming.recording === queued.offlineUrl || isLocalTrackId(nextTrack.id));
+          djTransitionService.setPlaylistDecks(curTrack, nextTrack, ready);
+        }
+        djConfig = djTransitionService.getPlannedTransition(curTrack, nextTrack, playlist);
         effectiveCrossfade = djTransitionService.calculateDurationSeconds(djConfig.tempoA ?? 120, djConfig.compases);
       } else {
         effectiveCrossfade = 3.8;
@@ -842,7 +860,7 @@ class AudioEngine {
       djConfig = null;
     }
 
-    if (curTrack && isDjMode) this.preparePlaylistQueue(curTrack, nextTrack, curSec, durSec, !!djConfig?.syncRate);
+
     if (effectiveCrossfade <= 0) return;
     // Opening seconds of a track, or recent crossfade completion, must NEVER trigger crossfade
     if (Date.now() - this.lastTrackStartTime < 5000) return;
@@ -1038,9 +1056,9 @@ class AudioEngine {
           if (cur && !due && (online || audioUrl?.startsWith('blob:'))) {
             void analyzeTrackAudio(cur, { measureEnd: this.usePlaylistDeck(cur.id), videoId: this.currentVideoId, audioUrl });
           }
-          if ((online || offlineUrl1) && !(buffered && getTrackAnalysis(next1.id)?.head)) void analyzeTrackAudio(next1, buffered
-            ? { measureEnd: true }
-            : { videoId: videoId1, audioUrl: offlineUrl1 });
+          if (online || offlineUrl1) {
+            void analyzeTrackAudio(next1, { videoId: videoId1, audioUrl: offlineUrl1 });
+          }
         }
 
         // Cue video on inactive secondary player ready for instant playback (without disturbing active karaoke deck)
@@ -1635,6 +1653,7 @@ class AudioEngine {
       this.activeAudioIndex = 0;
     }
 
+    djTransitionService.clearPlaylistDecks();
     this.currentTrackId = nextTrack.id;
     this.currentTrackQuery = nextQuery || `${nextTrack.name} ${nextTrack.artists?.[0]?.name || ''}`.trim();
     const finishSeq = ++this.playSequenceId;
@@ -5081,6 +5100,7 @@ class AudioEngine {
 
     const preparedUrl = this.usePlaylistDeck(trackId) && this.preloadedNext?.track.id === trackId &&
       this.preloadedNext.offlineUrl?.startsWith('blob:') ? this.preloadedNext.offlineUrl : null;
+    djTransitionService.clearPlaylistDecks();
     this.playSequenceId++;
     const currentSeq = this.playSequenceId;
     this.lastTrackStartTime = Date.now();
@@ -5755,6 +5775,7 @@ class AudioEngine {
     this.isTransitioning = false;
     this.isCrossfading = false;
     this.preloadedNext = null;
+    djTransitionService.clearPlaylistDecks();
     this.currentTrackId = null;
     this.currentTrackQuery = null;
     this.currentVideoId = null;

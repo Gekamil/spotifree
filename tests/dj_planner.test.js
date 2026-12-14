@@ -369,6 +369,17 @@ describe('Playlist Automix', () => {
     assert.equal(P.getSessionPlan(a, b).syncRate, undefined);
   });
 
+  it('avoids simultaneous pitched leads and reserves long phrases for compatible keys', () => {
+    const edge = { startSec: 0, bands: Array(768).fill(46), bpm: 120, downbeatSec: 0, voiced: Array(256).fill(85) };
+    const a = { id: 'out', tempo: 120, tempoReliable: true, analysis: { musicEndSec: 32, tail: edge } };
+    const b = { id: 'in', tempo: 120, tempoReliable: true, analysis: { head: edge } };
+    assert.equal(P.planPlaylistPair(a, b, 27).syncRate, undefined);
+    b.analysis.head = { ...edge, voiced: Array(256).fill(0) };
+    const mix = P.planPlaylistPair(a, b, 27);
+    assert.equal(mix.syncRate, 1);
+    assert.equal(mix.compases, 2);
+  });
+
   it('only registers playlist playback contexts, leaving unrelated contexts alone', () => {
     P.registerDJPlaylist('playlist-a');
     assert.equal(P.isDJPlaylist('playlist-a'), true);

@@ -152,7 +152,7 @@ export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: stri
   const full = opts.measureEnd && !local && !blob && /^[a-zA-Z0-9]{22}$/.test(id);
   const recording = local ? id : blob || (full ? 'stream:' + (opts.videoId || id) : opts.videoId || 'lookup');
   const key = id + ':' + recording;
-  if (existing?.tempoSource === 'analysis' && existing.recording &&
+  if (existing?.tempoSource === 'analysis' && existing.recording && (!opts.measureEnd || existing.tail?.voiced) &&
       (existing.recording === recording || recording === 'lookup')) return Promise.resolve(existing);
   const failed = failedAt.get(key);
   if (failed && Date.now() - failed < RETRY_AFTER_MS) return Promise.resolve(existing);
@@ -175,7 +175,7 @@ export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: stri
 async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, blob: string | null, videoId?: string | null): Promise<TrackAnalysisData | null> {
   if (typeof window === 'undefined') return null;
   const already = getTrackAnalysis(id);
-  if (already?.tempoSource === 'analysis' && (already.recording === recording || (recording === 'lookup' && already.recording))) return already;
+  if (already?.tempoSource === 'analysis' && already.head?.voiced && (already.recording === recording || (recording === 'lookup' && already.recording))) return already;
   if (isLocalTrackId(id)) {
     blob = await getLocalTrackUrl(id);
     if (!blob) return null;

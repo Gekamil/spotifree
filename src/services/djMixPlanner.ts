@@ -417,19 +417,25 @@ export function edgeLevels(edge: Edge | undefined, sec: number) {
   const low = edge.bands[pos] / 255;
   const mid = edge.bands[pos + 1] / 255;
   const high = edge.bands[pos + 2] / 255;
-  return { low, mid, high, peak: Math.max(low, mid, high) };
+  return { low, mid, high, voiced: (edge.voiced?.[pos / 3] ?? 0) >= 55, peak: Math.max(low, mid, high) };
 }
 
 // Score the actual overlap. Prefer sparse mids over two dense arrangements, and a
 // handoff where the incoming bass grows as the outgoing bass recedes.
 function overlapCost(tail: Edge, head: Edge, start: number, entry: number, duration: number, rate: number, swap: number) {
   let cost = 0;
+  let clashes = 0;
   for (let step = 0; step < 32; step++) {
     const p = (step + 0.5) / 32;
     const a = edgeLevels(tail, start + p * duration);
     const b = edgeLevels(head, entry + p * duration * rate);
     if (!a || !b) return Infinity;
     const overlap = Math.max(0, 1 - Math.abs(p - swap) * 3);
+    if (overlap > 0.15 && a.voiced && b.voiced) {
+      clashes++;
+      if (clashes >= 3) return Infinity;
+      cost += 2;
+    }
     const lead = p < swap ? a : b;
     cost += overlap * (Math.min(a.mid, b.mid) * 3 + Math.min(a.low, b.low));
     cost += Math.max(0, 0.16 - lead.peak) * 3;
@@ -546,6 +552,20 @@ export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number,
     for (let skip = 0; skip <= 2; skip++) {
       const cue = Math.max(0, first + skip * barB);
       if (cue > entry + 6 || cue + duration * rate > (b.durationSec ?? 180) - 8) continue;
+      // Compare the starts of four-bar groups anchored at the intro and
+      // final complete bar. Avoid entering halfway through a long phrase.
+      if (bars >= 4 && skip !== 0) continue;
+      const intro = b.analysis?.introEndSec;
+      const outro = a.analysis?.outroStartSec;
+      // Do not straddle a measured section change on both decks. Leave
+      // half a beat for the RMS window around the boundary.
+      if (intro != null && outro != null) {
+        const intoA = (outro - start) / bar;
+        const intoB = (intro - cue) / barB;
+        const inside = (position: number) => position > 0.125 && position < bars - 0.125;
+        if (inside(intoA) && inside(intoB) && Math.abs(intoA - intoB) > 0.125) continue;
+      }
+      if (bars >= 4 && harmony.relation === 'unknown' && tail.voiced && head.voiced) continue;
       for (const swap of bars === 2 ? [0.5] : [0.25, 0.5, 0.75]) {
         const collision = overlapCost(tail, head, start, cue, duration, rate, swap);
         const score = collision + skip * 0.025 + rng() * 0.065 - Math.log2(bars) * 0.045;
@@ -587,7 +607,7 @@ export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): P
   // its advertised grid for this session unless the source actually changes.
   const sourceKey = [pair, a.analysis?.recording, b.analysis?.recording].join(':');
   const matched = planMemo.get(sourceKey);
-  if (matched) return matched;
+  if (matched && !a.analysis?.tail?.voiced && !b.analysis?.head?.voiced) return matched;
   const key = [sourceKey, a.tempo, b.tempo, a.camelot, b.camelot, a.analysis?.analyzedAt, b.analysis?.analyzedAt, a.durationSec, b.durationSec].join(':');
   const memo = planMemo.get(key);
   if (memo) return memo;

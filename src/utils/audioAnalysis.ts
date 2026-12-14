@@ -15,6 +15,7 @@
 export interface MixEdge {
   startSec: number;
   bands: number[];
+  voiced?: number[];
   downbeatSec?: number;
   bpm?: number;
 }
@@ -506,9 +507,12 @@ function measureEdge(signal: Float32Array, sr: number, tail: boolean): MixEdge {
   const offset = tail ? Math.max(0, signal.length - Math.round(sr * 32)) : 0;
   const samples = signal.subarray(offset, offset + Math.round(sr * 32));
   const edge: MixEdge = { startSec: offset / sr, bands: [] };
+  const voiced: number[] = [];
+  edge.voiced = voiced;
   const lowAlpha = 1 - Math.exp(-2 * Math.PI * 160 / sr);
   const midAlpha = 1 - Math.exp(-2 * Math.PI * 2200 / sr);
   let low = 0;
+  const speech = new Float32Array(samples.length);
   let mid = 0;
   for (let frame = 0; frame * sr / 8 < samples.length; frame++) {
     const start = Math.round(frame * sr / 8);
@@ -519,9 +523,27 @@ function measureEdge(signal: Float32Array, sr: number, tail: boolean): MixEdge {
       low += lowAlpha * (samples[i] - low);
       mid += midAlpha * (samples[i] - mid);
       bass += low * low;
+      speech[i] = mid - low;
       body += (mid - low) ** 2;
       treble += (samples[i] - mid) ** 2;
     }
+    // Normalised periodicity in the vocal register. Pitched instruments
+    // can also trigger it, so treat this as overlap risk, not a vocal stem.
+    let periodicity = 0;
+    if (body > (end - start) * 0.0007 && body > bass * 0.32 && body > treble) {
+      const centre = Math.floor((start + end) / 2);
+      const windowSize = Math.floor(sr * 0.04);
+      for (let lag = Math.floor(sr / 410); lag <= sr / 95; lag += 2) {
+        let dot = 0, power = 0;
+        for (let i = centre; i < Math.min(end, centre + windowSize); i += 4) {
+          const x = speech[i], y = speech[i - lag];
+          dot += x * y;
+          power += x * x + y * y;
+        }
+        periodicity = Math.max(periodicity, 2 * dot / (power + 1e-9));
+      }
+    }
+    voiced.push(Math.round(100 * periodicity));
     for (const power of [bass, body, treble]) {
       edge.bands.push(Math.min(255, Math.round(600 * Math.sqrt(power / (end - start)))));
     }
