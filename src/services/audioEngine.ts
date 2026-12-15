@@ -1964,7 +1964,6 @@ class AudioEngine {
     const [urlA, urlB] = await Promise.all([source(trackA), source(trackB)]);
     if (run !== this.auditionId) return false;
     if (!urlA || !urlB) {
-      this.stopTransitionAudition();
       return false;
     }
     const a = new Audio();
@@ -2000,7 +1999,6 @@ class AudioEngine {
         new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Preview stalled')), 10000)),
       ]);
     } catch {
-      if (run === this.auditionId) this.stopTransitionAudition();
       return false;
     }
     if (run !== this.auditionId) return false;
@@ -2090,10 +2088,16 @@ class AudioEngine {
     }
     this.isAuditioning = true;
 
-    if ((!getSourceOverride(trackA.id) && !getSourceOverride(trackB.id) && [trackA, trackB].every(t => /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(t.id)))) || isLocalTrackId(trackA.id) || isLocalTrackId(trackB.id)) {
-      return this.previewMediaPair(trackA, trackB, config, onProgress, onEnded);
-    }
     const run = this.auditionId;
+    if ((!getSourceOverride(trackA.id) && !getSourceOverride(trackB.id) && [trackA, trackB].every(t => /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(t.id)))) || isLocalTrackId(trackA.id) || isLocalTrackId(trackB.id)) {
+      const played = await this.previewMediaPair(trackA, trackB, config, onProgress, onEnded).catch(() => false);
+      if (run !== this.auditionId || played) return played && run === this.auditionId;
+      if (isLocalTrackId(trackA.id) || isLocalTrackId(trackB.id) || (config.syncRate && config.syncRate !== 1)) {
+        this.stopTransitionAudition();
+        return false;
+      }
+      this.releasePreviewDecks();
+    }
     // Resolve video IDs for Track A and Track B using resilient cache + backend + client fallback
     const queryA = `${trackA.name} ${trackA.artists?.[0]?.name || ''}`.trim();
     const queryB = `${trackB.name} ${trackB.artists?.[0]?.name || ''}`.trim();
@@ -2179,7 +2183,7 @@ class AudioEngine {
       try {
         const state0 = typeof p0.getPlayerState === 'function' ? p0.getPlayerState() : -1;
         const ct0 = typeof p0.getCurrentTime === 'function' ? p0.getCurrentTime() : 0;
-        if (state0 === 1 || ct0 > 0) {
+        if (state0 === 1 && ct0 >= startSecA && p0.getVideoData?.().video_id === videoIdA) {
           isP0Playing = true;
           break;
         }
@@ -2274,8 +2278,7 @@ class AudioEngine {
     cancelNativeTransitionFx();
   }
 
-  public stopTransitionAudition(): void {
-    this.auditionId++;
+  private releasePreviewDecks(): void {
     for (const deck of this.previewDecks) {
       deck.pause();
       deck.removeAttribute('src');
@@ -2286,6 +2289,11 @@ class AudioEngine {
     this.previewObjectUrls = [];
     this.previewStrips.forEach(strip => disposeDJChannelStrip(strip));
     this.previewStrips = [];
+  }
+
+  public stopTransitionAudition(): void {
+    this.auditionId++;
+    this.releasePreviewDecks();
     const wasAuditioning = this.isAuditioning;
     this.isAuditioning = false;
     if (this.auditionInterval !== null) {
