@@ -1388,6 +1388,7 @@ class AudioEngine {
       }
     };
 
+    const plannedOverlapSec = crossfadeSec;
     let durationMs = crossfadeSec * 1000;
     let accumulatedCrossfadeMs = 0;
     let lastTick = Date.now();
@@ -1474,8 +1475,9 @@ class AudioEngine {
             const target = mixInSec + late * syncRate;
             // A seek or a slow decoder can land inside the mix. Keep the original
             // beat relationship and endpoint, but always begin with B silent.
-            if (late >= 0 && late < crossfadeSec - 0.5 && target < this.secondaryAudio.duration) {
-              crossfadeSec -= late;
+            if (late >= 0 && late < plannedOverlapSec - 0.5 && target < this.secondaryAudio.duration) {
+              // The remaining media time already accounts for the late start.
+              crossfadeSec = Math.min(crossfadeSec, plannedOverlapSec - late);
               durationMs = crossfadeSec * 1000;
               if (Math.abs(target - this.secondaryAudio.currentTime) > 0.035) {
                 this.secondaryAudio.currentTime = target;
@@ -2157,7 +2159,7 @@ class AudioEngine {
     // Deck A (Track A): 100% volume, start at energetic phrase
     try {
       if (typeof p0.unMute === 'function') p0.unMute();
-      if (typeof p0.setVolume === 'function') p0.setVolume(100);
+      if (typeof p0.setVolume === 'function') p0.setVolume(usePlayerStore.getState().isMuted ? 0 : Math.round(100 * this.getEffectiveVolume()));
       p0.loadVideoById({ videoId: videoIdA, startSeconds: startSecA });
       p0.playVideo();
     } catch {}
@@ -2197,68 +2199,67 @@ class AudioEngine {
       return false;
     }
 
-    const startTime = Date.now();
-    const totalDurationMs = totalSec * 1000;
-
-    this.initAudioContext();
-    if (this.audioContext) {
-      if (this.audioContext.state === 'suspended') {
-        this.audioContext.resume().catch(() => {});
-      }
-      // Same DJ layers as the live mix
-      this.stopAuxiliaryTransitionFX();
-      this.activeAuxFX = playTransitionLayers(
-        this.audioContext,
-        transitionFXLayers(config, transitionDur),
-        safeTempo,
-        djFxLevelGain(),
-        this.audioContext.currentTime + leadInSec
-      );
-    }
-    // APK: same filter move on the real audio, when the mix part of the preview starts
-    window.setTimeout(() => {
-      if (this.isAuditioning && run === this.auditionId) nativeTransitionFx(config, transitionDur);
-    }, leadInSec * 1000);
-
     let startedB = false;
     let lastRate = 1;
+    this.initAudioContext();
+    if (this.audioContext?.state === 'suspended') this.audioContext.resume().catch(() => {});
+    let filtersStarted = false;
+    let lastPosition = 0;
+    let lastAdvance = Date.now();
+    const master = () => usePlayerStore.getState().isMuted ? 0 : this.getEffectiveVolume();
     this.auditionInterval = window.setInterval(() => {
-      if (!this.isAuditioning) {
+      if (!this.isAuditioning || run !== this.auditionId) return;
+      let elapsedSec = lastPosition;
+      try {
+        if (!startedB) {
+          elapsedSec = Math.min(leadInSec, Math.max(0, p0.getCurrentTime() - startSecA));
+          if (elapsedSec >= leadInSec || p0.getPlayerState() === 0) {
+            startedB = true;
+            elapsedSec = leadInSec;
+            p1.playVideo();
+          }
+        } else if (p1.getPlayerState() === 1 && p1.getVideoData?.().video_id === videoIdB) {
+          elapsedSec = leadInSec + Math.max(0, p1.getCurrentTime() - startSecB);
+        }
+      } catch {}
+      if (elapsedSec > lastPosition + 0.01) {
+        lastPosition = elapsedSec;
+        lastAdvance = Date.now();
+      } else if (Date.now() - lastAdvance > 6000) {
         this.stopTransitionAudition();
+        onEnded();
         return;
       }
-
-      const elapsedMs = Date.now() - startTime;
-      const elapsedSec = elapsedMs / 1000;
-      const progress = Math.min(1.0, Math.max(0.0, elapsedMs / totalDurationMs));
-      onProgress(progress);
-
-      // Phase 1: Lead-in (Song A playing solo, so you hear where the mix comes from)
-      if (elapsedSec < leadInSec) {
-        if (typeof p0.setVolume === 'function') p0.setVolume(100);
-        if (typeof p1.setVolume === 'function') p1.setVolume(0);
-      }
-      // Phase 2: the transition, rendered exactly like the live DJ mix
-      else if (elapsedSec < leadInSec + transitionDur) {
-        if (!startedB) {
-          startedB = true;
-          try { p1.playVideo(); } catch {}
+      onProgress(Math.min(1, elapsedSec / totalSec));
+      const level = Math.round(master() * 100);
+      if (elapsedSec <= leadInSec) {
+        p0.setVolume?.(level);
+        p1.setVolume?.(0);
+      } else if (elapsedSec < leadInSec + transitionDur) {
+        if (!filtersStarted) {
+          filtersStarted = true;
+          nativeTransitionFx(config, transitionDur);
+          if (this.audioContext) {
+            this.stopAuxiliaryTransitionFX();
+            this.activeAuxFX = playTransitionLayers(this.audioContext, transitionFXLayers(config, transitionDur),
+              safeTempo, djFxLevelGain(), this.audioContext.currentTime);
+          }
         }
-        const pMix = Math.min(1.0, Math.max(0.0, (elapsedSec - leadInSec) / transitionDur));
+        const pMix = (elapsedSec - leadInSec) / transitionDur;
         const g = computeTransitionGains(config, pMix, transitionDur);
         if (g.rateOut !== lastRate) {
           lastRate = g.rateOut;
           try { if (typeof p0.setPlaybackRate === 'function') p0.setPlaybackRate(g.rateOut); } catch {}
         }
-        if (typeof p0.setVolume === 'function') p0.setVolume(Math.round(g.outVol * 100));
-        if (typeof p1.setVolume === 'function') p1.setVolume(Math.round(g.inVol * 100));
+        if (typeof p0.setVolume === 'function') p0.setVolume(Math.round(g.outVol * level));
+        if (typeof p1.setVolume === 'function') p1.setVolume(Math.round(g.inVol * level));
       }
       // Phase 3: Lead-out (Song B playing solo at full volume)
       else if (elapsedSec < totalSec) {
         if (typeof p0.setVolume === 'function') p0.setVolume(0);
         try { p0.pauseVideo(); } catch {}
         try { if (typeof p0.setPlaybackRate === 'function') p0.setPlaybackRate(1); } catch {}
-        if (typeof p1.setVolume === 'function') p1.setVolume(100);
+        if (typeof p1.setVolume === 'function') p1.setVolume(level);
       }
       // Phase 4: Completed
       else {
