@@ -1065,6 +1065,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                       return (
                         <p
                           key={`preview-${displayStart + idx}-${line.timeMs}`}
+                          translate="no"
                           className={`leading-snug tracking-tight transition-all duration-300 ${
                             isCurrent
                               ? lyricsDisplayMode === 'line'
@@ -1104,6 +1105,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                   plainLyrics.slice(0, 4).map((line, idx) => (
                     <p
                       key={`preview-plain-${idx}`}
+                      translate="no"
                       className={`font-bold text-[16px] leading-snug tracking-tight ${
                         idx === 0 ? 'text-white font-black text-[18px]' : 'text-white/60'
                       }`}
@@ -1650,6 +1652,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                               return (
                                 <span
                                   key={`w-${idx}-${wIdx}`}
+                                  translate="no"
                                   className={`transition-all duration-150 inline-block ${
                                     isCurrentWord
                                       ? karaoke.active
@@ -1667,7 +1670,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                               );
                             })
                           : (
-                            <span>{line.text}</span>
+                            <span translate="no">{line.text}</span>
                           )}
                         </span>
                       </p>
@@ -1677,6 +1680,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                   plainLyrics.map((line, idx) => (
                     <p
                       key={`full-plain-${idx}`}
+                      translate="no"
                       className="text-white/80 hover:text-white text-xl font-bold transition-colors"
                     >
                       {line}
