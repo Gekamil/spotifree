@@ -1959,7 +1959,8 @@ class AudioEngine {
           this.previewObjectUrls.push(url);
           return url;
         }
-        // The pinned upload can be unavailable. Let the normal resolver try another source.
+        // Keep the selected recording when only the buffered download timed out.
+        if (videoId) return this.buildStreamUrl(track, track.name, videoId);
       }
       return this.buildStreamUrl(track, [track.name, track.artists?.[0]?.name].filter(Boolean).join(' '));
     };
@@ -2100,18 +2101,19 @@ class AudioEngine {
       }
       this.releasePreviewDecks();
     }
-    // Resolve video IDs for Track A and Track B using resilient cache + backend + client fallback
-    const queryA = `${trackA.name} ${trackA.artists?.[0]?.name || ''}`.trim();
-    const queryB = `${trackB.name} ${trackB.artists?.[0]?.name || ''}`.trim();
-
-    // Same lookup as normal playback (title, artist and length pick the right upload)
-    const durOf = (t: Track) => (t.duration_ms ? t.duration_ms / 1000 : undefined);
-    let videoIdA =
-      trackA.id === this.currentTrackId && this.currentVideoId
-        ? this.currentVideoId
-        : await this.resolveVideoId(queryA, trackA.id, trackA.name, trackA.artists?.[0]?.name || '', durOf(trackA));
-
-    let videoIdB = await this.resolveVideoId(queryB, trackB.id, trackB.name, trackB.artists?.[0]?.name || '', durOf(trackB));
+    const resolvePreviewId = async (track: Track) => {
+      const manual = getSourceOverride(track.id);
+      if (manual && /^[\w-]{11}$/.test(manual)) return manual;
+      if (!manual && /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(track.id))) {
+        const recording = await this.playlistRecording(track);
+        if (recording) return recording;
+      }
+      if (track.id === this.currentTrackId && this.currentVideoId) return this.currentVideoId;
+      const artist = track.artists?.[0]?.name || '';
+      return this.resolveVideoId([track.name, artist].filter(Boolean).join(' '), track.id,
+        track.name, artist, track.duration_ms ? track.duration_ms / 1000 : undefined);
+    };
+    const [videoIdA, videoIdB] = await Promise.all([resolvePreviewId(trackA), resolvePreviewId(trackB)]);
     // Closed (or another preview started) while resolving
     if (!this.isAuditioning || run !== this.auditionId) return false;
 
