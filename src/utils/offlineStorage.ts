@@ -84,9 +84,9 @@ function openOfflineDB(): Promise<IDBDatabase | null> {
   });
 }
 
-async function idbPutTrack(cleanId: string, entry: StoredTrackEntry): Promise<void> {
+async function idbPutTrack(cleanId: string, entry: StoredTrackEntry): Promise<boolean> {
   const db = await openOfflineDB();
-  if (!db) return;
+  if (!db) return false;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE_TRACKS, 'readwrite');
@@ -99,10 +99,11 @@ async function idbPutTrack(cleanId: string, entry: StoredTrackEntry): Promise<vo
         track: entry.track,
         savedAt: Date.now(),
       });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      // A full disk aborts the transaction without firing onerror
+      tx.onabort = tx.onerror = () => resolve(false);
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
@@ -423,7 +424,8 @@ export async function getAllDownloadedTrackIds(): Promise<Set<string>> {
       const dir = await root.getDirectoryHandle('musica-spotifree');
       for await (const entry of (dir as any).values()) {
         const m = String(entry?.name || '').match(/^([^/]+)\.(mp3|m4a|webm|ogg|flac|wav)$/i);
-        if (m?.[1]) result.add(cleanTrackId(m[1]));
+        // A failed write leaves an empty file behind: that is not a download
+        if (m?.[1] && (await entry.getFile()).size >= 35_000) result.add(cleanTrackId(m[1]));
       }
     }
   } catch {}
@@ -817,8 +819,9 @@ async function persistDownloadedEntry(clean: string, track: Track, entry: Stored
     const artist = track.artists?.[0]?.name || 'Artista';
     const rawName = `${artist} - ${track.name}`.trim();
     const safeFilename = `${rawName.replace(/[/\\?%*:|"<>]/g, '_')}.${entry.ext || 'm4a'}`;
+    let saved = false;
     if (isDeviceMusicAvailable()) {
-      await saveNativeOfflineTrack(clean, entry.blob, entry.ext, entry.mimeType, track, safeFilename, false).catch(() => false);
+      saved = await saveNativeOfflineTrack(clean, entry.blob, entry.ext, entry.mimeType, track, safeFilename, false).catch(() => false);
     }
 
     // 2. CacheStorage "musica-spotifree"
@@ -838,25 +841,17 @@ async function persistDownloadedEntry(clean: string, track: Track, entry: Stored
           },
         });
         await cache.put(cacheKey, responseToCache);
-      } catch {}
+        saved = true;
+      } catch (e) {
+        console.warn('[offlineStorage] CacheStorage write failed:', e);
+      }
     }
 
-    // 3. IndexedDB (reliable binary Blob store)
-    await idbPutTrack(clean, { ...entry, track }).catch(() => {});
+    // 3. IndexedDB, only if nothing above kept it: every extra copy eats the same quota
+    if (!saved) saved = await idbPutTrack(clean, { ...entry, track });
+    if (!saved) return false;
 
-    // 4. OPFS directory "musica-spotifree"
-    try {
-      if (typeof navigator !== 'undefined' && navigator.storage && (navigator.storage as any).getDirectory) {
-        const root = await (navigator.storage as any).getDirectory();
-        const dir = await root.getDirectoryHandle('musica-spotifree', { create: true });
-        const fh = await dir.getFileHandle(`${clean}.${entry.ext || 'm4a'}`, { create: true });
-        const writable = await fh.createWritable();
-        await writable.write(entry.blob);
-        await writable.close();
-      }
-    } catch {}
-
-    // 5. Track metadata in localStorage
+    // 4. Track metadata in localStorage
     try {
       window.localStorage.setItem(
         `${TRACK_META_PREFIX}${clean}`,
