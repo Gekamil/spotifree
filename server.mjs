@@ -7,6 +7,7 @@ import { extractSpotifySession } from './scripts/spotifySessionExtractor.mjs';
 import { searchSpotifyPublicPlaylists, rankPlaylists } from './api/_lib/extract-session.js';
 import { resolveSpotifyPlaylist } from './api/playlist.js';
 import { handleLyricsApi } from './api/lyrics.js';
+import { fetchProxiedImage } from './api/_lib/imageProxy.js';
 import {
   searchSoundCloudCatalog,
   resolveSoundCloudUrl,
@@ -17,6 +18,8 @@ import {
 import { discordRpc } from './scripts/discordRpc.mjs';
 
 const PORT = parseInt(process.env.PORT, 10) || 10000;
+const SPOTIFY_CLIENT_ID = 'ea3003771e264c4690a2ac289afd22a4';
+const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET || '';
 let currentPlayingTrackId = null;
 
 function setCorsHeaders(res) {
@@ -112,8 +115,8 @@ async function getSpotifyServerToken() {
     return cachedSpotifyServerToken;
   }
   // 1. Try official client_credentials flow using Spotify Developer Credentials
-  try {
-    const authHeader = 'Basic ' + Buffer.from('ea3003771e264c4690a2ac289afd22a4:3976fc2dadf04e9c857ff2afdcc07d2b').toString('base64');
+  if (SPOTIFY_CLIENT_SECRET) try {
+    const authHeader = 'Basic ' + Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
     const tokenRes = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       headers: {
@@ -450,22 +453,16 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const upstream = await fetch(targetUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-        },
-      });
-      if (!upstream.ok) {
-        res.statusCode = upstream.status;
+      const image = await fetchProxiedImage(targetUrl);
+      if (image.status !== 200) {
+        res.statusCode = image.status;
         res.end();
         return;
       }
-      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
+      res.setHeader('Content-Type', image.contentType);
       res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
       setCorsHeaders(res);
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.end(buf);
+      res.end(image.body);
       return;
     } catch {
       res.statusCode = 502;
@@ -509,14 +506,15 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
-        const authHeader = 'Basic ' + Buffer.from('ea3003771e264c4690a2ac289afd22a4:3976fc2dadf04e9c857ff2afdcc07d2b').toString('base64');
+        const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+        // PKCE exchanges and refreshes identify themselves with client_id alone (same as api/login.js)
+        if (SPOTIFY_CLIENT_SECRET && !payload.code_verifier && payload.grant_type !== 'refresh_token') {
+          headers['Authorization'] = 'Basic ' + Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
+        }
 
         const spotifyRes = await fetch('https://accounts.spotify.com/api/token', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': authHeader,
-          },
+          headers,
           body: tokenParams.toString(),
         });
 

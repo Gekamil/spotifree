@@ -1872,8 +1872,8 @@ const store = create<SpotifyDataState>((set, get) => ({
       const code = urlParams.get('code');
       const error = urlParams.get('error');
 
-      // 1b. Check for direct 1-click cookie transfer in URL (?sp_dc=AQ... or ?cookie=AQ...)
-      const rawUrlCookie = urlParams.get('sp_dc') || urlParams.get('cookie');
+      // 1b. Check for direct 1-click cookie transfer in URL (#sp_dc=AQ...; ?sp_dc= and ?cookie= from older links)
+      const rawUrlCookie = new URLSearchParams(window.location.hash.slice(1)).get('sp_dc') || urlParams.get('sp_dc') || urlParams.get('cookie');
       if (rawUrlCookie) {
         const cleanCookie = cleanSpDc(rawUrlCookie);
         if (cleanCookie.startsWith('AQ') && cleanCookie.length >= 30) {
