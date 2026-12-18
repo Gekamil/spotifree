@@ -681,3 +681,18 @@ it('fetches BPM beyond 60 tracks, ignores placeholder keys and stops when cancel
     assert.equal(requests,12);
   } finally {globalThis.fetch=original;}
 });
+
+it('never returns to a rejected pair in either direction and stops when exhausted',()=>{
+  const tracks=['playing','a','b','c','d'].map(id=>({id,tempo:128,tempoReliable:true,camelot:'9A',keyReliable:true}));
+  const rejected=new Set();
+  let order=tracks;
+  for(let n=0;n<6;n++){
+    const id=P.mashupPairId(order[2].id,order[1].id);
+    assert.ok(!rejected.has(id));
+    rejected.add(id);
+    order=P.alternateDJPair(order,1,t=>t,rejected);
+    assert.equal(order[0],tracks[0]);
+    assert.deepEqual(new Set(order),new Set(tracks));
+  }
+  assert.equal(P.alternateDJPair(order,1,t=>t,rejected),order);
+});

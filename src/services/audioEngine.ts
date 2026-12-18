@@ -1,3 +1,4 @@
+import { mashupPairId } from './djMixPlanner';
 import { matchesMashupDuration, plausibleFullEdition, rankMashupSources } from '../utils/mashupDuration';
 import { mashupsEnabled, mashupWav } from '../utils/mashupSettings';
 /**
@@ -2208,6 +2209,7 @@ class AudioEngine {
   }
   private renderingPair = false;
   private alternateSequence = -1;
+  private rejectedMixPairs = new Set<string>();
   private retryPair = '';
   private retryAfter = 0;
   public djPairLocked() {
@@ -2244,10 +2246,14 @@ class AudioEngine {
       if (!valid()) return;
       if (!output) {
         const state = usePlayerStore.getState();
-        if (this.alternateSequence !== this.playSequenceId && state.durationMs-state.progressMs>55000 &&
+        if (state.durationMs-state.progressMs>55000 &&
             (reachedWorker || this.retryPair===key)) {
+          if (this.alternateSequence !== this.playSequenceId) this.rejectedMixPairs.clear();
           this.alternateSequence = this.playSequenceId;
-          window.dispatchEvent(new CustomEvent('spotifree-dj-alternate',{detail:{a:a.id,b:b.id}}));
+          const id = mashupPairId(a.id,b.id);
+          if (this.rejectedMixPairs.has(id) || this.rejectedMixPairs.size >= 3) return;
+          this.rejectedMixPairs.add(id);
+          window.dispatchEvent(new CustomEvent('spotifree-dj-alternate',{detail:{a:a.id,b:b.id,rejected:new Set(this.rejectedMixPairs)}}));
         }
         return;
       }

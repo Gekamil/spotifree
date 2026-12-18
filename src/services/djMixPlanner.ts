@@ -964,8 +964,13 @@ export function orderMeasuredDJTracks<T extends Pick<Track,'id'|'name'|'artists'
   return output.concat(items.filter(x=>!x.info.tempoReliable).map(x=>x.track));
 }
 
+export function mashupPairId(a:string,b:string) {
+  return JSON.stringify([a,b].sort());
+}
+
 export function alternateDJPair<T extends Pick<Track,'id'|'name'|'artists'|'duration_ms'>>(
-  tracks:T[], fixed:number, infoOf:(t:T)=>MixTrackInfo = getMixTrackInfo
+  tracks:T[], fixed:number, infoOf:(t:T)=>MixTrackInfo = getMixTrackInfo,
+  rejected:ReadonlySet<string> = new Set()
 ) {
   const candidates = tracks.slice(fixed,fixed+12).map(infoOf);
   let best = Infinity;
@@ -974,11 +979,14 @@ export function alternateDJPair<T extends Pick<Track,'id'|'name'|'artists'|'dura
     for (let j=i+1;j<candidates.length;j++) {
       if (i===0 && j===1) continue;
       const a=candidates[i], b=candidates[j];
+      if (rejected.has(mashupPairId(a.id,b.id))) continue;
       if (!a.tempoReliable || !b.tempoReliable || a.id===b.id) continue;
       const delta=Math.abs(a.tempo/b.tempo-1);
       const harmony=keyRelation(a,b).relation;
       if (delta>0.035 || harmony==='clash') continue;
-      const score=delta*100+(harmony==='compatible'?0:5)+(i+j)*0.05;
+      // Prefer reusing a buffered deck when compatibility is comparable.
+      const reuse = i < 2 ? 0.65 : 0;
+      const score=delta*100-reuse+(harmony==='compatible'?0:5)+(i+j)*0.05;
       if (score<best) { best=score; pair=[fixed+i,fixed+j]; }
     }
   }
