@@ -1,4 +1,4 @@
-import { matchesMashupDuration, rankMashupSources } from '../utils/mashupDuration';
+import { matchesMashupDuration, plausibleFullEdition, rankMashupSources } from '../utils/mashupDuration';
 import { mashupsEnabled, mashupWav } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
@@ -2283,12 +2283,13 @@ class AudioEngine {
       const local = queued?.track.id === track.id && !queued.combined && queued.offlineUrl?.startsWith('blob:')
         ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track);
       if (!valid()) return null;
-      const decode = async (file: Blob | null) => {
+      const decode = async (file: Blob | null, fullStream = false) => {
         if (!file || !valid()) return null;
         if (file.size > 24 * 1024 * 1024) { problem = 'El audio supera 24 MB.'; return null; }
         problem = 'No se pudo decodificar el audio.';
         const audio = await decoder.decodeAudioData(await file.arrayBuffer());
-        if (!valid() || !matchesMashupDuration(audio.duration, track.duration_ms)) {
+        if (!valid() || (!matchesMashupDuration(audio.duration, track.duration_ms) &&
+            !(fullStream && plausibleFullEdition(audio.duration, track.duration_ms)))) {
           problem = 'Duración de la grabación: '+audio.duration.toFixed(1)+' s. Esperada: '+(track.duration_ms/1000).toFixed(1)+' s.';
           return null;
         }
@@ -2305,7 +2306,7 @@ class AudioEngine {
           if (!canSearch()) return null;
           const file = await readDJStream(track, id).catch(() => null);
           if (!file || !valid()) return null;
-          const audio = await decode(file).catch(() => null);
+          const audio = await decode(file, true).catch(() => null);
           if (!audio && valid()) forgetDJStream(track, id);
           return audio;
         };

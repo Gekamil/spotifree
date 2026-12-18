@@ -654,3 +654,30 @@ it('ranks alternate recordings by duration and score and excludes rejected IDs a
     {...source('clip',210),kind:'video'}, {...source('wrong',210),match:false}, source('short',207)];
   assert.deepEqual(rankMashupSources(list,210000,'failed').map(x=>x.videoId),['best','near','padding']);
 });
+
+it('allows bounded full editions while keeping short clips out',async()=>{
+  const {plausibleFullEdition:ok}=await import('../src/utils/mashupDuration.ts');
+  assert.ok(ok(193.8,202000) && ok(279.5,264000) && ok(262.8,269000));
+  assert.ok(!ok(30,202000) && !ok(170,202000) && !ok(300,264000));
+});
+
+it('fetches BPM beyond 60 tracks, ignores placeholder keys and stops when cancelled',async()=>{
+  const original=globalThis.fetch;
+  const controller=new AbortController();
+  let requests=0;
+  try {
+    globalThis.fetch=async(_,opts)=>{
+      const {tracks}=JSON.parse(opts.body);
+      requests++;
+      if(requests===12) controller.abort();
+      return Response.json({audio_features:tracks.map(t=>({id:t.id,tempo:123,tempo_source:'deezer',key:5,mode:1}))});
+    };
+    const tracks=Array.from({length:61},(_,i)=>({id:'dj-page-'+i,name:'unknown'+i}));
+    const data=await F.fetchAudioFeaturesBatch(tracks);
+    assert.equal(requests,11);
+    assert.equal(data['dj-page-60'].tempo,123);
+    assert.equal(data['dj-page-60'].camelot,'');
+    await F.fetchAudioFeaturesBatch(tracks.map(t=>({...t,id:'cancel-'+t.id})),controller.signal);
+    assert.equal(requests,12);
+  } finally {globalThis.fetch=original;}
+});

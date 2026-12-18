@@ -1458,7 +1458,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       if (cancelled) return;
       updateOrder();
       void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
-      void fetchAudioFeaturesBatch(source).then(feats => {
+      void fetchAudioFeaturesBatch(source, stop.signal).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
       });
     });

@@ -319,7 +319,7 @@ function resolveBaseFeature(trackId: string, trackName?: string): AudioFeature {
 }
 
 export async function fetchAudioFeaturesBatch(
-  tracks: Array<{ id: string; name?: string; artists?: Array<{ name: string }> }>
+  tracks: Array<{ id: string; name?: string; artists?: Array<{ name: string }> }>, signal?: AbortSignal
 ): Promise<Record<string, AudioFeature>> {
   const result: Record<string, AudioFeature> = {};
   if (!tracks || tracks.length === 0) return result;
@@ -355,41 +355,33 @@ export async function fetchAudioFeaturesBatch(
   }
 
   try {
-    const cookie =
-      typeof window !== 'undefined'
-        ? window.localStorage.getItem('user_spotify_cookie') || ''
-        : '';
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (cookie) headers['x-spotify-cookie'] = cookie;
-
-    const res = await fetch('/api/audio-features', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ tracks: toFetch }),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.audio_features)) {
+    const headers = { 'Content-Type': 'application/json' };
+    // Each server worker pool handles six lookups. Publish each page immediately.
+    const distinct = [...new Map(toFetch.map(t => [t.id,t])).values()];
+    for (let i=0; i<distinct.length && !signal?.aborted; i+=6) {
+      const page = distinct.slice(i,i+6).filter(t => !getTrackAnalysis(t.id));
+      if (!page.length) continue;
+      try {
+        const res = await fetch('/api/audio-features', {
+          method: 'POST', headers, body: JSON.stringify({tracks:page}), signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (!Array.isArray(data?.audio_features)) continue;
         for (const feat of data.audio_features) {
-          // Only trust real measured tempos (Deezer's BPM database). The server's other values
-          // are placeholders, so key/mode keep coming from the client resolver.
-          if (feat && feat.id && feat.tempo_source === 'deezer' && Number(feat.tempo) > 40) {
-            setTrackAnalysis(feat.id, {
-              tempo: Number(feat.tempo),
-              tempoSource: 'deezer',
-              analyzedAt: Date.now(),
-            });
+          const tempo = Number(feat?.tempo);
+          if (feat?.tempo_source === 'deezer' && tempo > 40 && tempo < 250 &&
+              page.some(t=>t.id===feat.id)) {
+            setTrackAnalysis(feat.id, {tempo, tempoSource:'deezer', analyzedAt:Date.now()});
           }
         }
-      }
+      } catch { /* A slow page must not hide the rest of the playlist. */ }
     }
   } catch (err) {
     console.warn('[AudioFeatures] API call failed, using client database:', err);
   }
 
+  if (signal?.aborted) return result;
   // Fallback for any tracks still missing
   for (const t of tracks) {
     const cleanId = (t.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();

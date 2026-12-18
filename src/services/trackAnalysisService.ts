@@ -19,7 +19,7 @@ import {
   type TrackAnalysisData,
 } from '../utils/audioFeatures';
 
-type AnalyzableTrack = Pick<Track, 'id' | 'name' | 'artists' | 'duration_ms'>;
+type AnalyzableTrack = Pick<Track, 'id' | 'name' | 'artists' | 'duration_ms' | 'preview_url'>;
 
 // Temporary audio for the playlist DJ only. Never persist it in the downloads library.
 const recentAudio = new Map<string, Blob>();
@@ -237,6 +237,21 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
     if (!buf && (videoId || already?.head)) throw new Error('incomplete stream');
   }
   let isPreview = false;
+  // A catalogue clip is enough for initial badges, never for cues or rendering.
+  if (!buf && recording === 'lookup' && !needEnd && !already?.head && track.preview_url &&
+      /^https:\/\/p\.scdn\.co\/mp3-preview\//i.test(track.preview_url)) {
+    try {
+      const res = await fetch(track.preview_url, { credentials: 'omit', signal: AbortSignal.timeout(4500) });
+      if (res.ok && res.headers.get('content-type')?.startsWith('audio/') &&
+          Number(res.headers.get('content-length')) <= 2000000) {
+        const clip = await res.arrayBuffer();
+        if (clip.byteLength >= 60000 && clip.byteLength <= 2000000) {
+          buf = clip;
+          isPreview = true;
+        }
+      }
+    } catch { /* Continue with the normal audio endpoint. */ }
+  }
   let lastErr = '';
   for (let attempt = 0; attempt < (blob ? 1 : 2) && !buf; attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 2500));
