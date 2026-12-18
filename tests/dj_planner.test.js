@@ -614,3 +614,10 @@ it('puts compatible measured tracks after the opener and keeps the playing prefi
   assert.deepEqual(P.orderMeasuredDJTracks(songs,3,info).slice(0,3),songs.slice(0,3));
   assert.deepEqual(P.orderMeasuredDJTracks(sorted,1,info),sorted);
 });
+
+it('tries a distinct compatible pair after rejection, preserving all tracks',()=>{
+  const tracks=[124,128,128,143,142,101].map((tempo,i)=>({id:String(i),tempo,tempoReliable:true,camelot:'9A',keyReliable:true}));
+  const order=P.alternateDJPair(tracks,1,t=>t);
+  assert.deepEqual(order.map(t=>t.id),['0','3','4','1','2','5']);
+  assert.deepEqual(P.alternateDJPair(tracks.slice(0,3),1,t=>t),tracks.slice(0,3));
+});

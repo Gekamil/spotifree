@@ -41,7 +41,7 @@ import {
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
 import { restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { djTransitionService } from '../../services/djTransitionService';
-import { orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { AIDJView } from '../dj/AIDJView';
@@ -620,7 +620,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     const stop = new AbortController();
     registerDJPlaylist(playlist.id);
     const source = dynamicTracks;
-    const updateOrder = () => {
+    const updateOrder = (alternate?: {a:string;b:string}) => {
       if (cancelled || source.length < 3 || playlist.type === 'artist' || playlist.type === 'album') return;
       const player = usePlayerStore.getState();
       const live = player.currentContextId === playlist.id && !!player.currentTrack;
@@ -629,10 +629,14 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       // Do not discard an independently edited playback queue.
       const ids = new Set(source.map(t=>t.id));
       if (live && player.queue.some(t => !ids.has(t.id))) return;
+      // Do not discard an independently edited playback queue.
+      const ids = new Set(source.map(t=>t.id));
+      if (live && player.queue.some(t => !ids.has(t.id))) return;
       const locked = live && (audioEngine.djPairLocked() || (player.durationMs > 0 && player.durationMs-player.progressMs<30000));
       // Leave one opener before the first pair so it can render while this track plays.
       const fixed = Math.max(1,current + 1 + (locked ? 2 : 0));
-      const order = orderMeasuredDJTracks(source, fixed);
+      if (alternate && (!live || source[current+1]?.id!==alternate.a || source[current+2]?.id!==alternate.b)) return;
+      const order = alternate ? alternateDJPair(source,current+1) : orderMeasuredDJTracks(source, fixed);
       if (order.every((t,i)=>t.id===source[i].id)) return;
       const positions = new Map(order.map((t,i)=>[t.id,i]));
       if (source.some((t,i)=>i>0 && positions.get(t.id)! !== positions.get(source[i-1].id)!+1 &&
@@ -641,6 +645,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       setDynamicTracks(order);
       if (live) player.syncContextQueue(order,playlist.id,playlist.name);
     };
+    const alternate = (event:Event) => updateOrder((event as CustomEvent).detail);
+    window.addEventListener('spotifree-dj-alternate',alternate);
     void restoreDJAnalyses(source).catch(()=>{}).then(() => {
       if (cancelled) return;
       updateOrder();
@@ -650,6 +656,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       });
     });
     return () => {
+      window.removeEventListener('spotifree-dj-alternate',alternate);
       cancelled = true;
       stop.abort();
     };

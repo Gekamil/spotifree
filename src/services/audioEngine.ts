@@ -2206,10 +2206,11 @@ class AudioEngine {
       this.mixCooldown = Math.max(0, this.mixCooldown - Math.min(progress, elapsed + 0.05));
   }
   private renderingPair = false;
+  private alternateSequence = -1;
   private retryPair = '';
   private retryAfter = 0;
   public djPairLocked() {
-    return this.renderingPair || !!this.preparedMix || this.isCrossfading || this.isAuditioning;
+    return this.alternateSequence === this.playSequenceId || this.renderingPair || !!this.preparedMix || this.isCrossfading || this.isAuditioning;
   }
   private mixAttempt = '';
   private preparedMix?: { key: string; blob: Blob; end: Track; duration: number };
@@ -2239,7 +2240,16 @@ class AudioEngine {
     this.renderingPair = true;
     let reachedWorker = false;
     void this.renderMashup(a,b,valid,()=>{ reachedWorker = true; }).then(output => {
-      if (!output || !valid()) return;
+      if (!valid()) return;
+      if (!output) {
+        const state = usePlayerStore.getState();
+        if (this.alternateSequence !== this.playSequenceId && state.durationMs-state.progressMs>55000 &&
+            (reachedWorker || this.retryPair===key)) {
+          this.alternateSequence = this.playSequenceId;
+          window.dispatchEvent(new CustomEvent('spotifree-dj-alternate',{detail:{a:a.id,b:b.id}}));
+        }
+        return;
+      }
       const duration = Math.round(output.length*1000/22050);
       this.preparedMix = {key, blob:mashupWav(output), end:b, duration};
       this.updateRows([...this.mixRows.filter(r => r.active), {first:a.id,second:b.id,duration,
