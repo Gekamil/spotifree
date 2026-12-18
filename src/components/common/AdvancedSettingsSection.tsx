@@ -143,6 +143,35 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
           </button>
         </div>
 
+        {/* Obtener mashups */}
+        <div className="flex items-center justify-between py-3 border-b border-white/5">
+          <div className="space-y-0.5 max-w-md">
+            <span className="text-sm font-semibold text-white">Obtener mashups</span>
+            <p className="text-xs text-[#a7a7a7] leading-relaxed">
+              Con el modo DJ de la playlist, combina dos canciones cuando encajen.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={mixes}
+            aria-label="Obtener mashups"
+            onClick={() => {
+              localStorage.setItem(mashupKey, String(!mixes));
+              setMixes(!mixes);
+            }}
+            className={`relative inline-flex h-[24px] w-[42px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${
+              mixes ? 'bg-[#1ed760]' : 'bg-[#535353] hover:bg-[#727272]'
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-[20px] w-[20px] rounded-full bg-white shadow transform transition duration-200 ease-in-out mt-[2px] ${
+                mixes ? 'translate-x-[20px]' : 'translate-x-[2px]'
+              }`}
+            />
+          </button>
+        </div>
+
         {/* Modo Labs: Master Switch */}
         <div className="flex items-center justify-between py-3.5 border-b border-white/5">
           <div className="space-y-0.5 max-w-md">
