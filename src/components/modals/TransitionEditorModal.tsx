@@ -1190,7 +1190,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             </div>
           </div>
 
-          {audioEngine.canMashup() && <button type="button" className="text-xs font-semibold text-[#1ed760] hover:underline disabled:opacity-50"
+          {audioEngine.canPreviewMashup() && <button type="button" className="text-xs font-semibold text-[#1ed760] hover:underline disabled:opacity-50"
             disabled={isAuditionLoading || isPlayingAudition} onClick={() => handleToggleAudition(true)}>
             Escuchar mashup automático
           </button>}
@@ -1420,7 +1420,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                   <span>✦</span>
                   <span>Automática</span>
                 </button>
-                {audioEngine.canMashup() && (
+                {audioEngine.canPreviewMashup() && (
                   <button type="button"
                     className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${planReason?.startsWith('Mashup corto') ? 'bg-white text-black' : 'bg-[#242424] hover:bg-[#2e2e2e] text-white border border-white/5'}`}
                     title="Combina los últimos compases con la entrada de la siguiente canción"

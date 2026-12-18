@@ -2179,6 +2179,11 @@ class AudioEngine {
   private cancelMashup?: () => void;
   private mashupSource?: AudioBufferSourceNode;
 
+  public canPreviewMashup() {
+    return mashupsEnabled() && this.isDJModeEnabled() &&
+      !(window as any).__useAIDJStore?.getState?.()?.isDJModeActive;
+  }
+
   public canMashup() {
     return mashupsEnabled() && this.playlistMixActive();
   }
@@ -2284,8 +2289,8 @@ class AudioEngine {
     const context = this.audioContext;
     if (!context) return false;
     await context.resume();
-    const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canMashup());
-    if (!output || run !== this.auditionId || !this.canMashup()) return false;
+    const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup());
+    if (!output || run !== this.auditionId || !this.canPreviewMashup()) return false;
     const buffer = context.createBuffer(1, output.length, 22050);
     buffer.getChannelData(0).set(output);
     const source = context.createBufferSource();
@@ -2320,7 +2325,7 @@ class AudioEngine {
     onEnded: () => void,
     mashup = false
   ): Promise<boolean> {
-    if (mashup && !this.canMashup()) return false;
+    if (mashup && !this.canPreviewMashup()) return false;
     this.stopTransitionAudition();
 
     // Remember where the main song was, so it can be put back after the preview
