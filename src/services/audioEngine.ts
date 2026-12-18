@@ -848,6 +848,9 @@ class AudioEngine {
         void analyzeTrackAudio(current, { measureEnd: true, videoId, audioUrl: src });
       }
     }
+    // Start independently of standby deck availability. Leave time for the
+    // first analysis batch and for two complete recordings to arrive.
+    if (seconds >= Math.min(20, duration / 4) && duration - seconds > 25 && this.canMashup()) this.prepareMix(next);
     const depth = playlistPreloadDepth(seconds, duration, fusion);
     if (!depth || this.isPreloadingNext) return;
     if (!AudioEngine.isSameTrack(this.preloadedNext?.track, next)) {
@@ -858,7 +861,6 @@ class AudioEngine {
       return;
     }
     if (duration - seconds > 30 && this.canMashup()) {
-      this.prepareMix(next);
       if (this.preparedMix && this.preparedMix.key === this.mixPair()?.key) return;
     }
     if (navigator.onLine === false) return;
@@ -2203,6 +2205,13 @@ class AudioEngine {
     if (progress > 0 && progress <= elapsed * 2 + 0.5)
       this.mixCooldown = Math.max(0, this.mixCooldown - Math.min(progress, elapsed + 0.05));
   }
+  private renderingPair = false;
+  private alternateSequence = -1;
+  private retryPair = '';
+  private retryAfter = 0;
+  public djPairLocked() {
+    return this.alternateSequence === this.playSequenceId || this.renderingPair || !!this.preparedMix || this.isCrossfading || this.isAuditioning;
+  }
   private mixAttempt = '';
   private preparedMix?: { key: string; blob: Blob; end: Track; duration: number };
   private mixUrl?: string;
@@ -2221,22 +2230,42 @@ class AudioEngine {
 
   private prepareMix(next: Track) {
     const pair = this.mixPair();
-    if (!pair || pair.a.id !== next.id || pair.key === this.mixAttempt || this.isAuditioning || this.isCrossfading) return;
+    if (pair && pair.key === this.retryPair && Date.now() < this.retryAfter) return;
+    if (this.renderingPair || !pair || pair.a.id !== next.id || pair.key === this.mixAttempt || this.isAuditioning || this.isCrossfading) return;
     const {a,b,key} = pair;
     this.updateRows(this.mixRows.filter(r => r.active));
     this.mixAttempt = key;
     this.preparedMix = undefined;
     const valid = () => !this.isAuditioning && !this.isCrossfading && this.mixPair()?.key === key;
-    void this.renderMashup(a,b,valid).then(output => {
-      if (!output || !valid()) return;
+    this.renderingPair = true;
+    let reachedWorker = false;
+    void this.renderMashup(a,b,valid,()=>{ reachedWorker = true; }).catch(() => undefined).then(output => {
+      if (!valid()) return;
+      if (!output) {
+        const state = usePlayerStore.getState();
+        if (this.alternateSequence !== this.playSequenceId && state.durationMs-state.progressMs>55000 &&
+            (reachedWorker || this.retryPair===key)) {
+          this.alternateSequence = this.playSequenceId;
+          window.dispatchEvent(new CustomEvent('spotifree-dj-alternate',{detail:{a:a.id,b:b.id}}));
+        }
+        return;
+      }
       const duration = Math.round(output.length*1000/22050);
       this.preparedMix = {key, blob:mashupWav(output), end:b, duration};
       this.updateRows([...this.mixRows.filter(r => r.active), {first:a.id,second:b.id,duration,
         context:usePlayerStore.getState().currentContextId,active:false}]);
-    }).catch(() => { /* Keep the preloaded original on failure. */ });
+    }).catch(() => { /* Keep the preloaded original on failure. */ })
+      .finally(() => {
+        this.renderingPair = false;
+        if (!reachedWorker && this.retryPair !== key && this.mixAttempt === key) {
+          this.retryPair = key;
+          this.retryAfter = Date.now()+12000;
+          this.mixAttempt = '';
+        }
+      });
   }
 
-  private async renderMashup(a: Track, b: Track, valid: () => boolean) {
+  private async renderMashup(a: Track, b: Track, valid: () => boolean, onReady?: () => void) {
     const decoder = new OfflineAudioContext(1, 1, 22050);
     const read = async (track: Track) => {
       if (!valid() || track.duration_ms > 600000) return null;
@@ -2244,12 +2273,27 @@ class AudioEngine {
       const local = queued?.track.id === track.id && !queued.combined && queued.offlineUrl?.startsWith('blob:')
         ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track);
       if (!valid()) return null;
-      const file = local ? await fetch(local).then(r => r.blob())
-        : isLocalTrackId(track.id) || getSourceOverride(track.id) ? null : await this.readPlaylistRecording(track);
-      if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
-      const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
-      if (!valid() || decoded.duration > 600 ||
-          (track.duration_ms > 0 && Math.abs(decoded.duration - track.duration_ms / 1000) > 1.5)) return null;
+      const decode = async (file: Blob | null) => {
+        if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
+        const audio = await decoder.decodeAudioData(await file.arrayBuffer());
+        if (!valid() || audio.duration > 600 ||
+            (track.duration_ms > 0 && Math.abs(audio.duration - track.duration_ms / 1000) > 1.5)) return null;
+        return audio;
+      };
+      const pinned = isLocalTrackId(track.id) || !!getSourceOverride(track.id);
+      if (pinned && !local) return null;
+      const selected = local ? undefined : await this.playlistRecording(track);
+      if (!valid()) return null;
+      const file = local ? fetch(local).then(r => r.blob()) : readDJStream(track, selected);
+      let decoded = await file.then(decode).catch(() => null);
+      // A stale recording may decode successfully but be a different cut.
+      if (!decoded && valid() && !local && navigator.onLine !== false) {
+        const candidates = await this.fetchSourceCandidates(track);
+        const other = candidates.find(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
+          c.durationSec > 0 && Math.abs(c.durationSec - track.duration_ms / 1000) <= 1.5);
+        if (other && valid()) decoded = await decode(await readDJStream(track,other.videoId));
+      }
+      if (!decoded || !valid()) return null;
       const mono = decoded.getChannelData(0).slice();
       if (decoded.numberOfChannels > 1) {
         const right = decoded.getChannelData(1);
@@ -2262,6 +2306,7 @@ class AudioEngine {
     const second = await read(b);
     if (!second || !valid()) return undefined;
     const worker = new Worker(new URL('../workers/audioAnalysis.worker.ts', import.meta.url), { type: 'module' });
+    onReady?.();
     this.mashupWorker = worker;
     const output = await new Promise<Float32Array | undefined>((resolve) => {
       const finish = (samples?: Float32Array) => {

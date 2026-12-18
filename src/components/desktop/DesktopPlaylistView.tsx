@@ -39,9 +39,9 @@ import {
   onDownloadsChanged,
 } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
-import { bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
+import { restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { djTransitionService } from '../../services/djTransitionService';
-import { registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { AIDJView } from '../dj/AIDJView';
@@ -611,6 +611,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const [audioFeatures, setAudioFeatures] = useState<Record<string, AudioFeature>>({});
   const [transitionModalPair, setTransitionModalPair] = useState<{ trackA: Track; trackB: Track } | null>(null);
   const originalTracksRef = useRef<Track[] | null>(null);
+  useEffect(() => { originalTracksRef.current = null; }, [playlist.id]);
 
   // Load real Spotify Audio Features in batch for DJ mode
   useEffect(() => {
@@ -618,13 +619,41 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     let cancelled = false;
     const stop = new AbortController();
     registerDJPlaylist(playlist.id);
-    void prepareDJAnalyses(dynamicTracks, stop.signal, () => audioEngine.djNetworkBusy());
-    fetchAudioFeaturesBatch(dynamicTracks).then((feats) => {
-      if (!cancelled) {
-        setAudioFeatures((prev) => ({ ...prev, ...feats }));
-      }
+    const source = dynamicTracks;
+    const updateOrder = (alternate?: {a:string;b:string}) => {
+      if (cancelled || source.length < 3 || playlist.type === 'artist' || playlist.type === 'album') return;
+      const player = usePlayerStore.getState();
+      const live = player.currentContextId === playlist.id && !!player.currentTrack;
+      const current = live ? source.findIndex(t=>t.id===player.currentTrack?.id) : -1;
+      if (live && (current < 0 || player.isShuffle)) return;
+      // Do not discard an independently edited playback queue.
+      const ids = new Set(source.map(t=>t.id));
+      if (live && player.queue.some(t => !ids.has(t.id))) return;
+      const locked = live && (audioEngine.djPairLocked() || (player.durationMs > 0 && player.durationMs-player.progressMs<30000));
+      // Leave one opener before the first pair so it can render while this track plays.
+      const fixed = Math.max(1,current + 1 + (locked ? 2 : 0));
+      if (alternate && (!live || source[current+1]?.id!==alternate.a || source[current+2]?.id!==alternate.b)) return;
+      const order = alternate ? alternateDJPair(source,current+1) : orderMeasuredDJTracks(source, fixed);
+      if (order.every((t,i)=>t.id===source[i].id)) return;
+      const positions = new Map(order.map((t,i)=>[t.id,i]));
+      if (source.some((t,i)=>i>0 && positions.get(t.id)! !== positions.get(source[i-1].id)!+1 &&
+          djTransitionService.getSavedTransitionConfig(source[i-1].id,t.id))) return;
+      if (!originalTracksRef.current) originalTracksRef.current = [...source];
+      setDynamicTracks(order);
+      if (live) player.syncContextQueue(order,playlist.id,playlist.name);
+    };
+    const alternate = (event:Event) => updateOrder((event as CustomEvent).detail);
+    window.addEventListener('spotifree-dj-alternate',alternate);
+    void restoreDJAnalyses(source).catch(()=>{}).then(() => {
+      if (cancelled) return;
+      updateOrder();
+      void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
+      void fetchAudioFeaturesBatch(source).then(feats => {
+        if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
+      });
     });
     return () => {
+      window.removeEventListener('spotifree-dj-alternate',alternate);
       cancelled = true;
       stop.abort();
     };
@@ -700,7 +729,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       // 2. New DJ session: a different set order and different transitions every time.
       //    The order follows real BPM / key / energy (when measured) with a random strategy.
       const seed = startNewDJSession();
-      const { order, strategy } = buildDJSetOrder(dynamicTracks, seed);
+      const { order: proposed, strategy } = buildDJSetOrder(dynamicTracks, seed);
+      const initial = dynamicTracks;
+      const order = initial.some((t,i)=>i>0 && djTransitionService.getSavedTransitionConfig(initial[i-1].id,t.id)) ? initial : proposed;
       console.info(`[DJ] Nueva sesión: orden "${SET_STRATEGY_LABELS[strategy]}" (${getSessionFlavour(seed)})`);
       const current = pState.currentTrack;
       const active = current && order.find(t => t.id === current.id);
@@ -1722,8 +1753,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     if (isArtist && showRemixesOnly && artistVaultTracks.length > 0) {
       sourceList = artistVaultTracks;
     }
-    let list = sortPlaylistTracks(sourceList, sortKey);
-    if (sortDesc && sortKey !== 'custom') list = [...list].reverse();
+    let list = isAutomixActive && !isArtist ? sourceList : sortPlaylistTracks(sourceList, sortKey);
+    if (!isAutomixActive && sortDesc && sortKey !== 'custom') list = [...list].reverse();
     const q = filterQuery.trim().toLowerCase();
     if (q) {
       list = list.filter((t) =>
@@ -1731,7 +1762,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       );
     }
     return list;
-  }, [dynamicTracks, artistVaultTracks, isArtist, showRemixesOnly, sortKey, sortDesc, filterQuery]);
+  }, [dynamicTracks, isAutomixActive, artistVaultTracks, isArtist, showRemixesOnly, sortKey, sortDesc, filterQuery]);
 
   const isDJ = isAIDJPlaylist(dynamicPlaylist) || isAIDJPlaylist(playlist);
 

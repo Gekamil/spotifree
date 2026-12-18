@@ -931,3 +931,58 @@ export function buildDJSetOrder<T extends Pick<Track, 'id' | 'name' | 'artists' 
   }
   return { order, strategy };
 }
+
+// Keep the playing prefix and group measured, compatible pairs ahead of unknown tracks.
+export function orderMeasuredDJTracks<T extends Pick<Track,'id'|'name'|'artists'|'duration_ms'>>(
+  tracks:T[], fixed:number, infoOf:(t:T)=>MixTrackInfo = getMixTrackInfo
+): T[] {
+  const prefix = tracks.slice(0,fixed);
+  const items = tracks.slice(fixed).map(track => ({track,info:infoOf(track)}));
+  const measured = items.filter(x=>x.info.tempoReliable);
+  if (measured.length < 2) return tracks;
+  const output = [...prefix];
+  let prev = prefix.length ? infoOf(prefix[prefix.length-1]) : undefined;
+  while (measured.length) {
+    const anchor = prev;
+    let best = 0, cost = Infinity;
+    // The first upcoming track should have a suitable partner, even if the
+    // currently playing track itself is not a good match.
+    for (let i=0;i<Math.min(96,measured.length);i++) {
+      const c = measured[i].info;
+      const delta = anchor?.tempoReliable ? Math.abs(c.tempo/anchor.tempo-1) : 0;
+      const relation = anchor ? keyRelation(anchor,c).relation : 'unknown';
+      let score = delta * 100 + (relation === 'compatible' ? -9 : relation === 'clash' ? 12 : 0);
+      if (output.length === fixed && c.keyReliable && measured.slice(0,96).some((other,j) =>
+          i!==j && Math.abs(c.tempo/other.info.tempo-1)<=0.035 && keyRelation(c,other.info).relation==='compatible')) score -= 100;
+      if (anchor?.tempoReliable && delta<=0.035 && relation==='compatible') score -= 30;
+      if (score < cost) {cost=score;best=i;}
+    }
+    const selected = measured.splice(best,1)[0];
+    output.push(selected.track);
+    prev = selected.info;
+  }
+  return output.concat(items.filter(x=>!x.info.tempoReliable).map(x=>x.track));
+}
+
+export function alternateDJPair<T extends Pick<Track,'id'|'name'|'artists'|'duration_ms'>>(
+  tracks:T[], fixed:number, infoOf:(t:T)=>MixTrackInfo = getMixTrackInfo
+) {
+  const candidates = tracks.slice(fixed,fixed+12).map(infoOf);
+  let best = Infinity;
+  let pair:number[] = [];
+  for (let i=0;i<candidates.length;i++) {
+    for (let j=i+1;j<candidates.length;j++) {
+      if (i===0 && j===1) continue;
+      const a=candidates[i], b=candidates[j];
+      if (!a.tempoReliable || !b.tempoReliable || a.id===b.id) continue;
+      const delta=Math.abs(a.tempo/b.tempo-1);
+      const harmony=keyRelation(a,b).relation;
+      if (delta>0.035 || harmony==='clash') continue;
+      const score=delta*100+(harmony==='compatible'?0:5)+(i+j)*0.05;
+      if (score<best) { best=score; pair=[fixed+i,fixed+j]; }
+    }
+  }
+  if (!pair.length) return tracks;
+  return [...tracks.slice(0,fixed), ...pair.map(i=>tracks[i]),
+    ...tracks.slice(fixed).filter((_,i)=>!pair.includes(i+fixed))];
+}

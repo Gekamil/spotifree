@@ -600,3 +600,24 @@ it('short mashups require compatible measured edges and leave the default plan i
   assert.equal(P.planShortMashup(a,{...b,analysis:{}}),null);
   assert.deepEqual(P.planPlaylistPair(a,b,1),normal);
 });
+
+it('puts compatible measured tracks after the opener and keeps the playing prefix', () => {
+  const songs = [
+    {id:'playing',tempo:103,camelot:'3B'}, {id:'unknown'}, {id:'other',tempo:103,camelot:'3B'},
+    {id:'a',tempo:128,camelot:'9A'}, {id:'b',tempo:130,camelot:'10A'}
+  ];
+  const info = t=>({...t,tempoReliable:!!t.tempo,keyReliable:!!t.camelot});
+  const sorted = P.orderMeasuredDJTracks(songs,1,info);
+  assert.equal(sorted[0],songs[0]);
+  assert.deepEqual(new Set(sorted.slice(1,3).map(t=>t.id)),new Set(['a','b']));
+  assert.equal(sorted.at(-1).id,'unknown');
+  assert.deepEqual(P.orderMeasuredDJTracks(songs,3,info).slice(0,3),songs.slice(0,3));
+  assert.deepEqual(P.orderMeasuredDJTracks(sorted,1,info),sorted);
+});
+
+it('tries a distinct compatible pair after rejection, preserving all tracks',()=>{
+  const tracks=[124,128,128,143,142,101].map((tempo,i)=>({id:String(i),tempo,tempoReliable:true,camelot:'9A',keyReliable:true}));
+  const order=P.alternateDJPair(tracks,1,t=>t);
+  assert.deepEqual(order.map(t=>t.id),['0','3','4','1','2','5']);
+  assert.deepEqual(P.alternateDJPair(tracks.slice(0,3),1,t=>t),tracks.slice(0,3));
+});
