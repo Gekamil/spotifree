@@ -1439,9 +1439,6 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       // Do not discard an independently edited playback queue.
       const ids = new Set(source.map(t=>t.id));
       if (live && player.queue.some(t => !ids.has(t.id))) return;
-      // Do not discard an independently edited playback queue.
-      const ids = new Set(source.map(t=>t.id));
-      if (live && player.queue.some(t => !ids.has(t.id))) return;
       const locked = live && (audioEngine.djPairLocked() || (player.durationMs > 0 && player.durationMs-player.progressMs<30000));
       // Leave one opener before the first pair so it can render while this track plays.
       const fixed = Math.max(1,current + 1 + (locked ? 2 : 0));
