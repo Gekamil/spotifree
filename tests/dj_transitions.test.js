@@ -246,14 +246,14 @@ describe('Tier 1: Feature Coverage', () => {
       assert.strictEqual(diff11, 0, '11A and 11B must share same clock position');
     });
 
-    it('F1.5: Resolves client-side real features from verified dataset & genre heuristics', () => {
+    it('F1.5: Resolves client-side real features from catalogue without inventing features by artist', () => {
       const verifiedFeat = audioFeatures.resolveClientSideRealFeature('b1', 'Darte Un Beso', 'Prince Royce');
       assert.strictEqual(verifiedFeat.tempo, 130, 'Darte Un Beso should resolve verified 130 BPM');
       assert.strictEqual(verifiedFeat.camelot, '2B', 'Darte Un Beso verified key is 2B (F# major)');
 
       const genericBachata = audioFeatures.resolveClientSideRealFeature('b2', 'Random Unknown Bachata', 'Prince Royce');
-      assert.strictEqual(genericBachata.tempo, 130, 'Generic Bachata should default to 130 BPM');
-      assert.strictEqual(genericBachata.camelot, '9A', 'Generic Bachata artist should default to 9A');
+      assert.equal(audioFeatures.bpmLabel(genericBachata), '—');
+      assert.equal(genericBachata.camelot, '');
     });
 
     it('F1.6: Camelot distance harmonic scoring (0 to 100) covers all harmonic relationship tiers', () => {
@@ -453,6 +453,7 @@ describe('Tier 1: Feature Coverage', () => {
       assert.strictEqual(strip.filterSweep.Q.value, 3.0);
 
       // Verify Delay feedback and damping filter
+      assert.strictEqual(strip.delayReturn.gain.value, 0, 'Dry audio must not be doubled through the delay');
       assert.strictEqual(strip.delayFeedback.gain.value, 0.65);
       assert.strictEqual(strip.delayDampFilter.type, 'highpass');
       assert.strictEqual(strip.delayDampFilter.frequency.value, 250);
@@ -1034,20 +1035,22 @@ describe('Tier 2: Boundary & Corner Cases', () => {
 
     it('B14.3: Empty string genre or unknown genre falls back to neutral default transition config', () => {
       const feat = audioFeatures.resolveClientSideRealFeature('unknown_id', '', '');
-      assert.strictEqual(feat.tempo, 130, 'Unknown genre defaults to 130 BPM');
-      assert.strictEqual(feat.camelot, '9A', 'Unknown genre defaults to 9A');
+      assert.equal(feat.source, 'estimated');
+      assert.equal(audioFeatures.bpmLabel(feat), '—');
+      assert.equal(feat.camelot, '');
     });
 
     it('B14.4: Unregistered track ID not in realAudioFeatures.json falls back gracefully', () => {
       const feat = audioFeatures.resolveClientSideRealFeature('spotify:track:nonexistent_12345', 'Random Song', 'Random Artist');
       assert.ok(feat.tempo > 0, 'Must have positive tempo');
-      assert.ok(feat.camelot.length >= 2, 'Must have valid camelot string');
+      assert.equal(feat.camelot, '');
     });
 
-    it('B14.5: Unknown artist and title falls back to standard 130 BPM / 9A without crashing', () => {
+    it('B14.5: Unknown artist and title keeps measurements unknown without crashing', () => {
       const feat = audioFeatures.resolveClientSideRealFeature('id_999');
-      assert.strictEqual(feat.tempo, 130);
-      assert.strictEqual(feat.camelot, '9A');
+      assert.equal(feat.source, 'estimated');
+      assert.equal(audioFeatures.bpmLabel(feat), '—');
+      assert.equal(feat.camelot, '');
       assert.strictEqual(feat.mode, 0);
     });
   });
@@ -1357,8 +1360,8 @@ describe('Tier 4: Real-World Scenarios', () => {
 
     assert.ok(Number.isFinite(feat1.tempo) && feat1.tempo > 0, 'Tempo 1 must be finite positive number');
     assert.ok(Number.isFinite(feat2.tempo) && feat2.tempo > 0, 'Tempo 2 must be finite positive number');
-    assert.ok(feat1.camelot, 'Camelot 1 must be defined');
-    assert.ok(feat2.camelot, 'Camelot 2 must be defined');
+    assert.equal(feat1.camelot, '');
+    assert.equal(feat2.camelot, '');
 
     const conf = djTransitionServiceModule.djTransitionService.calculateSmartTransition(
       feat1.id,

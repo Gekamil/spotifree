@@ -259,6 +259,11 @@ export async function getLocalFilesSize(): Promise<number> {
 
 const urlCache = new Map<string, string>();
 
+export function ownsLocalTrackUrl(url: string): boolean {
+  for (const cached of urlCache.values()) if (cached === url) return true;
+  return false;
+}
+
 /** Playable URL of a local song (kept while the app is open) */
 export async function getLocalTrackUrl(id: string): Promise<string | null> {
   const cached = urlCache.get(id);

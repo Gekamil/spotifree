@@ -1,22 +1,4 @@
-/**
- * DJ Mix Planner
- *
- * Decides HOW to go from one song to the next (and in which order to play a set), using the
- * real measured BPM / key / energy when available, with variety so it never sounds the same:
- *
- *  - Same pulse + compatible keys  → long, musical blends (or an energy riser when B is hotter)
- *  - Same pulse, clashing keys     → short bass handoff, filter-style fade or a downbeat cut
- *  - Moderate tempo gap            → clean cut on the downbeat, echo-out or a beat roll
- *  - Big tempo gap                 → echo-out, cut, and now and then a vinyl power-down
- *
- * Variety rules: never the same effect twice in a row, a "wow" transition roughly every
- * 3–4 changes (never two in a row), and a per-session "flavour" picked at random each time
- * DJ mode is switched on. Everything is deterministic within a session (stable while the
- * engine re-evaluates the same pair every 100 ms) but different between sessions.
- *
- * `computeTransitionGains` is the single volume/effect renderer shared by the live mix and
- * the preview, so what you tweak in the editor is exactly what plays.
- */
+/** Playlist ordering, pair analysis and shared playback / audition envelopes. */
 import type { Track } from '../types/spotify';
 import type { DJTransitionConfig, TransitionPreset, VolumeEnvelope, EQFilterMode, DJFXMode } from './djTransitionService.ts';
 import {
@@ -46,6 +28,7 @@ export interface MixTrackInfo {
 }
 
 export interface PlannedTransition extends DJTransitionConfig {
+  fusionRejected?: string;
   intensity: MixIntensity;
   reason: string;
   mixInSec: number;
@@ -80,6 +63,14 @@ export function hashString(s: string): number {
 const SEED_KEY = 'spotifree_dj_session_seed';
 let memorySeed = Math.floor(Math.random() * 2 ** 31);
 const recentPresets: Array<{ preset: TransitionPreset; intensity: MixIntensity }> = [];
+// Audio prefetch is separate from inexpensive metadata lookups.
+export function playlistPreloadDepth(position: number, duration: number, fusion: boolean) {
+  if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0 || position <= 0) return 0;
+  // Leave enough time for two slow requests even on short tracks.
+  const at = Math.min(duration / 2, Math.max(duration * 0.15, duration - 45));
+  return position >= at ? (fusion ? 2 : 1) : 0;
+}
+
 const planMemo = new Map<string, PlannedTransition>();
 
 export function getDJSessionSeed(): number {
@@ -128,10 +119,10 @@ export function getMixTrackInfo(track: Pick<Track, 'id' | 'name' | 'artists' | '
   return {
     id: cleanTrackId(track.id),
     name: track.name,
-    tempo: feat.tempo,
-    tempoReliable: feat.source === 'analysis' || feat.source === 'deezer' || feat.source === 'catalog',
+    tempo: feat.source === 'analysis' && (analysis?.tempoConfidence ?? 0) < 0.2 ? 120 : feat.tempo,
+    tempoReliable: feat.source === 'deezer' || (feat.source === 'analysis' && (analysis?.tempoConfidence ?? 0) >= 0.2),
     camelot: feat.camelot,
-    keyReliable: feat.source === 'analysis' || feat.source === 'catalog',
+    keyReliable: analysis?.keySource === 'analysis' && Boolean(analysis.camelot),
     keyMeasured: feat.source === 'analysis',
     energy: analysis?.energy,
     analysis,
@@ -419,16 +410,324 @@ function capitalize(s: string) {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
+type Edge = NonNullable<TrackAnalysisData['head']>;
+
+// Compare the beats actually heard together. A local grid can run at half
+// or double the transport tempo, so map each time independently.
+function beatIndex(edge: Edge, time: number) {
+  return Math.round((time - edge.downbeatSec!) * edge.bpm! / 60);
+}
+
+function phraseCost(tail: Edge, head: Edge, start: number, cue: number, bars: number, bar: number, barB: number) {
+  const a = tail.beats;
+  const b = head.beats;
+  if (!a || !b) return 0;
+  let tonal = 0, dissonant = 0, strong = 0, late = 0;
+  let accentDifference = 0;
+  for (let beat = 0; beat < bars * 4; beat++) {
+    const i = beatIndex(tail, start + beat * bar / 4);
+    const j = beatIndex(head, cue + beat * barB / 4);
+    const x = a.notes[i], y = b.notes[j];
+    if (x == null || y == null) continue;
+    if (x && y) {
+      tonal++;
+      const neighbours = ((x << 1) | (x >> 1) | (x >> 11) | (x << 11)) & 4095;
+      if (!(x & y) && (neighbours & y)) dissonant++;
+    }
+    accentDifference += Math.abs(a.accents[i] - b.accents[j]) / 100;
+    if (a.accents[i] >= 75 && b.accents[j] >= 75) {
+      strong++;
+      if (Math.abs(a.driftMs[i] - b.driftMs[j] * bar / barB) > 65) late++;
+    }
+  }
+  if (strong >= 4 && late > strong / 2) return Infinity;
+  if (tonal >= 4 && dissonant > tonal / 2) return Infinity;
+  return 0.18 * dissonant / Math.max(4, tonal) + 0.08 * accentDifference / (bars * 4);
+}
+
+function skipsLead(edge: Edge, entry: number, cue: number) {
+  let sustained = 0;
+  for (let t = entry; t < cue; t += 0.125) {
+    sustained = edgeLevels(edge, t)?.voiced ? sustained + 1 : 0;
+    if (sustained >= 3) return true;
+  }
+  return false;
+}
+
+export function edgeLevels(edge: Edge | undefined, sec: number) {
+  const pos = edge ? Math.floor((sec - edge.startSec) * 8) * 3 : -1;
+  if (!edge || pos < 0 || pos >= edge.bands.length) return null;
+  const low = edge.bands[pos] / 255;
+  const mid = edge.bands[pos + 1] / 255;
+  const high = edge.bands[pos + 2] / 255;
+  return { low, mid, high, voiced: (edge.voiced?.[pos / 3] ?? 0) >= 55, peak: Math.max(low, mid, high) };
+}
+
+// Score the actual overlap. Prefer sparse mids over two dense arrangements, and a
+// handoff where the incoming bass grows as the outgoing bass recedes.
+function overlapCost(tail: Edge, head: Edge, start: number, entry: number, duration: number, rate: number, swap: number) {
+  let cost = 0;
+  let clashes = 0;
+  let previousPower: number | undefined;
+  for (let step = 0; step < 32; step++) {
+    const p = (step + 0.5) / 32;
+    const a = edgeLevels(tail, start + p * duration);
+    const b = edgeLevels(head, entry + p * duration * rate);
+    if (!a || !b) return Infinity;
+    const overlap = Math.max(0, 1 - Math.abs(p - swap) * 3);
+    // Estimate power along the same equal-power envelope used by the decks.
+    // Prefer a stable handover when two cues have similar spectral overlap.
+    const phase = p < swap ? p / swap : 1 + (p - swap) / (1 - swap);
+    const incoming = Math.sin(phase * Math.PI / 4) ** 2;
+    const powerA = a.low ** 2 + a.mid ** 2 + a.high ** 2;
+    const powerB = b.low ** 2 + b.mid ** 2 + b.high ** 2;
+    const power = powerA * (1 - incoming) + powerB * incoming;
+    if (previousPower !== undefined) {
+      const change = Math.abs(power - previousPower) / (power + previousPower + 0.01);
+      cost += overlap * change * 0.25;
+    }
+    previousPower = power;
+    if (overlap > 0.15 && a.voiced && b.voiced) {
+      clashes++;
+      if (clashes >= 3) return Infinity;
+      cost += 2;
+    }
+    const lead = p < swap ? a : b;
+    cost += overlap * (Math.min(a.mid, b.mid) * 3 + Math.min(a.low, b.low));
+    cost += Math.max(0, 0.16 - lead.peak) * 3;
+    if (lead.peak < 0.01) cost += 2;
+  }
+  return cost / 32;
+}
+
+// Count a double-time grid in half time, or vice versa, without changing audio speed.
+function edgeTempo(bpm: number, reference: number) {
+  return [bpm, bpm / 2, bpm * 2].find(t => Math.abs(t / reference - 1) <= 0.02);
+}
+
+function planEnergyHandoff(base: PlannedTransition, tail: Edge, head: Edge, end: number, entry: number, variation: number) {
+  // For incompatible rhythms, let one kick dominate. Look for an incoming accent
+  // near a dip in A, with a penalty for cutting the first phrase of B.
+  const bar = 240 / (base.tempoA || 120);
+  let best = Infinity;
+  let result = base;
+  for (const bars of [1, 2]) {
+    const duration = Math.max(1.5, bar * bars);
+    const start = end - duration;
+    if (start < 10) continue;
+    const swaps = [0.3, 0.45, 0.6, 0.7];
+    for (const swap of variation ? [swaps[(variation - 1) % swaps.length]] : swaps) {
+      const a = edgeLevels(tail, start + duration * swap);
+      if (!a) continue;
+      for (let offset = 0; offset <= 0.75; offset += 0.125) {
+        const cue = entry + offset;
+        const b = edgeLevels(head, cue + duration * swap);
+        if (!b) continue;
+        const cost = overlapCost(tail, head, start, cue, duration, 1, swap)
+          + offset * 0.25 + (bars - 1) * 0.08 + a.low * 0.4 - b.peak * 0.35;
+        if (cost >= best) continue;
+        best = cost;
+        const exchange = b.low > 0.14 && a.low > 0.06;
+        const title = exchange ? 'Relevo de graves' : swap < 0.5 ? 'Entrada anticipada' : 'Salida progresiva';
+        const detail = 'Cambio al ' + Math.round(swap * 100) + ' % del solape según los niveles de A y B. ' +
+          (exchange ? 'Los graves pasan a B en el relevo.' : 'La pista con más espacio deja entrar a la otra.');
+        result = { ...base, title, label: title, detail, reason: detail, explanation: detail,
+          compases: bars, mixStartSec: start, mixInSec: cue, swapPoint: swap,
+          eqMode: exchange ? 'intercambio_graves_central' : 'sin_filtro',
+          preset: exchange ? 'automatica' : 'fundido', volumeEnvelope: exchange ? 'superposicion' : 'curva_s' };
+      }
+    }
+  }
+  return result;
+}
+
+export function planShortMashup(a: MixTrackInfo, b: MixTrackInfo) {
+  if (a.id === b.id || keyRelation(a,b).relation !== 'compatible' ||
+      !a.analysis?.tail?.voiced?.length || !b.analysis?.head?.voiced?.length) return null;
+  const plan = planPlaylistPair(a,b,0,0,true);
+  return plan.syncRate && plan.compases >= 4 && Math.abs(plan.syncRate - 1) <= 0.035 ? plan : null;
+}
+
+export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number, nonce = 0, shortMashup = false): PlannedTransition {
+  const base = { trackAId: a.id, trackBId: b.id, tempoB: b.tempo, camelotA: a.camelot, camelotB: b.camelot };
+  const tail = a.analysis?.tail;
+  const head = b.analysis?.head;
+  const end = a.analysis?.musicEndSec;
+  const entry = Math.min(20, b.analysis?.audioStartSec || 0);
+  const known = a.tempoReliable && b.tempoReliable;
+  const rng = mulberry32(seed ^ hashString(a.id + '>' + b.id + '#' + nonce));
+  const harmony = keyRelation(a, b);
+  const tempoA = a.tempoReliable ? a.tempo : 120;
+  const near = known && Math.abs(a.tempo / b.tempo - 1) < 0.045;
+  const reason = !known ? 'Pulso sin confirmar. Fundido breve para conservar la entrada.'
+    : harmony.relation === 'clash' ? 'Tonalidades distantes. Solape breve.'
+    : near ? 'Pulso similar. Fundido suave sin una referencia precisa de compás.'
+    : 'Cambio de tempo. Relevo corto para separar los ritmos.';
+  const fallback: PlannedTransition = {
+    ...base, tempoA, preset: 'fundido', volumeEnvelope: 'curva_s', eqMode: 'sin_filtro',
+    fxMode: 'ninguno', intensity: 'basic', compases: near && harmony.relation !== 'clash' ? 2 : 1,
+    swapPoint: 0.35 + rng() * 0.3, mixInSec: entry, title: 'Fundido', label: 'Fundido',
+    reason, detail: reason, explanation: reason,
+  };
+  // A partial download can still provide the beginning of B. Avoid projecting a
+  // downbeat through the unmeasured part of A or using the middle of a preview.
+  if (!tail && head && b.analysis?.audioSource === 'full') {
+    const intro = (b.analysis.introEndSec ?? entry) - entry;
+    const barSec = 240 / tempoA;
+    const compatible = near && harmony.relation !== 'clash';
+    const bars = compatible && intro >= barSec * 3 && Math.abs(tempoA / b.tempo - 1) < 0.009 ? 4
+      : compatible || intro >= barSec * 2 ? 2 : 1;
+    const seconds = Math.min(16, barSec * bars);
+    const cue = Math.max(entry, Math.min(entry + 6, entry + intro - seconds));
+    const first = edgeLevels(head, cue + 0.25);
+    const sparse = first && first.mid < 0.16 && first.peak > 0.04;
+    const title = sparse && compatible ? 'Entrada progresiva' : 'Fundido de entrada';
+    const detail = 'Entrada de B en ' + cue.toFixed(1) + ' s según la intensidad de su inicio. Final de A sin medir.';
+    return {
+      ...fallback, fusionRejected: "missing-outro", title, label: title, reason: detail, explanation: detail, detail,
+      compases: fitBars(bars, tempoA), mixInSec: cue, swapPoint: nonce ? 0.32 + rng() * 0.36 : sparse ? 0.38 : 0.62,
+      ...(sparse && compatible ? { preset: 'automatica' as const, volumeEnvelope: 'superposicion' as const,
+        eqMode: 'intercambio_graves_central' as const } : {}),
+    };
+  }
+  if (a.analysis?.audioSource === 'preview' || b.analysis?.audioSource === 'preview') {
+    return { ...fallback, fusionRejected: 'preview' };
+  }
+  if (!tail || !head || !end) return { ...fallback, fusionRejected: !head ? 'missing-intro' : 'missing-outro' };
+  const handoff = planEnergyHandoff(fallback, tail, head, end, entry, nonce);
+  if (!known || !tail.bpm || !head.bpm) return { ...handoff, fusionRejected: 'unmeasured-tempo' };
+  if (tail.downbeatSec == null || head.downbeatSec == null) return { ...handoff, fusionRejected: 'missing-downbeat' };
+  if (harmony.relation === 'clash') return { ...handoff, fusionRejected: 'key-clash' };
+  if ([a.analysis, b.analysis].some(data => data?.tempoSource === 'analysis' &&
+      data.head?.voiced && data.downbeatOffsetSec == null)) return { ...handoff, fusionRejected: 'uncertain-grid' };
+  const bpmA = edgeTempo(tail.bpm, a.tempo);
+  const measuredB = edgeTempo(head.bpm, b.tempo);
+  const bpmB = bpmA && measuredB && [measuredB, measuredB * 2, measuredB / 2].find(t => Math.abs(bpmA / t - 1) <= 0.035);
+  if (!bpmA || !bpmB) return { ...handoff, fusionRejected: 'tempo-mismatch' };
+  if (nonce % 3 === 1) return { ...handoff, fusionRejected: 'editor-variation' };
+  const rate = bpmA / bpmB;
+
+
+  const bar = 240 / bpmA;
+  const barB = 240 / bpmB;
+  const last = tail.downbeatSec + Math.floor((end - tail.downbeatSec) / bar) * bar;
+  const first = head.downbeatSec + Math.ceil((entry - 0.06 - head.downbeatSec) / barB) * barB;
+  let best = Infinity;
+  let result: PlannedTransition = { ...handoff, fusionRejected: 'no-aligned-phrase' };
+  for (const bars of shortMashup ? [8, 4] : [2, 4, 8]) {
+    const duration = bar * bars;
+    const alignedStart = last - duration;
+    if (duration > 16 || alignedStart < 11 || (bars === 8 && harmony.relation !== 'compatible')) continue;
+    const detailed = !!tail.beats && !!head.beats;
+    const limit = detailed && bars >= 4 ? 4 : 2;
+    for (let skip = 0; skip <= limit; skip++) {
+      let cue = Math.max(0, first + skip * barB);
+      let start = alignedStart;
+      if (cue > entry + (skip === 4 ? 12 : 6) || cue + duration * rate > (b.durationSec ?? 180) - 8) continue;
+      // Compare the starts of four-bar groups anchored at the intro and
+      // final complete bar. Avoid entering halfway through a long phrase.
+      if (bars >= 4 && skip % 4 !== 0) continue;
+      if (detailed && cue > entry && skipsLead(head, entry, cue)) {
+        // Keep the pickup before B's first downbeat. Shift both decks by
+        // the same musical interval so their first complete bars still align.
+        const pickup = (cue - entry) / rate;
+        if (skip || pickup > bar || end - last + pickup >= 4 || alignedStart - pickup < 11) {
+          if (!skip && result.fusionRejected === 'no-aligned-phrase') result.fusionRejected = 'protected-intro';
+          continue;
+        }
+        start -= pickup;
+        cue = entry;
+      }
+      const intro = b.analysis?.introEndSec;
+      const outro = a.analysis?.outroStartSec;
+      // Do not straddle a measured section change on both decks. Leave
+      // half a beat for the RMS window around the boundary.
+      if (intro != null && outro != null) {
+        const intoA = (outro - alignedStart) / bar;
+        const intoB = (intro - Math.max(first, cue)) / barB;
+        const inside = (position: number) => position > 0.125 && position < bars - 0.125;
+        if (inside(intoA) && inside(intoB) && Math.abs(intoA - intoB) > 0.125) continue;
+      }
+      if (bars >= 4 && harmony.relation === 'unknown' && tail.voiced && head.voiced) continue;
+      const phrase = phraseCost(tail, head, alignedStart, Math.max(first, cue), bars, bar, barB);
+      if (!Number.isFinite(phrase)) {
+        if (best === Infinity) result.fusionRejected = 'phrase-conflict';
+        continue;
+      }
+      for (const swap of bars === 2 ? [0.5] : [0.25, 0.5, 0.75]) {
+        if (best === Infinity) result.fusionRejected = 'unsafe-overlap';
+        // A pickup shifts the start, but the bass exchange belongs on a
+        // downbeat. Pick the nearest complete bar inside the renderer limits.
+        const pickup = (alignedStart - start) / bar;
+        const swapBar = Math.round(swap * bars - pickup);
+        const crossover = (swapBar + pickup) / bars;
+        if (crossover < 0.2 || crossover > 0.8) continue;
+        const collision = overlapCost(tail, head, start, cue, duration, rate, crossover);
+        // Automatic mixes must replay identically across sessions. Only an
+        // explicit request for another idea can vary the ranking.
+        const variation = nonce ? rng() * 0.065 : 0;
+        const offCenter = Math.abs(crossover - 0.5) * 0.04;
+        // For the short mashup one deck should supply a repeating bass bed
+        // while the other carries the midrange. Reject competing leads.
+        let contrast = 0;
+        if (shortMashup) {
+          let dualVoice = 0;
+          for (let beat = 0; beat < bars * 4; beat++) {
+            const offset = (beat + 0.5) * bar / 4;
+            const x = edgeLevels(tail,start + offset);
+            const y = edgeLevels(head,cue + offset * rate);
+            if (!x || !y) continue;
+            if (x.voiced && y.voiced) dualVoice++;
+            contrast += Math.max(x.low * y.mid, y.low * x.mid);
+          }
+          contrast /= bars * 4;
+          if (dualVoice > bars || contrast < 0.025) continue;
+        }
+        const score = collision - contrast * 0.25 + phrase + skip * 0.025 + offCenter + variation - Math.log2(bars) * 0.045;
+        if (!Number.isFinite(score) || collision > 0.52 || score >= best) continue;
+        best = score;
+        const title = (shortMashup ? 'Mashup corto de ' : 'Fusión de ') + bars + ' compases';
+        const detail = (shortMashup ? title + '. ' : '') + 'Salida de A en ' + start.toFixed(1) + ' s y entrada de B en ' + cue.toFixed(1) +
+          ' s. Relevo en el compás ' + (1 + swapBar) + ' según la energía de graves y medios.';
+        result = {
+          ...fallback, tempoA: bpmA, tempoB: bpmB, compases: bars, mixStartSec: start,
+          mixInSec: cue, swapPoint: crossover, syncRate: rate, preset: 'automatica',
+          eqMode: 'intercambio_graves_central', volumeEnvelope: 'superposicion',
+          intensity: 'smooth', title, label: title, reason: detail, explanation: detail, detail,
+        };
+      }
+    }
+  }
+  return result;
+}
+
+// Keep the playing playlist eligible after navigation, without changing audio
+// sources for search results, the personal DJ or other playback contexts.
+const playlistContexts = new Set<string>();
+export function registerDJPlaylist(id: string) {
+  if (id) playlistContexts.add(id);
+}
+export function isDJPlaylist(id?: string | null) {
+  return !!id && playlistContexts.has(id);
+}
+
 /** Memoised plan for a pair within the current session (the engine asks many times/second). */
-export function getSessionPlan(trackA: Track, trackB: Track): PlannedTransition {
+export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): PlannedTransition {
   const seed = getDJSessionSeed();
   const a = getMixTrackInfo(trackA);
   const b = getMixTrackInfo(trackB);
   // Re-plan when better data arrives (estimated → measured)
-  const key = `${seed}:${a.id}:${b.id}:${a.tempoReliable ? 1 : 0}${b.tempoReliable ? 1 : 0}${a.keyReliable ? 1 : 0}${b.keyReliable ? 1 : 0}`;
+  const pair = [playlist, seed, a.id, b.id].join(':');
+  // A later background pass can refine BPM. Keep an already matched pair on
+  // its advertised grid for this session unless the source actually changes.
+  const sourceKey = [pair, a.analysis?.recording, b.analysis?.recording].join(':');
+  const matched = planMemo.get(sourceKey);
+  if (matched && !a.analysis?.tail?.voiced && !b.analysis?.head?.voiced) return matched;
+  const key = [sourceKey, a.tempo, b.tempo, a.camelot, b.camelot, a.analysis?.analyzedAt, b.analysis?.analyzedAt, a.durationSec, b.durationSec].join(':');
   const memo = planMemo.get(key);
   if (memo) return memo;
-  const plan = planTransition(a, b, { seed });
+  const plan = playlist ? planPlaylistPair(a, b, seed) : planTransition(a, b, { seed });
+  if (playlist && plan.syncRate) planMemo.set(sourceKey, plan);
   planMemo.set(key, plan);
   return plan;
 }
@@ -444,14 +743,15 @@ export interface TransitionGains {
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
-type GainsConfig = Pick<DJTransitionConfig, 'preset' | 'volumeEnvelope' | 'eqMode' | 'fxMode' | 'tempoA'>;
+type GainsConfig = Pick<DJTransitionConfig, 'swapPoint' | 'preset' | 'volumeEnvelope' | 'eqMode' | 'fxMode' | 'tempoA'>;
 
 /**
  * Point of the transition (0..1) where song B "takes over" (the drop / the swap). The
  * volume shapes and the FX layers (impact, riser, roll) are all built around it, so the
  * moment is felt: tension before, impact on it.
  */
-export function transitionSwapPoint(config: Pick<GainsConfig, 'preset' | 'volumeEnvelope'>): number {
+export function transitionSwapPoint(config: Pick<GainsConfig, 'preset' | 'volumeEnvelope' | 'swapPoint'>): number {
+  if (Number.isFinite(config.swapPoint)) return Math.max(0.2, Math.min(0.8, config.swapPoint!));
   const style = mixStyleOf(config);
   return style === 'cut' || style === 'build' ? 0.92 : 0.5;
 }
@@ -467,7 +767,7 @@ const smooth = (t: number) => {
  * Works with players that only expose volume and playback rate (YouTube decks).
  */
 export function computeTransitionGains(
-  config: Pick<DJTransitionConfig, 'preset' | 'volumeEnvelope' | 'eqMode' | 'fxMode' | 'tempoA'>,
+  config: GainsConfig,
   p: number,
   _durationSec: number
 ): TransitionGains {
@@ -476,7 +776,14 @@ export function computeTransitionGains(
   let out = 1;
   let inn = 0;
 
-  if (style === 'blend') {
+  if (config.swapPoint !== undefined) {
+    const swap = transitionSwapPoint(config);
+    const phase = p < swap ? 0.5 * p / swap : 0.5 + 0.5 * (p - swap) / (1 - swap);
+    const width = style === 'blend' ? 1 : style === 'cut' ? 0.42 : style === 'build' ? 0.6 : 0.8;
+    const angle = Math.PI * 0.5 * (style === 'blend' ? phase : smooth((phase - 0.5) / width + 0.5));
+    out = Math.cos(angle);
+    inn = Math.sin(angle);
+  } else if (style === 'blend') {
     // B comes in from far away (-36 dB) and is fully up at 65%; A holds, then leaves from 35%.
     // Both are loud only around the middle, for a moment (the beats are never locked).
     const bDb = -36 * (1 - smooth(p / 0.65));
@@ -523,7 +830,7 @@ export function transitionFXLayers(
   config: GainsConfig & Pick<DJTransitionConfig, 'intensity'>,
   durationSec: number
 ): TransitionFXLayer[] {
-  if (mixStyleOf(config) !== 'build') return [];
+  if (config.swapPoint !== undefined || mixStyleOf(config) !== 'build') return [];
   const tempo = config.tempoA && config.tempoA > 40 && config.tempoA < 240 ? config.tempoA : 120;
   const bar = 240 / tempo;
   const d = Math.max(1, durationSec);
@@ -578,6 +885,7 @@ export function buildDJSetOrder<T extends Pick<Track, 'id' | 'name' | 'artists' 
   // Energy proxy when not measured: tempo scaled into 0..1
   const energyOf = (i: MixTrackInfo) => (typeof i.energy === 'number' ? i.energy : Math.max(0, Math.min(1, (i.tempo - 80) / 70)));
 
+  if (![...infos.values()].some(i => i.tempoReliable)) return { order: [...tracks], strategy };
   const remaining = [...tracks];
   const order: T[] = [];
   // Start: calm track for warm-ups, random otherwise
@@ -605,7 +913,7 @@ export function buildDJSetOrder<T extends Pick<Track, 'id' | 'name' | 'artists' 
     const scored = remaining.map((t, i) => {
       const c = infos.get(t)!;
       const tr = tempoRelation(prev.tempo, c.tempo);
-      let cost = Math.min(30, tr.pct) * (strategy === 'contrastes' ? 0.4 : 1);
+      let cost = (prev.tempoReliable && c.tempoReliable ? Math.min(30, tr.pct) : 14) * (strategy === 'contrastes' ? 0.4 : 1);
       const kr = keyRelation(prev, c);
       const keyW = strategy === 'viaje_armonico' ? 2.2 : 1;
       if (kr.relation === 'compatible') cost -= 6 * keyW;

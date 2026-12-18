@@ -1,5 +1,7 @@
 import type { Track } from '../types/spotify';
 import {
+  TRACK_ANALYSIS_EVENT,
+  cleanTrackId,
   type AudioFeature,
   calculateOctaveDelta,
   calculateOctaveBpmDelta,
@@ -48,6 +50,9 @@ export interface DJTransitionConfig {
   trackBId: string;
   /** Second of song B where it enters (skips silent intros / enters at the drop). */
   mixInSec?: number;
+  swapPoint?: number;
+  mixStartSec?: number;
+  syncRate?: number;
   /** 'basic' | 'smooth' | 'wow' — used to keep variety across a DJ set. */
   intensity?: 'basic' | 'smooth' | 'wow';
   /** Plain-language reason for this choice, shown in the editor. */
@@ -240,10 +245,31 @@ class DJTransitionService {
    * Transition used by the live DJ mix and the editor: the user's saved one for the pair,
    * otherwise the planner's choice (real BPM / key / energy, varied per session).
    */
-  public getPlannedTransition(trackA: Track, trackB: Track): DJTransitionConfig {
-    const plan = getSessionPlan(trackA, trackB);
+  private livePair?: { from: string; to: string };
+
+  public clearPlaylistDecks() {
+    const previous = this.livePair;
+    this.livePair = undefined;
+    if (previous && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(TRACK_ANALYSIS_EVENT, { detail: { id: cleanTrackId(previous.from) } }));
+    }
+  }
+
+  public setPlaylistDecks(a: Track, b: Track, ready: boolean) {
+    if (!ready) return this.clearPlaylistDecks();
+    if (this.livePair?.from === a.id && this.livePair.to === b.id) return;
+    this.clearPlaylistDecks();
+    this.livePair = { from: a.id, to: b.id };
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(TRACK_ANALYSIS_EVENT, { detail: { id: cleanTrackId(a.id) } }));
+    }
+  }
+
+  public getPlannedTransition(trackA: Track, trackB: Track, playlist = true, candidate = false): DJTransitionConfig {
+    const plan = getSessionPlan(trackA, trackB, playlist);
     const saved = this.getSavedTransitionConfig(trackA.id, trackB.id);
-    if (saved) {
+    const ready = this.livePair?.from === trackA.id && this.livePair.to === trackB.id;
+    if (saved && (candidate || !playlist || !saved.syncRate || ready)) {
       return {
         ...saved,
         // keep live tempo info, so durations follow the measured BPM
@@ -255,6 +281,14 @@ class DJTransitionService {
         intensity: saved.intensity || plan.intensity,
         reason: saved.reason || 'Transición personalizada guardada por ti.',
       };
+    }
+    if (playlist && !candidate && !ready && (saved?.syncRate || plan.syncRate)) {
+        const reason = 'Fundido hasta confirmar el audio y la sincronizaci\u00f3n de ambas pistas.';
+        return {
+          trackAId: trackA.id, trackBId: trackB.id, tempoA: plan.tempoA, tempoB: plan.tempoB,
+          preset: 'fundido', compases: 1, title: 'Fundido breve', reason, detail: reason,
+          volumeEnvelope: 'curva_s', eqMode: 'sin_filtro', fxMode: 'ninguno', mixInSec: 0,
+        };
     }
     return plan;
   }

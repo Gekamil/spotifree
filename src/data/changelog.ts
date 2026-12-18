@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '2.0.0';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.0',
+    date: '18 de diciembre, 2026',
+    title: 'Spotifree 2.0 · Mashups en playlists',
+    isLatest: true,
+    highlights: [
+      'Activa Obtener mashups en las opciones avanzadas y el modo DJ en una playlist en orden. Las parejas compatibles aparecen juntas con sus dos portadas.',
+      'Prueba Mashup corto en el editor para combinar el final de una canción con la entrada de la siguiente.',
+    ],
+  },
   {
     version: '1.9',
     date: '3 de diciembre, 2026',
     title: 'Spotifree 1.9: Portadas Radio con color dinamico y texto ampliado, Inicio sin playlists ni fotos repetidas, Pop personalizado y algoritmos diarios de YouTube y Spotify',
-    isLatest: true,
+
     highlights: [
       'Portadas estilo Radio con color propio y tipografia ampliada: cada lista inspirada o mix de artista genera su propio fondo de color con contraste optimizado segun la playlist y muestra el titulo inferior a mayor tamano para leerlo de un vistazo.',
       'Inicio sin playlists ni portadas repetidas: eliminada la duplicacion de listas entre secciones al hacer scroll (incluyendo playlists inspiradas en tu biblioteca) y asignacion de fotografias distintas por categoria para evitar repetir las mismas imagenes.',

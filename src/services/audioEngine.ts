@@ -1,3 +1,4 @@
+import { mashupsEnabled, mashupWav } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
  * Pure full-track audio playback with zero 30-second clips and automatic ad skipping.
@@ -8,20 +9,21 @@ import { usePlayerStore } from '../store/usePlayerStore';
 import type { Track } from '../types/spotify';
 import { API_BASE } from '../config';
 import { getDownloadedTrackBlobUrl, purgeCorruptedPreviewAudio, isPlaylistDownloaded } from '../utils/offlineStorage';
-import { getLocalTrackUrl, isLocalTrackId, LOCAL_FILES_PLAYLIST_ID } from '../utils/localFiles';
+import { ownsLocalTrackUrl, getLocalTrackUrl, isLocalTrackId, LOCAL_FILES_PLAYLIST_ID } from '../utils/localFiles';
 import { DEVICE_PREFIX, findDeviceMatch, getDeviceTrackUrl } from '../utils/nativeLocalMusic';
 import { FOLDER_DOWNLOADS_ID, FOLDER_DEVICE_ID } from '../utils/downloadFolders';
 import { djTransitionService, type DJTransitionConfig } from './djTransitionService';
-import { getTrackAnalysis, snapToBarGrid } from '../utils/audioFeatures';
+import { getTrackAnalysis, snapToBarGrid, matchesPlaylistRecording, playlistSourceVideo } from '../utils/audioFeatures';
 import { EQ_CHANGED_EVENT, effectiveEqGains } from '../utils/eqSettings';
-import { analyzeTrackAudio } from './trackAnalysisService';
+import { analyzeTrackAudio, readDJStream, inspectBufferedBacking } from './trackAnalysisService';
 import { showGlobalToast } from '../utils/globalToast';
 import { cancelNativeTransitionFx, nativeTransitionFx } from './nativeAudioFx';
 import { sleepTimerHoldsTransition } from './sleepTimer';
 import { useLanguageStore } from '../utils/i18n';
-import { computeTransitionGains, djFxLevelGain, recordTransitionUsed, transitionFXLayers } from './djMixPlanner';
+import { hashString, playlistPreloadDepth, isDJPlaylist, transitionSwapPoint, computeTransitionGains, djFxLevelGain, recordTransitionUsed, transitionFXLayers } from './djMixPlanner';
 import {
   createDJChannelStrip,
+  disposeDJChannelStrip,
   scheduleBassSwap,
   scheduleResonantHPFSweep,
   scheduleResonantLPFSweep,
@@ -308,7 +310,37 @@ export function judgeSource(track: Track, ytTitle: string, ytAuthor: string, ytD
   return { ok: true, reason: '' };
 }
 
+type MixRow = { first:string; second:string; duration:number; context?:string | null; active:boolean };
+
 class AudioEngine {
+  private mixRows: MixRow[] = [];
+  private mixListeners = new Set<() => void>();
+  public subscribeMixRows = (fn: () => void) => {
+    this.mixListeners.add(fn);
+    return () => { this.mixListeners.delete(fn); };
+  };
+  public getMixRows = () => this.mixRows;
+  private updateRows(rows: MixRow[]) {
+    if (!rows.length && !this.mixRows.length) return;
+    this.mixRows = rows;
+    this.mixListeners.forEach(fn => fn());
+  }
+
+  public playMixRow(first:string, second:string) {
+    const state = usePlayerStore.getState();
+    if (this.isCrossfading || this.isAuditioning) return;
+    if (this.activeMixSequence === this.playSequenceId && state.currentTrack?.id === second) {
+      state.togglePlay();
+      return;
+    }
+    const pair = this.mixPair();
+    if (!pair || pair.a.id !== first || pair.b.id !== second || this.preparedMix?.key !== pair.key) {
+      this.updateRows(this.mixRows.filter(r => r.active));
+      return;
+    }
+    if (!state.isPlaying) state.togglePlay();
+    void this.executeCrossfade(1.5, null, this.preparedMix);
+  }
   private audios: [HTMLAudioElement, HTMLAudioElement];
   private activeAudioIndex: 0 | 1 = 0;
   private carrierAudio: HTMLAudioElement | null = null;
@@ -354,11 +386,19 @@ class AudioEngine {
   private eqFrequencies = [60, 150, 400, 1000, 2400, 15000];
   private isCrossfading = false;
   private activeBlobUrls: [string | null, string | null] = [null, null];
-  private preloadedNext: { track: Track; videoId?: string; query: string; offlineUrl?: string } | null = null;
+  private djStandby: { forId: string; id: string; audio: Promise<Blob | null> } | null = null;
+  private djMeasuredSequence = -1;
+  private djMeasuredSource = '';
+  private lastStandbyCheck = 0;
+  private preloadedNext: { track: Track; videoId?: string; query: string; offlineUrl?: string; combined?: Track } | null = null;
   private isPreloadingNext = false;
   private crossfadeInterval: number | null = null;
   private auditionInterval: number | null = null;
   private isAuditioning = false;
+  private previewObjectUrls: string[] = [];
+  private previewDecks: HTMLAudioElement[] = [];
+  private previewStrips: DJChannelStrip[] = [];
+  private auditionId = 0;
   private auditionRestore: { videoId: string; sec: number; playerIndex: 0 | 1 } | null = null;
   private lastEndedTimestamp = 0;
   private consecutiveEndedCount = 0;
@@ -370,6 +410,7 @@ class AudioEngine {
   private stuckRecoveryAttempts = 0;
   private seekResetTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSeekTime = 0;
+  private djSeekTarget: { sequence: number; seconds: number } | null = null;
   private pendingHtml5Seek: { deckIndex: 0 | 1; sec: number } | null = null;
   private html5LastSec = -1;
   private html5LastAdvanceTime = 0;
@@ -506,6 +547,16 @@ class AudioEngine {
     } catch {
       return false;
     }
+  }
+
+  private playlistMixActive(): boolean {
+    return this.isDJModeEnabled() && isDJPlaylist(usePlayerStore.getState().currentContextId) &&
+      !((window as any).__useAIDJStore?.getState?.()?.isDJModeActive);
+  }
+
+  private usePlaylistDeck(id: string): boolean {
+    return this.playlistMixActive() && !getSourceOverride(id) &&
+      /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(id));
   }
 
   private static cleanId(id?: string | null): string {
@@ -695,7 +746,7 @@ class AudioEngine {
     if (!el) return;
     el.removeAttribute('data-precued-src');
     const oldBlob = this.activeBlobUrls[deckIndex];
-    if (oldBlob && oldBlob !== srcUrl && oldBlob.startsWith('blob:')) {
+    if (oldBlob && oldBlob !== srcUrl && oldBlob.startsWith('blob:') && !ownsLocalTrackUrl(oldBlob)) {
       try { URL.revokeObjectURL(oldBlob); } catch {}
     }
     this.activeBlobUrls[deckIndex] = srcUrl.startsWith('blob:') ? srcUrl : null;
@@ -737,12 +788,99 @@ class AudioEngine {
     }
   }
 
+  public djNetworkBusy(): boolean {
+    const { isPlaying, progressMs, durationMs } = usePlayerStore.getState();
+    return this.isAuditioning || this.isCrossfading || this.isPreloadingNext ||
+      (isPlaying && (this.isTransitioning || progressMs < 12000 || durationMs - progressMs < 22000));
+  }
+
+  private readonly djSources = new Map<string, Promise<string | undefined>>();
+
+  private playlistRecording(track: Track): Promise<string | undefined> {
+    const cached = this.djSources.get(track.id);
+    if (cached) return cached;
+    const lookup = this.fetchSourceCandidates(track).then(candidates => {
+      const expected = track.duration_ms / 1000;
+      const match = candidates.find(c => c.match && c.kind === 'audio' &&
+        c.durationSec > 0 && (expected <= 35 || Math.abs(c.durationSec - expected) <= 3));
+      if (!match) this.djSources.delete(track.id);
+      return match?.videoId;
+    });
+    if (this.djSources.size >= 24) this.djSources.delete(this.djSources.keys().next().value!);
+    this.djSources.set(track.id, lookup);
+    return lookup;
+  }
+
+  private async readPlaylistRecording(track: Track) {
+    return readDJStream(track, await this.playlistRecording(track));
+  }
+
+  private lastPlaylistDecision = '';
+  private lastBackingCheck = '';
+
+  private checkPlaylistBacking(track: Track, url: string, plan: DJTransitionConfig) {
+    const candidate = this.instrumentalCache.get(AudioEngine.cleanId(track.id));
+    if (!candidate || !plan.syncRate || plan.isCustom || plan.compases < 4 ||
+        !url.startsWith('blob:') || navigator.onLine === false || this.isDownloadedContextActive() ||
+        getSourceOverride(track.id) || isLocalTrackId(track.id)) return;
+    const duration = djTransitionService.calculateDurationSeconds(plan.tempoA ?? 120, plan.compases) * plan.syncRate;
+    const start = plan.mixInSec ?? 0;
+    const key = JSON.stringify([url, candidate.sourceId, start, duration]);
+    if (this.lastBackingCheck === key) return;
+    this.lastBackingCheck = key;
+    const sequence = this.playSequenceId;
+    void inspectBufferedBacking(track, url, candidate.sourceId, start, duration).catch(() => null).then(shift => {
+      if (sequence !== this.playSequenceId || this.preloadedNext?.offlineUrl !== url ||
+          !this.playlistMixActive() || this.karaokeState.active || this.lastBackingCheck !== key) return;
+      console.debug('[DJ playlist]', sequence, shift === null ? 'backing-unverified' : 'backing-aligned', shift);
+    });
+  }
+
+  private preparePlaylistQueue(current: Track, next: Track, seconds: number, duration: number, fusion: boolean) {
+    if (!this.playlistMixActive() || this.karaokeState.active || !usePlayerStore.getState().isPlaying || this.currentTrackId !== current.id) return;
+    const src = this.audio?.src || '';
+    if (this.activeMixSequence !== this.playSequenceId && src && (this.djMeasuredSequence !== this.playSequenceId || this.djMeasuredSource !== src) &&
+        seconds >= Math.min(12, duration / 4)) {
+      this.djMeasuredSequence = this.playSequenceId;
+      this.djMeasuredSource = src;
+      const videoId = playlistSourceVideo(src);
+      if (this.usePlaylistDeck(current.id) && (videoId || src.startsWith('blob:'))) {
+        void analyzeTrackAudio(current, { measureEnd: true, videoId, audioUrl: src });
+      }
+    }
+    const depth = playlistPreloadDepth(seconds, duration, fusion);
+    if (!depth || this.isPreloadingNext) return;
+    if (!AudioEngine.isSameTrack(this.preloadedNext?.track, next)) {
+      if (Date.now() - this.lastPreloadAttempt > 3000) {
+        this.lastPreloadAttempt = Date.now();
+        void this.preloadUpcomingTracks(undefined, true);
+      }
+      return;
+    }
+    if (duration - seconds > 30 && this.canMashup()) {
+      this.prepareMix(next);
+      if (this.preparedMix && this.preparedMix.key === this.mixPair()?.key) return;
+    }
+    if (navigator.onLine === false) return;
+    if (Date.now() - this.lastStandbyCheck < 1500) return;
+    this.lastStandbyCheck = Date.now();
+    const [first, second] = usePlayerStore.getState().getUpcomingTracks(2);
+    if (!AudioEngine.isSameTrack(first, next) || !second || second.id === current.id || second.id === next.id ||
+        !this.usePlaylistDeck(second.id) || findDeviceMatch(second) || this.isDownloadedContextActive()) return;
+    if (this.djStandby?.forId === next.id && this.djStandby.id === second.id) return;
+    if (depth !== 2 && !djTransitionService.getPlannedTransition(next, second, true, true).syncRate) return;
+    // Do not touch the live decks for C. Promote this buffer when B becomes active.
+    this.djStandby = { forId: next.id, id: second.id, audio: this.readPlaylistRecording(second).catch(() => null) };
+    console.info('[DJ] Segunda pista preparada en cola para la fusión:', second.name);
+  }
+
   private checkCrossfade(curSec: number, durSec: number) {
-    if (this.isAuditioning || this.isSeeking || !durSec || durSec < 15) return;
+    if (this.isAuditioning || this.isSeeking || this.isCrossfading || !durSec || durSec < 15) return;
     // Sleep timer about to stop the music: no mix into the next song
     if (sleepTimerHoldsTransition()) return;
 
     const state = usePlayerStore.getState();
+    this.countListening(curSec, state.isPlaying);
     // CRITICAL FIX: If single track repeat (repeatMode === 'one') is active, DO NOT trigger crossfade or transitions!
     // Crossfading into the exact same track fades out the volume and triggers silence.
     if (state.repeatMode === 'one') return;
@@ -751,11 +889,7 @@ class AudioEngine {
     // NOTE: Gapless and crossfade are independent settings (as in Spotify). Crossfade is controlled
     // only by 'spotifree_crossfade_enabled', so turning gapless off no longer silently disables it.
 
-    const isDjMode =
-      typeof window !== 'undefined' &&
-      (window.localStorage.getItem('spotifree_dj_mode') === 'true' ||
-        window.localStorage.getItem('spotifree_dj_mode_desktop') === 'true' ||
-        Boolean((window as any).__useAIDJStore?.getState?.()?.isDJModeActive));
+    const isDjMode = this.isDJModeEnabled();
 
     const crossfadeEnabledSaved = typeof window !== 'undefined'
       ? window.localStorage.getItem('spotifree_crossfade_enabled') !== 'false'
@@ -768,8 +902,8 @@ class AudioEngine {
 
     const curTrack = state.currentTrack;
     const nextTrack = state.getNextTrack?.();
-    // Songs from the phone's files play on their own: the next one starts when this one ends
-    if (isLocalTrackId(curTrack?.id) || isLocalTrackId(nextTrack?.id) || findDeviceMatch(curTrack) || findDeviceMatch(nextTrack)) return;
+    if (!this.playlistMixActive() && (isLocalTrackId(curTrack?.id) || isLocalTrackId(nextTrack?.id) || findDeviceMatch(curTrack) || findDeviceMatch(nextTrack))) return;
+    if (!nextTrack) return;
 
     let djConfig: DJTransitionConfig | null = null;
     let effectiveCrossfade = crossfadeSec;
@@ -780,7 +914,42 @@ class AudioEngine {
     if (isDjMode) {
       if (curTrack && nextTrack) {
         // Real measured BPM / key / energy + per-session variety (or the user's saved transition)
-        djConfig = djTransitionService.getPlannedTransition(curTrack, nextTrack);
+        const playlist = this.playlistMixActive();
+        if (playlist) {
+          const candidate = djTransitionService.getPlannedTransition(curTrack, nextTrack, true, true);
+          this.preparePlaylistQueue(curTrack, nextTrack, curSec, durSec, !!candidate.syncRate);
+          const outgoing = getTrackAnalysis(curTrack.id);
+          const incoming = getTrackAnalysis(nextTrack.id);
+          const source = this.audio?.src;
+          const queued = this.preloadedNext;
+          const sameOutgoing = matchesPlaylistRecording(outgoing?.recording, source,
+            isLocalTrackId(curTrack.id) ? AudioEngine.cleanId(curTrack.id) : undefined);
+          const ready = this.activeEngine === 'html5' && this.currentSpeedRate === 1 &&
+            this.currentTrackId === curTrack.id && !!sameOutgoing && !!outgoing?.tail?.voiced &&
+            Math.abs((outgoing.durationSec ?? 0) - durSec) < 1 &&
+            !!queued?.offlineUrl && AudioEngine.isSameTrack(queued.track, nextTrack) &&
+            !!incoming?.head?.voiced && matchesPlaylistRecording(incoming.recording, queued.offlineUrl,
+              isLocalTrackId(nextTrack.id) ? AudioEngine.cleanId(nextTrack.id) : undefined);
+          djTransitionService.setPlaylistDecks(curTrack, nextTrack, ready);
+          if (ready && candidate.syncRate && queued?.offlineUrl && durSec - curSec > 45 && !this.isPreloadingNext) {
+            this.checkPlaylistBacking(nextTrack, queued.offlineUrl, candidate);
+          }
+          const rejection = 'fusionRejected' in candidate ? candidate.fusionRejected : undefined;
+          const decision = !candidate.syncRate ? rejection || 'manual-or-handoff'
+            : ready ? 'prepared'
+            : this.activeEngine !== 'html5' || this.currentSpeedRate !== 1 ? 'playback-mode'
+            : this.currentTrackId !== curTrack.id || !sameOutgoing ? 'recording-a'
+            : !outgoing?.tail?.voiced ? 'outro-analysis'
+            : Math.abs((outgoing.durationSec ?? 0) - durSec) >= 1 ? 'duration-a'
+            : !queued?.offlineUrl || !AudioEngine.isSameTrack(queued.track, nextTrack) ? 'preload-b'
+            : !incoming?.head?.voiced ? 'intro-analysis' : 'recording-b';
+          const signature = JSON.stringify([this.playSequenceId, curTrack.id, nextTrack.id, decision]);
+          if (signature !== this.lastPlaylistDecision) {
+            this.lastPlaylistDecision = signature;
+            console.debug('[DJ playlist]', this.playSequenceId, hashString(JSON.stringify([curTrack.id, nextTrack.id])), candidate.syncRate ? 'candidate' : 'transition', decision);
+          }
+        }
+        djConfig = djTransitionService.getPlannedTransition(curTrack, nextTrack, playlist);
         effectiveCrossfade = djTransitionService.calculateDurationSeconds(djConfig.tempoA ?? 120, djConfig.compases);
       } else {
         effectiveCrossfade = 3.8;
@@ -791,6 +960,18 @@ class AudioEngine {
       djConfig = null;
     }
 
+
+    const mixing = this.activeMixSequence === this.playSequenceId;
+    if (this.preparedMix && this.preparedMix.key !== this.mixPair()?.key) {
+      this.preparedMix = undefined;
+      this.mixAttempt = '';
+      this.updateRows(this.mixRows.filter(r => r.active));
+    }
+    const prepared = this.preparedMix && this.preparedMix.key === this.mixPair()?.key ? this.preparedMix : undefined;
+    if (prepared || (mixing && isDjMode)) {
+      djConfig = null;
+      effectiveCrossfade = 3;
+    }
     if (effectiveCrossfade <= 0) return;
     // Opening seconds of a track, or recent crossfade completion, must NEVER trigger crossfade
     if (Date.now() - this.lastTrackStartTime < 5000) return;
@@ -813,23 +994,33 @@ class AudioEngine {
 
     // DJ mode with real analysis: mix out where the music actually ends (not over silent tails),
     // and start the transition exactly on a bar line of song A.
-    const curAnalysis = isDjMode && curTrack ? getTrackAnalysis(curTrack.id) : null;
+    const curAnalysis = !mixing && isDjMode && curTrack ? getTrackAnalysis(curTrack.id) : null;
     if (curAnalysis?.tempoSource === 'analysis' && typeof curAnalysis.musicEndSec === 'number') {
       if (
-        curAnalysis.musicEndSec > 30 &&
+        curAnalysis.musicEndSec > 10 &&
         curAnalysis.musicEndSec < effectiveTrackEndSec &&
         effectiveTrackEndSec - curAnalysis.musicEndSec <= 25
       ) {
         effectiveTrackEndSec = curAnalysis.musicEndSec;
       }
-    } else if (isDjMode && effectiveTrackEndSec > 60) {
-      // Where the music really ends is unknown (only the 30 s preview could be measured): most
-      // songs close with a fade-out or a few silent seconds, and a mix that starts there is not
-      // heard at all. Finish the mix a little before the end instead.
-      effectiveTrackEndSec -= Math.min(7, Math.max(3, effectiveTrackEndSec * 0.025));
     }
 
     const remaining = Math.max(0, effectiveTrackEndSec - curSec);
+    // Embedded players lack fine pitch-preserving rate control. Limit a drifting
+    // pair before scheduling it, otherwise A would be cut many seconds early.
+    if (djConfig?.syncRate && !djConfig.isCustom && Math.abs(djConfig.syncRate - 1) > 0.006 &&
+        (this.activeEngine !== 'html5' || this.currentSpeedRate !== 1 || (this.preloadedNext?.videoId && !this.preloadedNext.offlineUrl))) {
+      effectiveCrossfade = Math.min(4, effectiveCrossfade);
+      djConfig = { ...djConfig, mixStartSec: undefined, syncRate: undefined, preset: 'fundido',
+        volumeEnvelope: 'curva_s', eqMode: 'sin_filtro', title: 'Fundido breve', reason: 'Fuente sin ajuste fino de tempo.' };
+    }
+    const plannedStart = djConfig?.mixStartSec;
+    if (plannedStart !== undefined && Math.abs(plannedStart + effectiveCrossfade - effectiveTrackEndSec) < 4) {
+      if (curSec >= plannedStart && !this.isCrossfading && remaining > 0) {
+        this.executeCrossfade(effectiveCrossfade, djConfig);
+      }
+      if (remaining <= effectiveCrossfade + 4 || curSec >= plannedStart) return;
+    }
 
     // Have the next song resolved and cued well before the mix (a mix waiting for the search
     // used to be skipped and the song simply ended). At most one attempt every 5 s, so a
@@ -837,7 +1028,7 @@ class AudioEngine {
     if (
       !this.preloadedNext &&
       !this.isPreloadingNext &&
-      remaining <= Math.max(45, effectiveCrossfade + 30) &&
+      !this.playlistMixActive() && remaining <= Math.max(45, effectiveCrossfade + 30) &&
       Date.now() - this.lastPreloadAttempt > 5000
     ) {
       this.lastPreloadAttempt = Date.now();
@@ -864,7 +1055,7 @@ class AudioEngine {
     // If remaining time is shorter than calculated phrase, clamp duration without altering preset
     if (!this.isCrossfading && remaining > 0 && remaining <= effectiveCrossfade) {
       const clampedDuration = Math.min(effectiveCrossfade, Math.max(2.8, remaining));
-      this.executeCrossfade(clampedDuration, djConfig);
+      this.executeCrossfade(clampedDuration, djConfig, prepared);
     }
   }
 
@@ -872,7 +1063,9 @@ class AudioEngine {
    * Universal Background Preloader for upcoming tracks N+1 and N+2.
    * Ensures zero-lag skipping and flawless instantaneous transitions on both Mobile & Desktop.
    */
-  public async preloadUpcomingTracks(tracksToPreload?: (Track | null | undefined)[]) {
+  public async preloadUpcomingTracks(tracksToPreload?: (Track | null | undefined)[], due = false) {
+    // Older store/queue hooks also request a preload at play time.
+    if (this.playlistMixActive() && !due) return;
     if (this.isPreloadingNext) return;
     // Never re-cue the secondary deck while it is audibly fading in (would restart the incoming song)
     if (this.isCrossfading) return;
@@ -899,8 +1092,7 @@ class AudioEngine {
         if (t1) upcoming.push(t1);
       }
 
-      // Local files need no resolving or pre-cueing
-      upcoming = upcoming.filter((t) => !isLocalTrackId(t.id) && !findDeviceMatch(t));
+      if (!this.playlistMixActive()) upcoming = upcoming.filter((t) => !isLocalTrackId(t.id) && !findDeviceMatch(t));
       if (upcoming.length === 0) return;
 
       // 1. Process track N+1 (check offline storage first, else resolve & pre-cue)
@@ -908,14 +1100,28 @@ class AudioEngine {
       if (next1 && next1.id !== this.currentTrackId) {
         const artist1 = next1.artists?.[0]?.name || '';
         const query1 = `${next1.name} ${artist1}`.trim();
-        const offlineUrl1 = await this.resolveOfflinePlaybackUrl(next1);
+        let offlineUrl1 = await this.resolveOfflinePlaybackUrl(next1);
+        let buffered: Blob | null = null;
+        if (due && !offlineUrl1 && this.usePlaylistDeck(next1.id) && navigator.onLine !== false) {
+          const standby = this.djStandby;
+          this.djStandby = null;
+          const left = this.getDuration() - this.getCurrentTime();
+          const prepared = standby?.forId === ownerTrackId && standby.id === next1.id;
+          // A jump into the outro should not start a second full download.
+          if (prepared || left > 20) {
+            const ready = prepared ? standby.audio : this.readPlaylistRecording(next1).catch(() => null);
+            const timeout = Math.min(30000, Math.max(50, (left - 15) * 1000));
+            buffered = await Promise.race([ready, new Promise<null>(r => setTimeout(() => r(null), timeout))]);
+          }
+        }
 
         let videoId1: string | null | undefined =
           getSourceOverride(next1.id) ||
           getAutoSource(next1.id) ||
           VIDEO_ID_CACHE.get(query1);
         if (videoId1 && videoId1.startsWith('sc:')) videoId1 = undefined;
-        if (!offlineUrl1 && !videoId1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        if (this.usePlaylistDeck(next1.id)) videoId1 = undefined;
+        if (!this.usePlaylistDeck(next1.id) && !offlineUrl1 && !videoId1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
           const dur1 = next1.duration_ms ? next1.duration_ms / 1000 : undefined;
           videoId1 = (await this.resolveVideoId(query1, next1.id, next1.name, artist1, dur1)) || undefined;
         }
@@ -931,6 +1137,9 @@ class AudioEngine {
           return;
         }
 
+        if (due && (!this.playlistMixActive() || this.karaokeState.active || (buffered && getSourceOverride(next1.id)))) return;
+        if (buffered) offlineUrl1 = URL.createObjectURL(buffered);
+        if (due) console.info('[DJ] Precarga de la siguiente pista:', next1.name, buffered ? 'audio completo' : 'fuente directa');
         const next1IsSc = /^sc-(\d+)(?:-dup-\d+)?$/.test(AudioEngine.cleanId(next1.id));
         if (!offlineUrl1 && !videoId1 && next1IsSc && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
           // Warm next SoundCloud track in serverless cache after current track settles
@@ -951,11 +1160,21 @@ class AudioEngine {
           offlineUrl: offlineUrl1 || undefined,
         };
 
-        // DJ mode: measure the real BPM / key / structure of the playing and the next song (online only)
-        if (this.isDJModeEnabled() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        if (this.isDJModeEnabled()) {
           const cur = usePlayerStore.getState().currentTrack;
-          if (cur) void analyzeTrackAudio(cur, { videoId: this.currentVideoId });
-          void analyzeTrackAudio(next1, { videoId: videoId1 || null });
+          const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+          const audioUrl = this.activeEngine === 'html5' ? this.audio?.src : null;
+          if (cur && !due && (online || audioUrl?.startsWith('blob:'))) {
+            const playlist = this.usePlaylistDeck(cur.id);
+            const videoId = playlist ? playlistSourceVideo(audioUrl ?? undefined) : this.currentVideoId;
+            void analyzeTrackAudio(cur, { measureEnd: playlist && !!(videoId || audioUrl?.startsWith('blob:')), videoId, audioUrl });
+          }
+          if (online || offlineUrl1) {
+            void analyzeTrackAudio(next1, {
+              videoId: videoId1, audioUrl: offlineUrl1,
+              measureEnd: this.playlistMixActive() && !!offlineUrl1?.startsWith('blob:'),
+            });
+          }
         }
 
         // Cue video on inactive secondary player ready for instant playback (without disturbing active karaoke deck)
@@ -1014,9 +1233,9 @@ class AudioEngine {
       }
 
       // 2. Process track N+2 in background (only when online)
-      if (upcoming.length > 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      if (!this.playlistMixActive() && upcoming.length > 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         const next2 = upcoming[1];
-        if (next2 && next2.id !== this.currentTrackId) {
+        if (next2 && !isLocalTrackId(next2.id) && next2.id !== this.currentTrackId) {
           const artist2 = next2.artists?.[0]?.name || '';
           const query2 = `${next2.name} ${artist2}`.trim();
           let videoId2: string | null | undefined = VIDEO_ID_CACHE.get(query2);
@@ -1048,12 +1267,14 @@ class AudioEngine {
   public refreshPreloadForQueueChange() {
     if (this.isCrossfading) return;
     const expected = usePlayerStore.getState().getNextTrack?.();
+    if (this.djStandby && this.djStandby.forId !== this.currentTrackId && this.djStandby.forId !== expected?.id) this.djStandby = null;
     if (this.preloadedNext && AudioEngine.isSameTrack(this.preloadedNext.track, expected)) return;
     this.preloadedNext = null;
+    this.lastPreloadAttempt = 0;
     if (expected) this.preloadUpcomingTracks();
   }
 
-  private async executeCrossfade(crossfadeSec: number, djConfig: DJTransitionConfig | null = null) {
+  private async executeCrossfade(crossfadeSec: number, djConfig: DJTransitionConfig | null = null, mix?: AudioEngine['preparedMix']) {
     const state = usePlayerStore.getState();
     if (state.repeatMode === 'one') {
       this.isCrossfading = false;
@@ -1068,6 +1289,13 @@ class AudioEngine {
     // If the preloaded song is no longer the real "next" (shuffle toggled, queue edited, smart shuffle
     // inserted a track...), drop it so the audio always matches the cover/lyrics shown afterwards.
     const expectedNext = state.getNextTrack?.();
+    if (this.preloadedNext?.combined) this.preloadedNext = null;
+    if (mix && expectedNext && mix.key === this.mixPair()?.key && this.mixPair()?.a.id === expectedNext.id) {
+      const url = URL.createObjectURL(mix.blob);
+      this.preloadedNext = {track:expectedNext, query:'', offlineUrl:url,
+        combined:{...mix.end, name:expectedNext.name + ' × ' + mix.end.name, duration_ms:mix.duration}};
+      this.preparedMix = undefined;
+    }
     if (this.preloadedNext && !AudioEngine.isSameTrack(this.preloadedNext.track, expectedNext)) {
       this.preloadedNext = null;
     }
@@ -1083,7 +1311,8 @@ class AudioEngine {
       const offlineUrl = await this.resolveOfflinePlaybackUrl(nextTrack);
       let videoId: string | null | undefined = VIDEO_ID_CACHE.get(query);
 
-      if (!offlineUrl && !videoId && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      if (this.usePlaylistDeck(nextTrack.id)) videoId = undefined;
+      if (!this.usePlaylistDeck(nextTrack.id) && !offlineUrl && !videoId && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         const nextDur = nextTrack.duration_ms ? nextTrack.duration_ms / 1000 : undefined;
         videoId = (await this.resolveVideoId(query, nextTrack.id, nextTrack.name, artistName, nextDur)) || undefined;
       }
@@ -1137,8 +1366,12 @@ class AudioEngine {
       return;
     }
 
-    const masterVolume = state.isMuted ? 0 : this.getEffectiveVolume();
-
+    // Only two controllable media elements can hold a tight tempo lock.
+    const canSync = outIsHtml5 && inIsHtml5 && this.currentSpeedRate === 1;
+    if (djConfig?.syncRate && !canSync && !djConfig.isCustom && Math.abs(djConfig.syncRate - 1) > 0.006) {
+      djConfig = { ...djConfig, preset: 'fundido', volumeEnvelope: 'curva_s', eqMode: 'sin_filtro', swapPoint: 0.65 };
+    }
+    const syncRate = canSync && djConfig?.syncRate && Math.abs(djConfig.syncRate - 1) <= 0.035 ? djConfig.syncRate : 1;
     const secYt = this.secondaryYtPlayer;
     // DJ mode: song B enters where it makes sense (after a silent intro, or at its drop)
     const mixInSec = djConfig && typeof djConfig.mixInSec === 'number' && djConfig.mixInSec > 0 ? djConfig.mixInSec : 0;
@@ -1166,12 +1399,14 @@ class AudioEngine {
         const secIdx: 0 | 1 = this.activeAudioIndex === 0 ? 1 : 0;
         const secAudio = this.secondaryAudio;
         secAudio.volume = 0;
-        secAudio.playbackRate = 1;
+        secAudio.muted = false;
+        secAudio.playbackRate = canSync ? syncRate : this.currentSpeedRate;
+        if (syncRate !== 1) secAudio.preservesPitch = true;
         const nextUrl = nextOfflineUrl || this.buildStreamUrl(nextTrack, this.preloadedNext.query);
         const alreadyPreCued = secAudio.getAttribute('data-precued-src') === nextUrl && secAudio.readyState >= 1;
         secAudio.removeAttribute('data-precued-src');
         if (alreadyPreCued) {
-          if (mixInSec > 0) {
+          if (Math.abs(secAudio.currentTime - mixInSec) > 0.01) {
             try { secAudio.currentTime = mixInSec; } catch {}
           }
         } else {
@@ -1189,7 +1424,8 @@ class AudioEngine {
     const inStrip = this.deckStrips[inIdx];
     const safeTempo = djConfig?.tempoA && djConfig.tempoA > 40 && djConfig.tempoA < 240 ? djConfig.tempoA : 128;
 
-    if (this.audioContext && outStrip && inStrip) {
+    const startFilters = () => {
+      if (!this.audioContext || !outStrip || !inStrip || !outIsHtml5 || !inIsHtml5) return;
       if (this.audioContext.state === 'suspended') {
         this.audioContext.resume().catch(() => {});
       }
@@ -1198,7 +1434,7 @@ class AudioEngine {
       cancelScheduledAutomations(inStrip, now);
 
       if (djConfig) {
-        const crossoverTime = now + crossfadeSec * 0.5;
+        const crossoverTime = now + crossfadeSec * transitionSwapPoint(djConfig);
         const preset = djConfig.preset || 'automatica';
         const eqMode = djConfig.eqMode || 'intercambio_graves_central';
         const fxMode = djConfig.fxMode || 'ninguno';
@@ -1246,24 +1482,24 @@ class AudioEngine {
           inStrip.eqLow.gain.setTargetAtTime(0, now + crossfadeSec * 0.98, 0.02);
         }
 
-        // 5. Channel Faders Output (DJ curve controls strip bus cleanly)
-        outStrip.outputNode.gain.setValueAtTime(masterVolume, now);
-        outStrip.outputNode.gain.linearRampToValueAtTime(0.0001, now + crossfadeSec);
-
-        inStrip.outputNode.gain.setValueAtTime(0.0001, now);
-        inStrip.outputNode.gain.linearRampToValueAtTime(masterVolume, now + crossfadeSec);
+        // The media elements own gain. A second ramp on each strip would square the fade.
       } else {
-        // Pure standard crossfade (DJ mode OFF): keep strip unity gain and clean EQ, let equal-power sin/cos audio curve handle volume cleanly
+        // Pure standard crossfade (DJ mode OFF): keep both strips at unity.
         outStrip.outputNode.gain.setValueAtTime(1.0, now);
         inStrip.outputNode.gain.setValueAtTime(1.0, now);
       }
-    }
+    };
 
-    const durationMs = crossfadeSec * 1000;
+    const tracePlaylist = this.playlistMixActive() && !!djConfig;
+    if (tracePlaylist) console.debug('[DJ playlist]', ownerSeq, 'scheduled', djConfig?.preset, canSync && !!djConfig?.syncRate);
+    const plannedOverlapSec = crossfadeSec;
+    const plannedSwapSec = djConfig?.syncRate ? plannedOverlapSec * transitionSwapPoint(djConfig) : 0;
+    let durationMs = crossfadeSec * 1000;
     let accumulatedCrossfadeMs = 0;
     let lastTick = Date.now();
-    const crossfadeStartTime = Date.now();
+    let waitingSince = Date.now();
     let isDeckBReady = false;
+    let aligned = false;
     let lastRateOut = 1;
 
     if (this.crossfadeInterval !== null) {
@@ -1286,53 +1522,84 @@ class AudioEngine {
       const curMasterVol = usePlayerStore.getState().isMuted ? 0 : this.getEffectiveVolume();
 
       // Ready-State Gate: Verify secondary player is actively outputting audio before advancing crossfade
-      if (!isDeckBReady) {
+      {
         let ready = false;
         if (!inIsHtml5) {
           const curSecYt = this.secondaryYtPlayer;
           if (curSecYt && typeof curSecYt.getPlayerState === 'function') {
             const pState = curSecYt.getPlayerState();
             const ct = typeof curSecYt.getCurrentTime === 'function' ? curSecYt.getCurrentTime() : 0;
-            ready = (pState === 1 || ct > 0);
+            ready = pState === 1 && ct >= Math.max(0, mixInSec - 0.5);
           }
         } else {
           const curSecAudio = this.secondaryAudio;
-          ready = !!(curSecAudio && curSecAudio.readyState >= 3 && !curSecAudio.paused);
+          ready = !!(curSecAudio && curSecAudio.readyState >= 3 && !curSecAudio.seeking && !curSecAudio.paused);
         }
 
         if (!ready) {
-          let aLeft = 99;
-          try {
-            if (!outIsHtml5 && this.ytPlayer) aLeft = this.ytPlayer.getDuration() - this.ytPlayer.getCurrentTime();
-            else if (this.audio) aLeft = this.audio.duration - this.audio.currentTime;
-          } catch {}
-          const waitLimit = isFinite(aLeft) && aLeft > crossfadeSec + 3 ? 4500 : 1500;
-          if (now - crossfadeStartTime > waitLimit) {
-            console.warn('[AudioEngine] Secondary player buffering timeout (1500ms), advancing fallback');
-            isDeckBReady = true;
-            lastTick = now;
-          } else {
-            // Keep outgoing deck at master volume and incoming deck strictly muted/zero until ready
-            if (!outIsHtml5) {
-              try {
-                if (this.ytPlayer?.setVolume) this.ytPlayer.setVolume(Math.round(curMasterVol * 100));
-              } catch {}
-            } else if (this.audio) {
-              this.audio.volume = curMasterVol;
-            }
-            if (!inIsHtml5) {
-              try {
-                this.secondaryYtPlayer?.mute?.();
-                this.secondaryYtPlayer?.setVolume?.(0);
-              } catch {}
-            } else if (this.secondaryAudio) {
-              this.secondaryAudio.volume = 0;
-            }
-            lastTick = now;
+          if (now - waitingSince > 4500) {
+            if (tracePlaylist) console.debug('[DJ playlist]', ownerSeq, 'incoming-timeout');
+            this.resetTransitionState();
             return;
           }
-        } else {
+          if (isDeckBReady) {
+            isDeckBReady = false;
+            if (this.audioContext && outStrip && inStrip) {
+              cancelScheduledAutomations(outStrip, this.audioContext.currentTime);
+              cancelScheduledAutomations(inStrip, this.audioContext.currentTime);
+            }
+          }
+          // Keep outgoing deck at master volume and incoming deck strictly muted/zero until ready
+          if (!outIsHtml5) {
+            try {
+              if (this.ytPlayer?.setVolume) this.ytPlayer.setVolume(Math.round(curMasterVol * 100));
+            } catch {}
+          } else if (this.audio) {
+            this.audio.volume = curMasterVol;
+          }
+          if (!inIsHtml5) {
+            try {
+              this.secondaryYtPlayer?.mute?.();
+              this.secondaryYtPlayer?.setVolume?.(0);
+            } catch {}
+          } else if (this.secondaryAudio) {
+            this.secondaryAudio.volume = 0;
+          }
+          lastTick = now;
+          return;
+        } else if (!isDeckBReady) {
           isDeckBReady = true;
+          const left = outIsHtml5 ? this.audio.duration - this.audio.currentTime
+            : this.ytPlayer?.getDuration?.() - this.ytPlayer?.getCurrentTime?.();
+          if (Number.isFinite(left) && left > 0) {
+            crossfadeSec = Math.min(crossfadeSec, left);
+            durationMs = Math.min(durationMs, accumulatedCrossfadeMs + crossfadeSec * 1000);
+          }
+          if (!aligned && djConfig?.syncRate && djConfig.mixStartSec != null && canSync) {
+            aligned = true;
+            const late = this.audio.currentTime - djConfig.mixStartSec;
+            const target = mixInSec + late * syncRate;
+            // A seek or a slow decoder can land inside the mix. Keep the original
+            // beat relationship and endpoint, but always begin with B silent.
+            if (late >= 0 && late < plannedOverlapSec - 0.5 && target < this.secondaryAudio.duration) {
+              // The remaining media time already accounts for the late start.
+              crossfadeSec = Math.min(crossfadeSec, plannedOverlapSec - late);
+              durationMs = crossfadeSec * 1000;
+              if (Math.abs(target - this.secondaryAudio.currentTime) > 0.035) {
+                this.secondaryAudio.currentTime = target;
+                isDeckBReady = false;
+                lastTick = now;
+                return;
+              }
+            }
+          }
+          if (tracePlaylist && aligned && djConfig?.syncRate && djConfig.mixStartSec != null && !djConfig.isCustom) {
+            const late = Math.max(0, this.audio.currentTime - djConfig.mixStartSec);
+            const remainingToSwap = plannedSwapSec - late;
+            djConfig = { ...djConfig, swapPoint: Math.max(0.2, Math.min(0.8, remainingToSwap / crossfadeSec)) };
+          }
+          if (tracePlaylist) console.debug('[DJ playlist]', ownerSeq, 'started');
+          startFilters();
           lastTick = now;
           if (!inIsHtml5 && this.secondaryYtPlayer && !usePlayerStore.getState().isMuted) {
             try {
@@ -1349,6 +1616,7 @@ class AudioEngine {
         }
       }
 
+      waitingSince = now;
       const delta = now - lastTick;
       lastTick = now;
       accumulatedCrossfadeMs += delta;
@@ -1396,11 +1664,16 @@ class AudioEngine {
         this.secondaryAudio.volume = Math.max(0, Math.min(1, inVol));
       }
 
+      // Ease B back to its natural tempo after A has faded into the background.
+      if (syncRate !== 1 && progress >= 0.8 && this.secondaryAudio) {
+        this.secondaryAudio.playbackRate = 1 + (syncRate - 1) * (1 - progress) / 0.2;
+      }
       // When crossfade finishes:
       if (progress >= 1) {
         this.finishCrossfade(crossfadeSec);
+        if (tracePlaylist && isDeckBReady) console.debug('[DJ playlist]', ownerSeq, 'envelope-completed');
       }
-    }, 60);
+    }, 25);
   }
 
   /**
@@ -1414,6 +1687,8 @@ class AudioEngine {
     }
     this.isCrossfading = false;
     this.isTransitioning = false;
+    this.djStandby = null;
+    if (this.preloadedNext?.combined && this.preloadedNext.offlineUrl) URL.revokeObjectURL(this.preloadedNext.offlineUrl);
     this.preloadedNext = null;
     this.stopAuxiliaryTransitionFX();
     if (this.audioContext) {
@@ -1471,7 +1746,8 @@ class AudioEngine {
     }
 
     const state = usePlayerStore.getState();
-    const nextTrack = this.preloadedNext?.track || state.getNextTrack?.();
+    const combined = this.preloadedNext?.combined;
+    const nextTrack = combined || this.preloadedNext?.track || state.getNextTrack?.();
     const nextVideoId = this.preloadedNext?.videoId;
     const nextQuery = this.preloadedNext?.query;
     const nextOfflineUrl = this.preloadedNext?.offlineUrl;
@@ -1515,9 +1791,19 @@ class AudioEngine {
       this.activeAudioIndex = 0;
     }
 
+    djTransitionService.clearPlaylistDecks();
     this.currentTrackId = nextTrack.id;
     this.currentTrackQuery = nextQuery || `${nextTrack.name} ${nextTrack.artists?.[0]?.name || ''}`.trim();
     const finishSeq = ++this.playSequenceId;
+    if (this.mixUrl) URL.revokeObjectURL(this.mixUrl);
+    this.mixUrl = combined ? nextOfflineUrl : undefined;
+    if (this.activeMixSequence === finishSeq - 1) {
+      this.mixCooldown = 600;
+      this.mixClock = undefined;
+    }
+    this.activeMixSequence = combined ? finishSeq : -1;
+    this.updateRows(combined ? this.mixRows.filter(r => !r.active && r.second === combined.id)
+      .map(row => ({...row,active:true})) : []);
     // Shield incoming track from spurious pauses, unstarted state drops, or premature ad-skips
     this.isTransitioning = true;
     setTimeout(() => {
@@ -1592,6 +1878,9 @@ class AudioEngine {
             this.setHtml5DeckSource(this.activeAudioIndex, targetUrl, 0);
             elapsedSeconds = 0;
           }
+          newAudio.muted = false;
+          newAudio.playbackRate = this.currentSpeedRate;
+          newAudio.preservesPitch = this.currentPreservesPitch;
           newAudio.volume = Math.max(0, Math.min(1, masterVolume));
           newAudio.play().catch(() => {});
           if (isFinite(newAudio.currentTime) && newAudio.currentTime > 0) {
@@ -1604,7 +1893,9 @@ class AudioEngine {
     this.currentVideoId = detectedVideoId;
 
     // 4. Update player store with Song B and the exact elapsed time
-    state.completeCrossfadeTrack(nextTrack, Math.round(elapsedSeconds * 1000));
+    const original = combined && state.queue.find(t => t.id === combined.id);
+    state.completeCrossfadeTrack(original || nextTrack, Math.round(elapsedSeconds * 1000));
+    if (combined) usePlayerStore.setState({currentTrack:combined, durationMs:combined.duration_ms});
     usePlayerStore.setState({ isPlaying: true });
 
     // 5. Resume progress ticker on new active player
@@ -1622,6 +1913,11 @@ class AudioEngine {
    */
   public async transitionToNextTrack(nextTrack: Track): Promise<void> {
     if (!nextTrack) return;
+    const pair = this.mixPair();
+    if (!this.isCrossfading && pair && pair.a.id === nextTrack.id && this.preparedMix?.key === pair.key) {
+      await this.executeCrossfade(1.5, null, this.preparedMix);
+      return;
+    }
 
     if (this.isCrossfading) {
       this.finishCrossfade();
@@ -1659,8 +1955,8 @@ class AudioEngine {
         Boolean((window as any).__useAIDJStore?.getState?.()?.isDJModeActive));
 
     // Manual skip: same planned style, but at most 2 bars so the skip feels immediate
-    const planned = isDjMode && curTrack ? djTransitionService.getPlannedTransition(curTrack, nextTrack) : null;
-    const djConfig = planned ? { ...planned, compases: Math.min(2, planned.compases || 2) } : null;
+    const planned = isDjMode && curTrack ? djTransitionService.getPlannedTransition(curTrack, nextTrack, this.playlistMixActive()) : null;
+    const djConfig = planned ? { ...planned, mixStartSec: undefined, syncRate: undefined, compases: Math.min(2, planned.compases || 2) } : null;
 
     const crossfadeDuration = djConfig
       ? Math.min(6, djTransitionService.calculateDurationSeconds(djConfig.tempoA ?? 120, djConfig.compases))
@@ -1771,13 +2067,265 @@ class AudioEngine {
    * Plays the real ending/outro of Track A into the real beginning of Track B
    * with the exact volume envelope, filter/EQ, and compás duration selected by the user.
    */
+  private async previewMediaPair(
+    trackA: Track, trackB: Track, config: DJTransitionConfig,
+    onProgress: (progress: number) => void, onEnded: () => void
+  ): Promise<boolean> {
+    const run = this.auditionId;
+    // Share one preparation budget across both decks. The downloads may
+    // finish in the cache while the editor starts the direct streams.
+    const deadline = new Promise<null>(resolve => window.setTimeout(() => resolve(null), 9000));
+    const source = async (track: Track) => {
+      const file = await this.resolveOfflinePlaybackUrl(track);
+      if (file || isLocalTrackId(track.id)) return file;
+      // Seek locally for the outgoing deck. Streaming a late range can stall on
+      // providers serving small chunks or ignoring a seek during initial load.
+      if (!getSourceOverride(track.id) && /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(track.id))) {
+        const videoId = await Promise.race([this.playlistRecording(track), deadline]);
+        if (run !== this.auditionId) return null;
+        const entry = await Promise.race([readDJStream(track, videoId).catch(() => null), deadline]);
+        if (run !== this.auditionId) return null;
+        if (entry) {
+          const url = URL.createObjectURL(entry);
+          this.previewObjectUrls.push(url);
+          return url;
+        }
+        // Keep the selected recording when only the buffered download timed out.
+        if (videoId) return this.buildStreamUrl(track, track.name, videoId);
+      }
+      return this.buildStreamUrl(track, [track.name, track.artists?.[0]?.name].filter(Boolean).join(' '));
+    };
+    const [urlA, urlB] = await Promise.all([source(trackA), source(trackB)]);
+    if (run !== this.auditionId) return false;
+    if (!urlA || !urlB) {
+      return false;
+    }
+    const a = new Audio();
+    const b = new Audio();
+    a.src = urlA;
+    b.src = urlB;
+    this.previewDecks = [a, b];
+    const duration = djTransitionService.calculateDurationSeconds(config.tempoA ?? 120, config.compases);
+    const end = getTrackAnalysis(trackA.id)?.musicEndSec ?? trackA.duration_ms / 1000;
+    const mixStart = config.mixStartSec ?? Math.max(0, end - duration);
+    const start = Math.max(0, mixStart - 6);
+    this.initAudioContext();
+    const context = this.audioContext;
+    const strips = context && config.eqMode === 'intercambio_graves_central' ? [a, b].map(deck => {
+      const strip = createDJChannelStrip(context);
+      context.createMediaElementSource(deck).connect(strip.inputNode);
+      strip.outputNode.connect(context.destination);
+      return strip;
+    }) : null;
+    if (strips) this.previewStrips = strips;
+    const entry = config.mixInSec ?? 0;
+    const rate = config.syncRate ?? 1;
+    const total = mixStart - start + duration + 6;
+    a.currentTime = start;
+    b.currentTime = entry;
+    b.preload = 'auto';
+    b.playbackRate = rate;
+    b.volume = 0;
+    a.volume = usePlayerStore.getState().isMuted ? 0 : this.getEffectiveVolume();
+    try {
+      await Promise.race([
+        a.play(),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('Preview stalled')), 10000)),
+      ]);
+    } catch {
+      return false;
+    }
+    if (run !== this.auditionId) return false;
+    let started = false;
+    const finish = () => {
+      if (run !== this.auditionId) return;
+      this.stopTransitionAudition();
+      onEnded();
+    };
+    let lastAdvance = performance.now();
+    let lastPlayed = -1;
+    this.auditionInterval = window.setInterval(() => {
+      if (run !== this.auditionId) return;
+      if (!started && (a.currentTime >= mixStart || a.ended)) {
+        started = true;
+        b.play().then(() => {
+          if (run !== this.auditionId || !strips || !context) return;
+          const now = context.currentTime;
+          scheduleBassSwap(strips[0], strips[1], now + duration * transitionSwapPoint(config), now);
+        }).catch(finish);
+      }
+      const elapsed = started ? Math.max(0, (b.currentTime - entry) / rate) : 0;
+      const p = Math.min(1, elapsed / duration);
+      const volume = usePlayerStore.getState().isMuted ? 0 : this.getEffectiveVolume();
+      const gains = computeTransitionGains(config, p, duration);
+      a.volume = volume * gains.outVol;
+      b.volume = volume * gains.inVol;
+      if (p >= 0.8) b.playbackRate = 1 + (rate - 1) * (1 - p) / 0.2;
+      const played = started ? mixStart - start + elapsed : a.currentTime - start;
+      if (played > lastPlayed + 0.02) {
+        lastPlayed = played;
+        lastAdvance = performance.now();
+      } else if (performance.now() - lastAdvance > 6000) {
+        finish();
+        return;
+      }
+      onProgress(Math.min(1, Math.max(0, played / total)));
+      if (played >= total || b.ended || b.error || a.error) finish();
+    }, 25);
+    return true;
+  }
+
+  private mashupWorker?: Worker;
+  private cancelMashup?: () => void;
+  private mashupSource?: AudioBufferSourceNode;
+
+  public canPreviewMashup() {
+    return mashupsEnabled() && this.isDJModeEnabled() &&
+      !(window as any).__useAIDJStore?.getState?.()?.isDJModeActive;
+  }
+
+  public canMashup() {
+    return mashupsEnabled() && this.playlistMixActive();
+  }
+
+  private activeMixSequence = -1;
+  private mixCooldown = 0;
+  private mixClock?: {sequence:number; position:number; at:number};
+
+  private countListening(position:number, playing:boolean) {
+    if (this.mixCooldown <= 0) return;
+    const previous = this.mixClock;
+    const at = performance.now();
+    this.mixClock = playing ? {sequence:this.playSequenceId, position, at} : undefined;
+    if (!playing || !previous || previous.sequence !== this.playSequenceId) return;
+    const elapsed = (at - previous.at) / 1000;
+    const progress = position - previous.position;
+    if (progress > 0 && progress <= elapsed * 2 + 0.5)
+      this.mixCooldown = Math.max(0, this.mixCooldown - Math.min(progress, elapsed + 0.05));
+  }
+  private mixAttempt = '';
+  private preparedMix?: { key: string; blob: Blob; end: Track; duration: number };
+  private mixUrl?: string;
+
+  private mixPair() {
+    if (this.mixCooldown > 0 || this.activeMixSequence === this.playSequenceId || !this.canMashup() || this.karaokeState.active || this.currentSpeedRate !== 1) return;
+    const state = usePlayerStore.getState();
+    if (state.repeatMode === 'one' || state.isShuffle || !state.currentTrack) return;
+    const [a,b] = state.getUpcomingTracks(2);
+    if (!a || !b || new Set([state.currentTrack.id,a.id,b.id]).size !== 3 ||
+        getSourceOverride(a.id) || getSourceOverride(b.id) ||
+        djTransitionService.getSavedTransitionConfig(state.currentTrack.id,a.id) ||
+        djTransitionService.getSavedTransitionConfig(a.id,b.id)) return;
+    return { a,b,key: JSON.stringify([this.playSequenceId,state.currentContextId,a.id,b.id]) };
+  }
+
+  private prepareMix(next: Track) {
+    const pair = this.mixPair();
+    if (!pair || pair.a.id !== next.id || pair.key === this.mixAttempt || this.isAuditioning || this.isCrossfading) return;
+    const {a,b,key} = pair;
+    this.updateRows(this.mixRows.filter(r => r.active));
+    this.mixAttempt = key;
+    this.preparedMix = undefined;
+    const valid = () => !this.isAuditioning && !this.isCrossfading && this.mixPair()?.key === key;
+    void this.renderMashup(a,b,valid).then(output => {
+      if (!output || !valid()) return;
+      const duration = Math.round(output.length*1000/22050);
+      this.preparedMix = {key, blob:mashupWav(output), end:b, duration};
+      this.updateRows([...this.mixRows.filter(r => r.active), {first:a.id,second:b.id,duration,
+        context:usePlayerStore.getState().currentContextId,active:false}]);
+    }).catch(() => { /* Keep the preloaded original on failure. */ });
+  }
+
+  private async renderMashup(a: Track, b: Track, valid: () => boolean) {
+    const decoder = new OfflineAudioContext(1, 1, 22050);
+    const read = async (track: Track) => {
+      if (!valid() || track.duration_ms > 600000) return null;
+      const queued = this.preloadedNext;
+      const local = queued?.track.id === track.id && !queued.combined && queued.offlineUrl?.startsWith('blob:')
+        ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track);
+      if (!valid()) return null;
+      const file = local ? await fetch(local).then(r => r.blob())
+        : isLocalTrackId(track.id) || getSourceOverride(track.id) ? null : await this.readPlaylistRecording(track);
+      if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
+      const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
+      if (!valid() || decoded.duration > 600 ||
+          (track.duration_ms > 0 && Math.abs(decoded.duration - track.duration_ms / 1000) > 1.5)) return null;
+      const mono = decoded.getChannelData(0).slice();
+      if (decoded.numberOfChannels > 1) {
+        const right = decoded.getChannelData(1);
+        for (let i = 0; i < mono.length; i++) mono[i] = (mono[i] + right[i]) / 2;
+      }
+      return mono;
+    };
+    const first = await read(a);
+    if (!first) return undefined;
+    const second = await read(b);
+    if (!second || !valid()) return undefined;
+    const worker = new Worker(new URL('../workers/audioAnalysis.worker.ts', import.meta.url), { type: 'module' });
+    this.mashupWorker = worker;
+    const output = await new Promise<Float32Array | undefined>((resolve) => {
+      const finish = (samples?: Float32Array) => {
+        clearTimeout(timeout);
+        worker.terminate();
+        if (this.mashupWorker === worker) {
+          this.mashupWorker = undefined;
+          this.cancelMashup = undefined;
+        }
+        resolve(samples);
+      };
+      const timeout = window.setTimeout(() => finish(), 60000);
+      this.cancelMashup = () => finish();
+      worker.onmessage = event => finish(event.data?.output);
+      worker.onerror = () => finish();
+      worker.postMessage({ type: 'mashup', first, second }, [first.buffer, second.buffer]);
+    });
+    if (!output || !valid()) return undefined;
+    return output;
+  }
+
+  private async composeAudition(a: Track, b: Track, run: number, progress: (p: number) => void, ended: () => void) {
+    if (AudioEngine.isSameTrack(a, b) || typeof Worker === 'undefined') return false;
+    this.initAudioContext();
+    const context = this.audioContext;
+    if (!context) return false;
+    await context.resume();
+    const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup());
+    if (!output || run !== this.auditionId || !this.canPreviewMashup()) return false;
+    const buffer = context.createBuffer(1, output.length, 22050);
+    buffer.getChannelData(0).set(output);
+    const source = context.createBufferSource();
+    this.mashupSource = source;
+    source.buffer = buffer;
+    const volume = context.createGain();
+    const updateVolume = () => {
+      volume.gain.value = usePlayerStore.getState().isMuted ? 0 : this.getEffectiveVolume();
+    };
+    updateVolume();
+    source.connect(volume).connect(context.destination);
+    source.onended = () => {
+      if (this.auditionId !== run) return;
+      this.stopTransitionAudition();
+      ended();
+    };
+    const start = context.currentTime;
+    source.start();
+    this.auditionInterval = window.setInterval(() => {
+      updateVolume();
+      progress(Math.min(1, (context.currentTime - start) / buffer.duration));
+    }, 100);
+    progress(0);
+    return true;
+  }
+
   public async startTransitionAudition(
     trackA: Track,
     trackB: Track,
     config: DJTransitionConfig,
     onProgress: (progress: number) => void,
-    onEnded: () => void
+    onEnded: () => void,
+    mashup = false
   ): Promise<boolean> {
+    if (mashup && !this.canPreviewMashup()) return false;
     this.stopTransitionAudition();
 
     // Remember where the main song was, so it can be put back after the preview
@@ -1818,20 +2366,36 @@ class AudioEngine {
     }
     this.isAuditioning = true;
 
-    // Resolve video IDs for Track A and Track B using resilient cache + backend + client fallback
-    const queryA = `${trackA.name} ${trackA.artists?.[0]?.name || ''}`.trim();
-    const queryB = `${trackB.name} ${trackB.artists?.[0]?.name || ''}`.trim();
-
-    // Same lookup as normal playback (title, artist and length pick the right upload)
-    const durOf = (t: Track) => (t.duration_ms ? t.duration_ms / 1000 : undefined);
-    let videoIdA =
-      trackA.id === this.currentTrackId && this.currentVideoId
-        ? this.currentVideoId
-        : await this.resolveVideoId(queryA, trackA.id, trackA.name, trackA.artists?.[0]?.name || '', durOf(trackA));
-
-    let videoIdB = await this.resolveVideoId(queryB, trackB.id, trackB.name, trackB.artists?.[0]?.name || '', durOf(trackB));
+    const run = this.auditionId;
+    if (mashup) {
+      const played = await this.composeAudition(trackA, trackB, run, onProgress, onEnded).catch(() => false);
+      if (!played && run === this.auditionId) this.stopTransitionAudition();
+      return played;
+    }
+    if ((!getSourceOverride(trackA.id) && !getSourceOverride(trackB.id) && [trackA, trackB].every(t => /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(t.id)))) || isLocalTrackId(trackA.id) || isLocalTrackId(trackB.id)) {
+      const played = await this.previewMediaPair(trackA, trackB, config, onProgress, onEnded).catch(() => false);
+      if (run !== this.auditionId || played) return played && run === this.auditionId;
+      if (isLocalTrackId(trackA.id) || isLocalTrackId(trackB.id) || (config.syncRate && config.syncRate !== 1)) {
+        this.stopTransitionAudition();
+        return false;
+      }
+      this.releasePreviewDecks();
+    }
+    const resolvePreviewId = async (track: Track) => {
+      const manual = getSourceOverride(track.id);
+      if (manual && /^[\w-]{11}$/.test(manual)) return manual;
+      if (!manual && /^[a-zA-Z0-9]{22}$/.test(AudioEngine.cleanId(track.id))) {
+        const recording = await this.playlistRecording(track);
+        if (recording) return recording;
+      }
+      if (track.id === this.currentTrackId && this.currentVideoId) return this.currentVideoId;
+      const artist = track.artists?.[0]?.name || '';
+      return this.resolveVideoId([track.name, artist].filter(Boolean).join(' '), track.id,
+        track.name, artist, track.duration_ms ? track.duration_ms / 1000 : undefined);
+    };
+    const [videoIdA, videoIdB] = await Promise.all([resolvePreviewId(trackA), resolvePreviewId(trackB)]);
     // Closed (or another preview started) while resolving
-    if (!this.isAuditioning) return false;
+    if (!this.isAuditioning || run !== this.auditionId) return false;
 
     if (!videoIdA || !videoIdB) {
       // Never a synthetic demo instead of the real songs: report it
@@ -1854,10 +2418,11 @@ class AudioEngine {
     let mixStartA = endA - transitionDur;
     const snappedA = snapToBarGrid(anA, mixStartA, 'floor');
     if (snappedA !== null) mixStartA = snappedA;
-    const startSecA = Math.max(0, mixStartA - leadInSec);
+    const startSecA = Math.max(0, (config.mixStartSec ?? mixStartA) - leadInSec);
     const startSecB = typeof config.mixInSec === 'number' && config.mixInSec > 0 ? config.mixInSec : 0;
 
     await this.ensureYouTubeReady();
+    if (run !== this.auditionId) return false;
     const p0 = this.ytPlayers[0];
     const p1 = this.ytPlayers[1];
 
@@ -1876,7 +2441,7 @@ class AudioEngine {
     // Deck A (Track A): 100% volume, start at energetic phrase
     try {
       if (typeof p0.unMute === 'function') p0.unMute();
-      if (typeof p0.setVolume === 'function') p0.setVolume(100);
+      if (typeof p0.setVolume === 'function') p0.setVolume(usePlayerStore.getState().isMuted ? 0 : Math.round(100 * this.getEffectiveVolume()));
       p0.loadVideoById({ videoId: videoIdA, startSeconds: startSecA });
       p0.playVideo();
     } catch {}
@@ -1898,11 +2463,11 @@ class AudioEngine {
     // Up to 10 s: on mobile data the first song can take a while; giving up early played the
     // synthetic demo instead of the real songs
     while (!isP0Playing && Date.now() - waitStart < 10000) {
-      if (!this.isAuditioning) return false;
+      if (!this.isAuditioning || run !== this.auditionId) return false;
       try {
         const state0 = typeof p0.getPlayerState === 'function' ? p0.getPlayerState() : -1;
         const ct0 = typeof p0.getCurrentTime === 'function' ? p0.getCurrentTime() : 0;
-        if (state0 === 1 || ct0 > 0) {
+        if (state0 === 1 && ct0 >= startSecA && p0.getVideoData?.().video_id === videoIdA) {
           isP0Playing = true;
           break;
         }
@@ -1916,68 +2481,67 @@ class AudioEngine {
       return false;
     }
 
-    const startTime = Date.now();
-    const totalDurationMs = totalSec * 1000;
-
-    this.initAudioContext();
-    if (this.audioContext) {
-      if (this.audioContext.state === 'suspended') {
-        this.audioContext.resume().catch(() => {});
-      }
-      // Same DJ layers as the live mix
-      this.stopAuxiliaryTransitionFX();
-      this.activeAuxFX = playTransitionLayers(
-        this.audioContext,
-        transitionFXLayers(config, transitionDur),
-        safeTempo,
-        djFxLevelGain(),
-        this.audioContext.currentTime + leadInSec
-      );
-    }
-    // APK: same filter move on the real audio, when the mix part of the preview starts
-    window.setTimeout(() => {
-      if (this.isAuditioning) nativeTransitionFx(config, transitionDur);
-    }, leadInSec * 1000);
-
     let startedB = false;
     let lastRate = 1;
+    this.initAudioContext();
+    if (this.audioContext?.state === 'suspended') this.audioContext.resume().catch(() => {});
+    let filtersStarted = false;
+    let lastPosition = 0;
+    let lastAdvance = Date.now();
+    const master = () => usePlayerStore.getState().isMuted ? 0 : this.getEffectiveVolume();
     this.auditionInterval = window.setInterval(() => {
-      if (!this.isAuditioning) {
+      if (!this.isAuditioning || run !== this.auditionId) return;
+      let elapsedSec = lastPosition;
+      try {
+        if (!startedB) {
+          elapsedSec = Math.min(leadInSec, Math.max(0, p0.getCurrentTime() - startSecA));
+          if (elapsedSec >= leadInSec || p0.getPlayerState() === 0) {
+            startedB = true;
+            elapsedSec = leadInSec;
+            p1.playVideo();
+          }
+        } else if (p1.getPlayerState() === 1 && p1.getVideoData?.().video_id === videoIdB) {
+          elapsedSec = leadInSec + Math.max(0, p1.getCurrentTime() - startSecB);
+        }
+      } catch {}
+      if (elapsedSec > lastPosition + 0.01) {
+        lastPosition = elapsedSec;
+        lastAdvance = Date.now();
+      } else if (Date.now() - lastAdvance > 6000) {
         this.stopTransitionAudition();
+        onEnded();
         return;
       }
-
-      const elapsedMs = Date.now() - startTime;
-      const elapsedSec = elapsedMs / 1000;
-      const progress = Math.min(1.0, Math.max(0.0, elapsedMs / totalDurationMs));
-      onProgress(progress);
-
-      // Phase 1: Lead-in (Song A playing solo, so you hear where the mix comes from)
-      if (elapsedSec < leadInSec) {
-        if (typeof p0.setVolume === 'function') p0.setVolume(100);
-        if (typeof p1.setVolume === 'function') p1.setVolume(0);
-      }
-      // Phase 2: the transition, rendered exactly like the live DJ mix
-      else if (elapsedSec < leadInSec + transitionDur) {
-        if (!startedB) {
-          startedB = true;
-          try { p1.playVideo(); } catch {}
+      onProgress(Math.min(1, elapsedSec / totalSec));
+      const level = Math.round(master() * 100);
+      if (elapsedSec <= leadInSec) {
+        p0.setVolume?.(level);
+        p1.setVolume?.(0);
+      } else if (elapsedSec < leadInSec + transitionDur) {
+        if (!filtersStarted) {
+          filtersStarted = true;
+          nativeTransitionFx(config, transitionDur);
+          if (this.audioContext) {
+            this.stopAuxiliaryTransitionFX();
+            this.activeAuxFX = playTransitionLayers(this.audioContext, transitionFXLayers(config, transitionDur),
+              safeTempo, djFxLevelGain(), this.audioContext.currentTime);
+          }
         }
-        const pMix = Math.min(1.0, Math.max(0.0, (elapsedSec - leadInSec) / transitionDur));
+        const pMix = (elapsedSec - leadInSec) / transitionDur;
         const g = computeTransitionGains(config, pMix, transitionDur);
         if (g.rateOut !== lastRate) {
           lastRate = g.rateOut;
           try { if (typeof p0.setPlaybackRate === 'function') p0.setPlaybackRate(g.rateOut); } catch {}
         }
-        if (typeof p0.setVolume === 'function') p0.setVolume(Math.round(g.outVol * 100));
-        if (typeof p1.setVolume === 'function') p1.setVolume(Math.round(g.inVol * 100));
+        if (typeof p0.setVolume === 'function') p0.setVolume(Math.round(g.outVol * level));
+        if (typeof p1.setVolume === 'function') p1.setVolume(Math.round(g.inVol * level));
       }
       // Phase 3: Lead-out (Song B playing solo at full volume)
       else if (elapsedSec < totalSec) {
         if (typeof p0.setVolume === 'function') p0.setVolume(0);
         try { p0.pauseVideo(); } catch {}
         try { if (typeof p0.setPlaybackRate === 'function') p0.setPlaybackRate(1); } catch {}
-        if (typeof p1.setVolume === 'function') p1.setVolume(100);
+        if (typeof p1.setVolume === 'function') p1.setVolume(level);
       }
       // Phase 4: Completed
       else {
@@ -1997,7 +2561,29 @@ class AudioEngine {
     cancelNativeTransitionFx();
   }
 
+  private releasePreviewDecks(): void {
+    for (const deck of this.previewDecks) {
+      deck.pause();
+      deck.removeAttribute('src');
+      deck.load();
+    }
+    this.previewDecks = [];
+    for (const url of this.previewObjectUrls) URL.revokeObjectURL(url);
+    this.previewObjectUrls = [];
+    this.previewStrips.forEach(strip => disposeDJChannelStrip(strip));
+    this.previewStrips = [];
+  }
+
   public stopTransitionAudition(): void {
+    this.auditionId++;
+    this.cancelMashup?.();
+    if (this.mashupSource) {
+      this.mashupSource.onended = null;
+      try { this.mashupSource.stop(); } catch {}
+      this.mashupSource.disconnect();
+      this.mashupSource = undefined;
+    }
+    this.releasePreviewDecks();
     const wasAuditioning = this.isAuditioning;
     this.isAuditioning = false;
     if (this.auditionInterval !== null) {
@@ -2803,6 +3389,7 @@ class AudioEngine {
 
         if (!this.audio.paused && isFinite(curSec) && curSec >= 0) {
           usePlayerStore.getState().setProgress(curSec * 1000);
+          if (this.playlistMixActive() && !this.isCrossfading && Number.isFinite(this.audio.duration)) this.checkCrossfade(curSec, this.audio.duration);
         }
 
         // Recover involuntary pauses/stalls on HTML5 streams (SoundCloud, imported, offline, DSP)
@@ -4846,9 +5433,22 @@ class AudioEngine {
       }
     }
 
+    if (this.activeMixSequence === this.playSequenceId) {
+      this.mixCooldown = 600;
+      this.mixClock = undefined;
+    }
+    if (this.mixUrl) URL.revokeObjectURL(this.mixUrl);
+    this.mixUrl = undefined;
+    this.updateRows([]);
+    this.preparedMix = undefined;
+    const preparedUrl = !this.preloadedNext?.combined && this.usePlaylistDeck(trackId) && this.preloadedNext?.track.id === trackId &&
+      this.preloadedNext.offlineUrl?.startsWith('blob:') ? this.preloadedNext.offlineUrl : null;
+    djTransitionService.clearPlaylistDecks();
     this.playSequenceId++;
     const currentSeq = this.playSequenceId;
     this.lastTrackStartTime = Date.now();
+    this.lastPreloadAttempt = 0;
+    if (this.djStandby?.forId !== trackId) this.djStandby = null;
 
     if (this.crossfadeInterval !== null) {
       clearInterval(this.crossfadeInterval);
@@ -4868,7 +5468,7 @@ class AudioEngine {
     let preservedPrecuedIdx: 0 | 1 | -1 = -1;
     if (startSeconds === 0 && cleanNew !== cleanCur) {
       const preTrk = usePlayerStore.getState().currentTrack;
-      const expectedPreUrl = this.buildStreamUrl(
+      const expectedPreUrl = preparedUrl || this.buildStreamUrl(
         preTrk?.id === trackId ? preTrk : ({ id: trackId, name: query, artists: [], duration_ms: 0, album: { id: '', name: '', images: [] } } as Track),
         query
       );
@@ -5035,8 +5635,9 @@ class AudioEngine {
       // 0b. SoundCloud tracks (`sc-<id>`): stream MP3 progressive / HLS fMP4 directly via backend
       // `-dup-N` is added by the importer to repeated songs in a playlist; it is still the same SoundCloud track
       const scDirectMatch = cleanNew.match(/^sc-(\d+)(?:-dup-\d+)?$/);
-      if (scDirectMatch && !scNativeOverrideId) {
-        const scExplicit = `sc:${scDirectMatch[1]}`;
+      const useCatalogStream = this.usePlaylistDeck(trackId);
+      if ((scDirectMatch && !scNativeOverrideId) || useCatalogStream) {
+        const scExplicit = scDirectMatch ? 'sc:' + scDirectMatch[1] : null;
         for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
         for (let i = 0; i < this.audios.length; i++) {
           if (i !== this.activeAudioIndex) this.silenceHtml5Deck(this.audios[i], true);
@@ -5049,7 +5650,7 @@ class AudioEngine {
         const { isMuted } = usePlayerStore.getState();
         this.audio.muted = isMuted;
         this.audio.volume = isMuted ? 0 : this.getEffectiveVolume();
-        const scStreamUrl = this.buildStreamUrl(
+        const scStreamUrl = preparedUrl || this.buildStreamUrl(
           curTrk?.id === trackId ? curTrk : ({ id: trackId, name: query, artists: [], duration_ms: 0, album: { id: '', name: '', images: [] } } as Track),
           query,
           scExplicit
@@ -5070,15 +5671,46 @@ class AudioEngine {
         } else {
           this.setHtml5DeckSource(this.activeAudioIndex, scStreamUrl, startSeconds);
         }
-        this.activateSoundCloudWarmSession();
+        if (scDirectMatch) this.activateSoundCloudWarmSession();
         try {
-          await this.audio.play();
+          if (useCatalogStream && curTrk && curTrk.id === trackId) {
+            const deck = this.audio;
+            const stillCurrent = () => this.playSequenceId === currentSeq && this.audio === deck &&
+              !this.isExplicitlyPaused && !this.isAuditioning && !this.isCrossfading;
+            // Keep the instant streaming path. A provider can leave play() pending
+            // forever on the first range, even when the complete file is available.
+            const play = deck.play();
+            const playing = play.then(() => true);
+            const deadline = (ms: number) => new Promise<null>(resolve => setTimeout(() => resolve(null), ms));
+            const started = await Promise.race([playing, deadline(4000)]);
+            if (!started && stillCurrent()) {
+              const data = await Promise.race([playing, readDJStream(curTrk).catch(() => null), deadline(3000)]);
+              if (!stillCurrent()) return;
+              if (data instanceof Blob) {
+                const position = this.djSeekTarget?.sequence === currentSeq ? this.djSeekTarget.seconds : startSeconds;
+                this.setHtml5DeckSource(this.activeAudioIndex, URL.createObjectURL(data), position);
+                if (!await Promise.race([deck.play().then(() => true), deadline(3000)])) {
+                  throw new Error('Buffered playlist audio did not start');
+                }
+              } else if (!data) {
+                throw new Error('Playlist audio did not load');
+              }
+            }
+            if (!stillCurrent()) return;
+          } else {
+            await this.audio.play();
+          }
         } catch (playErr: any) {
           if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) return;
+          if (useCatalogStream && (this.isExplicitlyPaused || this.isAuditioning || playErr?.name === 'AbortError' || playErr?.name === 'NotAllowedError')) {
+            this.isTransitioning = false;
+            if (!this.isAuditioning) usePlayerStore.setState({ isPlaying: false });
+            return;
+          }
           if (playErr?.name !== 'NotAllowedError' && playErr?.name !== 'AbortError') {
-            console.warn('[AudioEngine] SoundCloud HTML5 play rejected, resolving alternate:', playErr?.message);
+            console.warn('[AudioEngine] HTML5 play rejected, resolving alternate:', playErr?.message);
             if (this.playSequenceId === currentSeq) this.isTransitioning = false;
-            await this.resolveAndPlayAlternate(query, scExplicit);
+            await this.resolveAndPlayAlternate(query, scExplicit ?? undefined, useCatalogStream);
             return;
           }
         }
@@ -5250,14 +5882,17 @@ class AudioEngine {
     }
   }
 
-  private async resolveAndPlayAlternate(originalQuery: string, failedId?: string) {
+  private async resolveAndPlayAlternate(originalQuery: string, failedId?: string, djStartup = false) {
     if (failedId) {
       this.failedVideoIds.add(failedId);
     }
     const ownerSeq = this.playSequenceId;
     const ownerTrackId = this.currentTrackId;
     // If the user moved to another song while we searched an alternate, never load the old song's audio
-    const isStale = () => this.playSequenceId !== ownerSeq || this.currentTrackId !== ownerTrackId;
+    const isStale = () => this.playSequenceId !== ownerSeq || this.currentTrackId !== ownerTrackId ||
+      (djStartup && (this.isExplicitlyPaused || this.isAuditioning));
+    const resumePosition = () => djStartup && this.djSeekTarget?.sequence === ownerSeq
+      ? this.djSeekTarget.seconds : Math.max(0, (usePlayerStore.getState().progressMs || 0) / 1000);
     try {
       // Another upload of the SAME song (same title, artist and length), never a loose
       // "official video" search, which could bring a different song
@@ -5270,7 +5905,7 @@ class AudioEngine {
 
       if (videoId && this.ytPlayer && typeof this.ytPlayer.loadVideoById === 'function') {
         // Continue from where the song was (same song, so the same second)
-        const pos = Math.max(0, (usePlayerStore.getState().progressMs || 0) / 1000);
+        const pos = resumePosition();
         for (const a of this.audios) this.silenceHtml5Deck(a, true);
         if (this.secondaryYtPlayer) this.silenceYtDeck(this.secondaryYtPlayer, true);
         this.isSeeking = false;
@@ -5288,7 +5923,7 @@ class AudioEngine {
         if (typeof this.ytPlayer.setVolume === 'function') {
           this.ytPlayer.setVolume(isMuted ? 0 : Math.round(this.getEffectiveVolume() * 100));
         }
-        this.ytPlayer.loadVideoById({ videoId, startSeconds: pos > 3 ? pos : 0 });
+        this.ytPlayer.loadVideoById({ videoId, startSeconds: djStartup || pos > 3 ? pos : 0 });
         this.ytPlayer.playVideo();
         this.consecutiveFailedTracks = 0;
         this.startBackgroundCarrier();
@@ -5319,7 +5954,7 @@ class AudioEngine {
         const { isMuted } = usePlayerStore.getState();
         this.audio.muted = isMuted;
         this.audio.volume = isMuted ? 0 : this.getEffectiveVolume();
-        this.setHtml5DeckSource(this.activeAudioIndex, altUrl, 0);
+        this.setHtml5DeckSource(this.activeAudioIndex, altUrl, djStartup ? resumePosition() : 0);
         await this.audio.play();
         if (isStale()) {
           this.silenceHtml5Deck(this.audio, true);
@@ -5483,6 +6118,7 @@ class AudioEngine {
     this.isTransitioning = false;
     this.isCrossfading = false;
     this.preloadedNext = null;
+    djTransitionService.clearPlaylistDecks();
     this.currentTrackId = null;
     this.currentTrackQuery = null;
     this.currentVideoId = null;
@@ -5653,6 +6289,7 @@ class AudioEngine {
   public seek(seconds: number) {
     if (!isFinite(seconds)) return;
     seconds = Math.max(0, seconds);
+    if (this.playlistMixActive()) this.djSeekTarget = { sequence: this.playSequenceId, seconds };
     this.isSeeking = true;
     this.lastSeekTime = Date.now();
     this.lastObservedSec = seconds;
@@ -6193,7 +6830,7 @@ class AudioEngine {
   }
 
   public async preloadTrack(trackId: string, query: string) {
-    if (!query || VIDEO_ID_CACHE.has(query)) return;
+    if (this.usePlaylistDeck(trackId) || !query || VIDEO_ID_CACHE.has(query)) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
       const resolveUrl = `${API_BASE}/api/audio/resolve?q=${encodeURIComponent(query)}&trackId=${encodeURIComponent(trackId)}`;

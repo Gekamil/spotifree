@@ -90,7 +90,7 @@ describe('Measured data overrides estimates', () => {
     assert.equal(before.source, 'estimated');
     F.setTrackAnalysis('measure_1', { tempo: 122.6, tempoSource: 'analysis', key: 9, mode: 0, keySource: 'analysis', analyzedAt: 1 });
     const after = F.resolveClientSideRealFeature('measure_1', 'Some Unknown Song', 'Unknown Artist');
-    assert.equal(after.tempo, 123);
+    assert.equal(after.tempo, 122.6);
     assert.equal(after.camelot, '8A');
     assert.equal(after.source, 'analysis');
   });
@@ -343,6 +343,103 @@ describe('Unified transition renderer (live mix == preview)', () => {
   });
 });
 
+describe('Playlist Automix', () => {
+  it('prepares one incoming track at halfway, two for a fusion, including seeks', () => {
+    assert.equal(P.playlistPreloadDepth(89.9, 180, false), 0);
+    assert.equal(P.playlistPreloadDepth(90, 180, false), 1);
+    assert.equal(P.playlistPreloadDepth(90, 180, true), 2);
+    assert.equal(P.playlistPreloadDepth(170, 180, true), 2);
+    assert.equal(P.playlistPreloadDepth(10, 40, false), 1);
+    assert.equal(P.playlistPreloadDepth(0, 40, true), 0);
+    assert.equal(P.playlistPreloadDepth(1, Infinity, true), 0);
+    assert.equal(P.playlistPreloadDepth(NaN, 180, true), 0);
+  });
+  it('keeps the matched grid through background updates but drops it for another recording', () => {
+    const a = { id: 'grid-a', name: 'A', artists: [], duration_ms: 32000 };
+    const b = { id: 'grid-b', name: 'B', artists: [], duration_ms: 32000 };
+    const edge = { startSec: 0, bands: Array(768).fill(46), bpm: 120, downbeatSec: 0 };
+    const base = { tempo: 120, tempoSource: 'analysis', tempoConfidence: 1, recording: 'lookup', analyzedAt: 1 };
+    F.setTrackAnalysis(a.id, { ...base, tail: edge, musicEndSec: 32 });
+    F.setTrackAnalysis(b.id, { ...base, head: edge });
+    const first = P.getSessionPlan(a, b);
+    assert.equal(first.syncRate, 1);
+    F.setTrackAnalysis(b.id, { ...base, analyzedAt: 2, head: edge, tempo: 120.1 });
+    assert.equal(P.getSessionPlan(a, b), first);
+    F.setTrackAnalysis(b.id, { ...base, recording: 'different', analyzedAt: 3, tempo: 90, head: { ...edge, bpm: 90 } });
+    assert.equal(P.getSessionPlan(a, b).syncRate, undefined);
+  });
+
+  it('avoids simultaneous pitched leads and reserves long phrases for compatible keys', () => {
+    const edge = { startSec: 0, bands: Array(768).fill(46), bpm: 120, downbeatSec: 0, voiced: Array(256).fill(85) };
+    const a = { id: 'out', tempo: 120, tempoReliable: true, analysis: { musicEndSec: 32, tail: edge } };
+    const b = { id: 'in', tempo: 120, tempoReliable: true, analysis: { head: edge } };
+    assert.equal(P.planPlaylistPair(a, b, 27).syncRate, undefined);
+    b.analysis.head = { ...edge, voiced: Array(256).fill(0) };
+    const mix = P.planPlaylistPair(a, b, 27);
+    assert.equal(mix.syncRate, 1);
+    assert.equal(mix.compases, 2);
+    b.analysis.tempoSource = 'analysis';
+    assert.equal(P.planPlaylistPair(a, b, 27).syncRate, undefined);
+  });
+
+  it('only registers playlist playback contexts, leaving unrelated contexts alone', () => {
+    P.registerDJPlaylist('playlist-a');
+    assert.equal(P.isDJPlaylist('playlist-a'), true);
+    for (const id of [null, undefined, '', 'search', 'playlist-b']) assert.equal(P.isDJPlaylist(id), false);
+  });
+
+  it('keeps the kick at 122 BPM when the hats suggest a 3:2 pulse', () => {
+    const sr = 22050;
+    const pcm = Float32Array.from({ length: 36 * sr }, (_, i) => {
+      const t = i / sr;
+      const beat = t * 122 / 60;
+      const f = beat % 1;
+      const b = Math.floor(beat);
+      const note = [329.63, 392, 523.25, 261.63][b % 4];
+      return Math.sin(2 * Math.PI * 62 * t) * Math.exp(-12 * f) * (b % 4 === 0 ? 0.52 : 0.32)
+        + Math.sin(2 * Math.PI * note * t) * Math.exp(-3 * f) * 0.14
+        + Math.sin(2 * Math.PI * 3700 * t) * Math.exp(-22 * (beat * 2 % 1)) * 0.07;
+    });
+    const data = A.analyzeAudio([pcm], sr);
+    for (const bpm of [data.tempo, data.head.bpm, data.tail.bpm]) assert.ok(Math.abs(bpm - 122) < 0.3);
+  });
+
+  it('uses the measured edges, rejects previews and respects the editable crossover', () => {
+    const edge = { startSec: 0, bands: Array(768).fill(46), bpm: 120, downbeatSec: 0 };
+    const a = { id: 'a', tempo: 120, tempoReliable: true, analysis: { musicEndSec: 32, tail: edge } };
+    const b = { id: 'b', tempo: 122, tempoReliable: true, analysis: { head: { ...edge, bpm: 122 } } };
+    const mix = P.planPlaylistPair(a, b, 27);
+    assert.equal(mix.syncRate, 120 / 122);
+    for (const seed of [1, 4, 17, 72, 1000]) {
+      assert.deepEqual(P.planPlaylistPair(a, b, seed), mix);
+    }
+    const invalid = { ...edge, bands: Array(768).fill(NaN) };
+    const broken = { ...b, analysis: { head: invalid } };
+    assert.equal(P.planPlaylistPair(a, broken, 27).syncRate, undefined);
+    assert.equal(mix.fusionRejected, undefined);
+    assert.equal(P.planPlaylistPair(a, broken, 27).fusionRejected, 'unsafe-overlap');
+    assert.equal(P.planPlaylistPair(a, { ...b, analysis: {} }, 27).fusionRejected, 'missing-intro');
+    assert.equal(P.planPlaylistPair(a, { ...b, analysis: { ...b.analysis, audioSource: 'preview' } }, 27).fusionRejected, 'preview');
+    assert.equal(mix.mixStartSec + mix.compases * 2, 32);
+    assert.deepEqual(P.transitionFXLayers(mix, 8), []);
+    for (const swapPoint of [0.2, 0.5, 0.8]) {
+      const g = P.computeTransitionGains({ ...mix, swapPoint }, swapPoint, 8);
+      assert.ok(Math.abs(g.inVol - Math.SQRT1_2) < 1e-6);
+      assert.ok(Math.abs(g.inVol - g.outVol) < 1e-6);
+    }
+    const doubleTime = { ...a, analysis: { ...a.analysis, tail: { ...edge, bpm: 160 } }, tempo: 80 };
+    const halfTime = { ...b, tempo: 80, analysis: { head: { ...edge, bpm: 80 } } };
+    assert.equal(P.planPlaylistPair(doubleTime, halfTime, 27).syncRate, 1);
+    assert.equal(P.planPlaylistPair({ ...doubleTime, tempo: 160 }, halfTime, 27).syncRate, 1);
+    assert.equal(P.planPlaylistPair(a, halfTime, 27).syncRate, undefined);
+    assert.equal(P.planPlaylistPair({ ...a, analysis: {} }, b, 27).syncRate, undefined);
+    assert.equal(P.planPlaylistPair(a, b, 27, 1).syncRate, undefined);
+    b.analysis.audioSource = 'preview';
+    assert.equal(P.planPlaylistPair(a, b, 27).preset, 'fundido');
+    assert.equal(P.planPlaylistPair(a, { ...b, tempoReliable: false }, 27).compases, 1);
+  });
+});
+
 describe('DJ set ordering', () => {
   const tracks = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, name: `Song ${i}`, artists: [{ name: 'X' }], duration_ms: 200000 }));
   const infoOf = (t) => {
@@ -370,4 +467,136 @@ describe('DJ set ordering', () => {
     for (let s = 1; s <= 40; s++) strategies.add(P.buildDJSetOrder(tracks, s, infoOf).strategy);
     assert.ok(strategies.size >= 3, [...strategies].join(','));
   });
+});
+
+describe('Playlist recording identity', () => {
+  it('rejects a different stream or an unresolved search for the same track', () => {
+    const src = '/api/audio/stream?trackId=same&videoId=recording-A';
+    assert.equal(F.matchesPlaylistRecording('stream:recording-A', src), true);
+    assert.equal(F.matchesPlaylistRecording('stream:recording-B', src), false);
+    assert.equal(F.matchesPlaylistRecording('stream:same', '/api/audio/stream?trackId=same'), false);
+    assert.equal(F.matchesPlaylistRecording('stream:recording-A', '/api/audio/chunk?videoId=recording-A'), false);
+  });
+  it('distinguishes downloaded blobs and local tracks', () => {
+    assert.equal(F.matchesPlaylistRecording('blob:a', 'blob:a'), true);
+    assert.equal(F.matchesPlaylistRecording('blob:a', 'blob:b'), false);
+    assert.equal(F.matchesPlaylistRecording('local:A', 'blob:b', 'local:A'), true);
+    assert.equal(F.matchesPlaylistRecording('local:B', 'blob:b', 'local:A'), false);
+  });
+  it('requires the ending when upgrading an intro analysis', () => {
+    const intro = { recording: 'stream:A', tempoSource: 'analysis', head: { voiced: [0] } };
+    assert.equal(F.reusableAnalysis(intro, 'stream:A'), true);
+    assert.equal(F.reusableAnalysis(intro, 'stream:A', true), false);
+    const full = { ...intro, tail: { voiced: [0] }, audioSource: 'full' };
+    assert.equal(F.reusableAnalysis(full, 'stream:A', true), true);
+    assert.equal(F.reusableAnalysis(full, 'stream:B', true), false);
+    assert.equal(F.reusableAnalysis({ ...full, audioSource: 'preview' }, 'stream:A', true), false);
+  });
+});
+
+describe('Playlist phrase selection', () => {
+  function pair(note, drift = 0) {
+    const edge = (pitch, offset) => ({
+      startSec: 0, bpm: 120, downbeatSec: 0, bands: Array(768).fill(46), voiced: Array(256).fill(0),
+      beats: { notes: Array(64).fill(pitch), driftMs: Array(64).fill(offset), accents: Array(64).fill(95) }
+    });
+    const common = { tempo: 120, tempoReliable: true, camelot: '8A', keyReliable: true };
+    return [
+      { ...common, id: 'a', analysis: { musicEndSec: 32, tail: edge(1, 0) } },
+      { ...common, id: 'b', analysis: { head: edge(note, drift) } }
+    ];
+  }
+  it('measures aligned beats only on detailed analysis', () => {
+    const signal = synth({ bpm: 120, chord: [57, 60, 64], sec: 35 });
+    const r = A.analyzeAudio([signal], 44100, true);
+    for (const edge of [r.head, r.tail]) {
+      assert.ok(edge.beats.notes.length > 50);
+      assert.ok(edge.beats.notes.some(mask => mask > 0));
+      assert.equal(edge.beats.notes.length, edge.beats.driftMs.length);
+      assert.ok(edge.beats.driftMs.every(Number.isFinite));
+    }
+    assert.equal(A.analyzeAudio([signal], 44100).head.beats, undefined);
+  });
+  it('rejects repeated semitone clashes and persistent offset despite matching global BPM and key', () => {
+    assert.equal(P.planPlaylistPair(...pair(1), 2).syncRate, 1);
+    assert.equal(P.planPlaylistPair(...pair(2), 2).fusionRejected, 'phrase-conflict');
+    assert.equal(P.planPlaylistPair(...pair(1, 90), 2).fusionRejected, 'phrase-conflict');
+    assert.equal(P.planPlaylistPair(...pair(2048), 2).syncRate, undefined);
+  });
+  it('can enter after four instrumental bars but protects a sustained lead', () => {
+    const [a, b] = pair(1);
+    b.analysis.head.beats.notes.fill(2, 0, 16);
+    b.analysis.head.beats.notes.fill(2, 16, 20);
+    const mix = P.planPlaylistPair(a, b, 5);
+    assert.equal(mix.mixInSec, 8);
+    assert.equal(P.planPlaylistPair(a, { ...b, keyReliable: false }, 5).syncRate, undefined);
+    b.analysis.head.voiced.fill(90, 0, 6);
+    assert.equal(P.planPlaylistPair(a, b, 5).syncRate, undefined);
+    b.analysis.head.downbeatSec = 1.28;
+    assert.equal(P.planPlaylistPair(a, b, 5).fusionRejected, 'phrase-conflict');
+  });
+  it('keeps the pickup and aligns the following downbeat', () => {
+    const [a, b] = pair(1);
+    b.analysis.head.downbeatSec = 1.28;
+    b.analysis.head.voiced.fill(90, 0, 7);
+    b.analysis.introEndSec = 1;
+    a.analysis.outroStartSec = 29;
+    const plan = P.planPlaylistPair(a, b, 5);
+    assert.equal(plan.mixInSec, 0);
+    assert.equal(plan.syncRate, 1);
+    assert.ok(Math.abs(plan.mixStartSec + 1.28 + plan.compases * 2 - 32) < 1e-6);
+    const swapSec = plan.swapPoint * plan.compases * 2;
+    assert.ok(Math.abs((swapSec - 1.28) / 2 - Math.round((swapSec - 1.28) / 2)) < 1e-6);
+    assert.ok(Math.abs(Math.sin(Math.PI * (plan.mixStartSec + swapSec) / 2)) < 1e-6);
+  });
+  it('requires local evidence before accepting a 4:3 tempo reference', () => {
+    const full = new Float32Array(3200);
+    const low = new Float32Array(3200);
+    const env = { full, low, fps: 96, latencySec: 0 };
+    for (let i = 0; i < full.length; i += 48) full[i] = 1;
+    assert.equal(A.detectTempo(env, 90).tempo, 120);
+    for (let i = 0; i < low.length; i += 64) {
+      low[i] = 1;
+      full[i] += 0.6;
+    }
+    assert.equal(A.detectTempo(env).tempo, 120);
+    assert.equal(A.detectTempo(env, 90).tempo, 90);
+  });
+});
+
+describe('Instrumental alignment', () => {
+  const sr = 8000;
+  let seed = 12;
+  const noise = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296 - 0.5);
+  const base = Float32Array.from({ length: sr * 8 }, noise);
+  const original = base.map((v, i) => v + 0.12 * Math.sin(i * 0.15));
+  it('recovers the signed offset despite a separate melodic layer', () => {
+    const delayed = new Float32Array(base.length + 640);
+    delayed.set(base, 640);
+    assert.equal(A.alignInstrumental(original, delayed, sr, 0, 6), 0.08);
+    assert.equal(A.alignInstrumental(delayed, original, sr, 1, 6), -0.08);
+  });
+  it('rejects silence, unrelated recordings, repeating loops and changing delay', () => {
+    const loop = base.map((_, i) => base[i % 800]);
+    const shifted = base.slice();
+    shifted.set(base.subarray(4 * sr, 7 * sr), 4 * sr + 100);
+    for (const other of [new Float32Array(base.length), base.map(noise), shifted]) {
+      assert.equal(A.alignInstrumental(original, other, sr, 0, 6), null);
+    }
+    assert.equal(A.alignInstrumental(loop, loop, sr, 0, 6), null);
+  });
+});
+
+it('short mashups require compatible measured edges and leave the default plan intact', () => {
+  const edge = { startSec:0, bands:Array(768).fill(60), bpm:120, downbeatSec:0, voiced:Array(256).fill(0) };
+  const shared = {tempo:120, tempoReliable:true, keyReliable:true, camelot:'9A'};
+  const a = {...shared,id:'a',analysis:{musicEndSec:32,tail:edge,downbeatOffsetSec:0}};
+  const b = {...shared,id:'b',analysis:{head:edge,downbeatOffsetSec:0}};
+  const normal = P.planPlaylistPair(a,b,1);
+  const plan = P.planShortMashup(a,b);
+  assert.ok(plan && plan.compases >= 4 && plan.syncRate === 1);
+  assert.match(plan.reason,/Mashup corto/);
+  assert.equal(P.planShortMashup(a,{...b,keyReliable:false}),null);
+  assert.equal(P.planShortMashup(a,{...b,analysis:{}}),null);
+  assert.deepEqual(P.planPlaylistPair(a,b,1),normal);
 });

@@ -11,7 +11,20 @@
  *  - Structure: RMS profile → first audible sample, end of intro, start of outro, energy.
  */
 
+// Quantised RMS in three frequency bands every 125 ms, limited to the song edges.
+export interface MixEdge {
+  // One entry per local beat from downbeatSec. Zero masks denote uncertain harmony.
+  beats?: { notes: number[]; accents: number[]; driftMs: number[] };
+  startSec: number;
+  bands: number[];
+  voiced?: number[];
+  downbeatSec?: number;
+  bpm?: number;
+}
+
 export interface AudioAnalysisResult {
+  head: MixEdge;
+  tail: MixEdge;
   tempo: number; // BPM (60-200)
   tempoConfidence: number; // 0-1
   beatOffsetSec: number; // time of the first beat
@@ -116,6 +129,51 @@ export function toAnalysisSignal(channels: Float32Array[], sampleRate: number): 
   return { signal: out, sr: sampleRate / factor };
 }
 
+// Compare the backing track at three points. A repeated drum loop can
+// correlate very well at several delays, so require a unique match.
+export function alignInstrumental(original: Float32Array, backing: Float32Array, sr: number, start: number, duration: number) {
+  if (!Number.isFinite(sr) || sr < 4000 || !Number.isFinite(start) || start < 0 ||
+      !Number.isFinite(duration) || duration < 3 || start + duration > original.length / sr) return null;
+  const radius = Math.round(sr * 0.35);
+  const windowSize = Math.round(sr * 0.6);
+  const offsets: number[] = [];
+  const stride = Math.max(1, Math.floor(sr / 2000));
+  for (const fraction of [0.2, 0.5, 0.8]) {
+    const from = Math.round(sr * (start + fraction * duration)) - Math.floor(windowSize / 2);
+    if (from < 0 || from + windowSize > original.length) return null;
+    let energy = 0;
+    for (let i = from; i < from + windowSize; i += stride) energy += original[i] ** 2;
+    if (!(energy > 0.001)) return null;
+    const scores = new Float32Array(2 * radius + 1);
+    let best = 0;
+    let offset = 0;
+    for (let lag = -radius; lag <= radius; lag++) {
+      if (from + lag < 0 || from + windowSize + lag > backing.length) continue;
+      let dot = 0, power = 0;
+      for (let i = from; i < from + windowSize; i += stride) {
+        const sample = backing[i + lag];
+        dot += sample * original[i];
+        power += sample * sample;
+      }
+      const score = dot / Math.sqrt(energy * power + 1e-12);
+      scores[lag + radius] = score;
+      if (score > best) {
+        best = score;
+        offset = lag;
+      }
+    }
+    if (best < 0.65) return null;
+    for (let lag = -radius; lag <= radius; lag++) {
+      if (Math.abs(lag - offset) > sr * 0.02 && scores[lag + radius] > best - 0.08) return null;
+    }
+    offsets.push(offset);
+  }
+  if (Math.max(...offsets) - Math.min(...offsets) > sr * 0.003) return null;
+  const shift = median(offsets) / sr;
+  if (start + shift < 0 || start + duration + shift > backing.length / sr) return null;
+  return shift;
+}
+
 function median(values: number[]): number {
   if (values.length === 0) return 0;
   const s = [...values].sort((a, b) => a - b);
@@ -190,7 +248,7 @@ export function onsetEnvelope(signal: Float32Array, sr: number, maxSec = 150): O
 // ---------------------------------------------------------------------------
 // Tempo + beat phase + downbeat
 // ---------------------------------------------------------------------------
-export function detectTempo(env: OnsetEnvelope): { tempo: number; confidence: number; beatOffsetSec: number; downbeatOffsetSec: number } {
+export function detectTempo(env: OnsetEnvelope, referenceBpm?: number): { tempo: number; confidence: number; beatOffsetSec: number; downbeatOffsetSec: number } {
   const { full, low, fps } = env;
   const n = full.length;
   const fallback = { tempo: 120, confidence: 0, beatOffsetSec: 0, downbeatOffsetSec: 0 };
@@ -234,14 +292,24 @@ export function detectTempo(env: OnsetEnvelope): { tempo: number; confidence: nu
   }
   // Metrical check (resolves 3:2 / 2:1 confusions, e.g. dancehall 3-3-2 or half-time):
   // the true beat makes the onset pattern repeat at 1, 2 and 4 beats (one bar).
-  const acAt = (lagF: number) => {
-    const lag = Math.round(lagF);
-    if (lag <= 0 || lag >= n - 1) return 0;
-    let s = 0;
-    for (let i = 0; i + lag < n; i++) s += full[i] * full[i + lag] + 2 * low[i] * low[i + lag];
-    return s / (n - lag);
+  // Normalise the bands separately: high hats have hundreds of FFT bins and can
+  // otherwise drown the kick and select 2/3 of the true tempo with high confidence.
+  const power = (x: Float32Array) => x.reduce((sum, v) => sum + v * v, 0) || 1;
+  const fullPower = power(full);
+  const lowPower = power(low);
+  const acAt = (lag: number) => {
+    let broadband = 0, bass = 0;
+    for (let i = 0; i + lag < n; i++) {
+      broadband += full[i] * full[i + lag];
+      bass += low[i] * low[i + lag];
+    }
+    return (broadband / fullPower + bass / lowPower) * n / (n - lag);
   };
-  const metrical = (lagF: number) => acAt(lagF) + acAt(lagF * 2) + 1.5 * acAt(lagF * 4);
+  const metricAt = (lag: number) => {
+    const center = Math.round(lag);
+    return Math.max(acAt(center), acAt(center - 1) * 0.92, acAt(center + 1) * 0.92);
+  };
+  const metrical = (lag: number) => metricAt(lag) + 0.7 * metricAt(lag * 2) + 0.7 * metricAt(lag * 4);
   let bestLag = refined;
   let bestMetric = -Infinity;
   for (const ratio of [1, 2 / 3, 3 / 2, 0.5, 2]) {
@@ -255,13 +323,29 @@ export function detectTempo(env: OnsetEnvelope): { tempo: number; confidence: nu
       bestLag = lag;
     }
   }
+  // Only reconsider a 4:3 subdivision if the local onsets independently
+  // support the global pulse. Refit phase and downbeat on the selected grid.
+  if (referenceBpm && referenceBpm >= 70 && referenceBpm <= 180) {
+    const referenceLag = 60 * fps / referenceBpm;
+    const rawBpm = 60 * fps / bestLag;
+    const pulseLag = rawBpm < 70 ? bestLag / 2 : rawBpm > 180 ? bestLag * 2 : bestLag;
+    const ratio = referenceLag / pulseLag;
+    if (Math.abs(ratio - 4 / 3) < 0.02 || Math.abs(ratio - 0.75) < 0.015) {
+      const evidence = metrical(referenceLag);
+      if (evidence >= 1.4 && evidence >= metrical(pulseLag) * 0.9 &&
+          metricAt(referenceLag) >= 0.45 && metricAt(referenceLag * 4) >= 0.45) {
+        bestLag = referenceLag;
+        bestMetric = evidence;
+      }
+    }
+  }
   let tempo = (60 * fps) / bestLag;
   // Keep in the musically common 70-180 range by octave folding
   while (tempo < 70) tempo *= 2;
   while (tempo > 180) tempo /= 2;
 
   const mean = count > 0 ? sum / count : 0;
-  const confidence = mean > 0 ? Math.max(0, Math.min(1, (ac[best] / mean - 1) / 3)) : 0;
+  const confidence = mean > 0 ? Math.max(0, Math.min(1, (ac[best] / mean - 1) / 3, bestMetric / 3.5)) : 0;
 
   // Beat grid: joint fine search of tempo (±2%) and phase with a comb filter. A tiny tempo
   // error accumulates over a minute of music, so tempo and phase must be fitted together.
@@ -482,14 +566,107 @@ export function structureProfile(signal: Float32Array, sr: number, onsetFull?: F
   };
 }
 
+function measureBeats(samples: Float32Array, sr: number, env: OnsetEnvelope, first: number, bpm: number) {
+  const notes: number[] = [];
+  const accents: number[] = [];
+  const driftMs: number[] = [];
+  const period = 60 / bpm;
+  const radius = Math.round(Math.min(0.1, period / 4) * env.fps);
+  const baseline = median(Array.from(env.full).filter(value => value > 0));
+  for (let t = first; t + period <= samples.length / sr; t += period) {
+    const center = Math.round((t - env.latencySec) * env.fps);
+    let peak = 0;
+    let offset = 0;
+    for (let i = Math.max(0, center - radius); i <= Math.min(env.full.length - 1, center + radius); i++) {
+      if (env.full[i] > peak) {
+        peak = env.full[i];
+        offset = i / env.fps + env.latencySec - t;
+      }
+    }
+    accents.push(Math.round(100 * peak / (peak + baseline + 1e-8)));
+    driftMs.push(Math.round(offset * 1000));
+    // Centre a full FFT window even on fast beats. Keep prominent pitches only.
+    const start = Math.max(0, Math.min(samples.length - 4096, Math.round((t + period / 2) * sr) - 2048));
+    const chroma = chromagram(samples.subarray(start, start + 4096), sr);
+    const max = Math.max(...chroma);
+    let mask = 0;
+    if (max >= 0.14) {
+      for (let pitch = 0; pitch < 12; pitch++) {
+        if (chroma[pitch] >= max * 0.55) mask |= 1 << pitch;
+      }
+    }
+    notes.push(mask);
+  }
+  return { notes, accents, driftMs };
+}
+
+function measureEdge(signal: Float32Array, sr: number, tail: boolean, detailed: boolean, referenceBpm?: number): MixEdge {
+  const offset = tail ? Math.max(0, signal.length - Math.round(sr * 32)) : 0;
+  const samples = signal.subarray(offset, offset + Math.round(sr * 32));
+  const edge: MixEdge = { startSec: offset / sr, bands: [] };
+  const voiced: number[] = [];
+  edge.voiced = voiced;
+  const lowAlpha = 1 - Math.exp(-2 * Math.PI * 160 / sr);
+  const midAlpha = 1 - Math.exp(-2 * Math.PI * 2200 / sr);
+  let low = 0;
+  const speech = new Float32Array(samples.length);
+  let mid = 0;
+  for (let frame = 0; frame * sr / 8 < samples.length; frame++) {
+    const start = Math.round(frame * sr / 8);
+    const end = Math.min(samples.length, Math.round((frame + 1) * sr / 8));
+    if (end <= start) break;
+    let bass = 0, body = 0, treble = 0;
+    for (let i = start; i < end; i++) {
+      low += lowAlpha * (samples[i] - low);
+      mid += midAlpha * (samples[i] - mid);
+      bass += low * low;
+      speech[i] = mid - low;
+      body += (mid - low) ** 2;
+      treble += (samples[i] - mid) ** 2;
+    }
+    // Normalised periodicity in the vocal register. Pitched instruments
+    // can also trigger it, so treat this as overlap risk, not a vocal stem.
+    let periodicity = 0;
+    if (body > (end - start) * 0.0007 && body > bass * 0.32 && body > treble) {
+      const centre = Math.floor((start + end) / 2);
+      const windowSize = Math.floor(sr * 0.04);
+      for (let lag = Math.floor(sr / 410); lag <= sr / 95; lag += 2) {
+        let dot = 0, power = 0;
+        for (let i = centre; i < Math.min(end, centre + windowSize); i += 4) {
+          const x = speech[i], y = speech[i - lag];
+          dot += x * y;
+          power += x * x + y * y;
+        }
+        periodicity = Math.max(periodicity, 2 * dot / (power + 1e-9));
+      }
+    }
+    voiced.push(Math.round(100 * periodicity));
+    for (const power of [bass, body, treble]) {
+      edge.bands.push(Math.min(255, Math.round(600 * Math.sqrt(power / (end - start)))));
+    }
+  }
+  // Fit each edge locally. Extrapolating a grid from the first minute can drift by several beats.
+  const env = onsetEnvelope(samples, sr);
+  const beat = detectTempo(env, referenceBpm);
+  if (beat.confidence >= 0.35) {
+    edge.bpm = beat.tempo;
+    edge.downbeatSec = edge.startSec + beat.downbeatOffsetSec;
+    if (detailed && beat.tempo > 0) edge.beats = measureBeats(samples, sr, env, beat.downbeatOffsetSec, beat.tempo);
+  }
+  return edge;
+}
+
 /** Full analysis from decoded PCM channels. */
-export function analyzeAudio(channels: Float32Array[], sampleRate: number): AudioAnalysisResult {
+export function analyzeAudio(channels: Float32Array[], sampleRate: number, detailed = false): AudioAnalysisResult {
   const { signal, sr } = toAnalysisSignal(channels, sampleRate);
   const env = onsetEnvelope(signal, sr);
   const t = detectTempo(env);
   const k = detectKey(chromagram(signal, sr));
   const s = structureProfile(signal, sr, env.full, env.fps);
+  const referenceBpm = detailed && t.confidence >= 0.5 ? t.tempo : undefined;
   return {
+    head: measureEdge(signal, sr, false, detailed, referenceBpm),
+    tail: measureEdge(signal, sr, true, detailed, referenceBpm),
     tempo: t.tempo,
     tempoConfidence: Math.round(t.confidence * 100) / 100,
     beatOffsetSec: Math.round(t.beatOffsetSec * 1000) / 1000,
