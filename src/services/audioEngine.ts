@@ -2239,7 +2239,7 @@ class AudioEngine {
     const valid = () => !this.isAuditioning && !this.isCrossfading && this.mixPair()?.key === key;
     this.renderingPair = true;
     let reachedWorker = false;
-    void this.renderMashup(a,b,valid,()=>{ reachedWorker = true; }).then(output => {
+    void this.renderMashup(a,b,valid,()=>{ reachedWorker = true; }).catch(() => undefined).then(output => {
       if (!valid()) return;
       if (!output) {
         const state = usePlayerStore.getState();
@@ -2273,12 +2273,27 @@ class AudioEngine {
       const local = queued?.track.id === track.id && !queued.combined && queued.offlineUrl?.startsWith('blob:')
         ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track);
       if (!valid()) return null;
-      const file = local ? await fetch(local).then(r => r.blob())
-        : isLocalTrackId(track.id) || getSourceOverride(track.id) ? null : await this.readPlaylistRecording(track);
-      if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
-      const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
-      if (!valid() || decoded.duration > 600 ||
-          (track.duration_ms > 0 && Math.abs(decoded.duration - track.duration_ms / 1000) > 1.5)) return null;
+      const decode = async (file: Blob | null) => {
+        if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
+        const audio = await decoder.decodeAudioData(await file.arrayBuffer());
+        if (!valid() || audio.duration > 600 ||
+            (track.duration_ms > 0 && Math.abs(audio.duration - track.duration_ms / 1000) > 1.5)) return null;
+        return audio;
+      };
+      const pinned = isLocalTrackId(track.id) || !!getSourceOverride(track.id);
+      if (pinned && !local) return null;
+      const selected = local ? undefined : await this.playlistRecording(track);
+      if (!valid()) return null;
+      const file = local ? fetch(local).then(r => r.blob()) : readDJStream(track, selected);
+      let decoded = await file.then(decode).catch(() => null);
+      // A stale recording may decode successfully but be a different cut.
+      if (!decoded && valid() && !local && navigator.onLine !== false) {
+        const candidates = await this.fetchSourceCandidates(track);
+        const other = candidates.find(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
+          c.durationSec > 0 && Math.abs(c.durationSec - track.duration_ms / 1000) <= 1.5);
+        if (other && valid()) decoded = await decode(await readDJStream(track,other.videoId));
+      }
+      if (!decoded || !valid()) return null;
       const mono = decoded.getChannelData(0).slice();
       if (decoded.numberOfChannels > 1) {
         const right = decoded.getChannelData(1);
