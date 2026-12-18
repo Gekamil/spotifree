@@ -1,4 +1,4 @@
-import { matchesMashupDuration } from '../utils/mashupDuration';
+import { matchesMashupDuration, rankMashupSources } from '../utils/mashupDuration';
 import { mashupsEnabled, mashupWav } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
@@ -16,7 +16,7 @@ import { FOLDER_DOWNLOADS_ID, FOLDER_DEVICE_ID } from '../utils/downloadFolders'
 import { djTransitionService, type DJTransitionConfig } from './djTransitionService';
 import { getTrackAnalysis, snapToBarGrid, matchesPlaylistRecording, playlistSourceVideo } from '../utils/audioFeatures';
 import { EQ_CHANGED_EVENT, effectiveEqGains } from '../utils/eqSettings';
-import { analyzeTrackAudio, readDJStream, inspectBufferedBacking } from './trackAnalysisService';
+import { analyzeTrackAudio, forgetDJStream, readDJStream, inspectBufferedBacking } from './trackAnalysisService';
 import { showGlobalToast } from '../utils/globalToast';
 import { cancelNativeTransitionFx, nativeTransitionFx } from './nativeAudioFx';
 import { sleepTimerHoldsTransition } from './sleepTimer';
@@ -2296,16 +2296,31 @@ class AudioEngine {
       };
       const pinned = isLocalTrackId(track.id) || !!getSourceOverride(track.id);
       if (pinned && !local) { fail(side+'La fuente seleccionada no permite leer el audio.'); return null; }
-      const selected = local ? undefined : await this.playlistRecording(track);
-      if (!valid()) return null;
-      const file = local ? fetch(local).then(r => r.blob()) : readDJStream(track, selected);
-      let decoded = await file.then(decode).catch(() => null);
-      // A stale recording may decode successfully but be a different cut.
-      if (!decoded && valid() && (!local || local === queued?.offlineUrl) && !pinned && navigator.onLine !== false && !this.isDownloadedContextActive()) {
-        const candidates = await this.fetchSourceCandidates(track);
-        const other = candidates.find(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
-          track.duration_ms > 0 && matchesMashupDuration(c.durationSec, track.duration_ms));
-        if (other && valid()) decoded = await readDJStream(track,other.videoId).then(decode).catch(()=>null);
+      const canSearch = () => valid() && !pinned && navigator.onLine !== false &&
+        !this.isDownloadedContextActive() && (!local || local === queued?.offlineUrl);
+      let decoded = local ? await fetch(local).then(r => r.blob()).then(decode).catch(() => null) : null;
+      if (!decoded && canSearch()) {
+        const selected = await this.playlistRecording(track);
+        const attempt = async (id?: string) => {
+          if (!canSearch()) return null;
+          const file = await readDJStream(track, id).catch(() => null);
+          if (!file || !valid()) return null;
+          const audio = await decode(file).catch(() => null);
+          if (!audio && valid()) forgetDJStream(track, id);
+          return audio;
+        };
+        decoded = await attempt(selected);
+        // The server can substitute a different recording for an unavailable ID.
+        // Restart at byte zero without a pinned ID, never splice streams together.
+        if (!decoded && selected && canSearch()) {
+          this.djSources.delete(track.id);
+          decoded = await attempt();
+        }
+        if (!decoded && canSearch()) {
+          const candidates = await this.fetchSourceCandidates(track);
+          const other = rankMashupSources(candidates, track.duration_ms, selected)[0];
+          if (other) decoded = await attempt(other.videoId);
+        }
       }
       if (!decoded || !valid()) { fail(side+problem); return null; }
       const mono = decoded.getChannelData(0).slice();

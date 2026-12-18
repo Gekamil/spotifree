@@ -6,3 +6,12 @@ export function matchesMashupDuration(seconds: number, expectedMs: number): bool
   const extra = Math.min(4, Math.max(1.5, expected * 0.02));
   return seconds >= expected - 1.5 && seconds <= expected + extra;
 }
+
+type Candidate = { videoId: string; match: boolean; kind: string; durationSec: number; score: number };
+
+export function rankMashupSources<T extends Candidate>(items: T[], ms: number, excluded?: string): T[] {
+  const distance = (item: T) => Math.abs(item.durationSec - ms / 1000);
+  return items.filter(item => item.match && item.kind === 'audio' && item.videoId &&
+    item.videoId !== excluded && ms > 0 && matchesMashupDuration(item.durationSec, ms))
+    .sort((a,b) => distance(a) - distance(b) || b.score - a.score);
+}

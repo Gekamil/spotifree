@@ -25,6 +25,10 @@ type AnalyzableTrack = Pick<Track, 'id' | 'name' | 'artists' | 'duration_ms'>;
 const recentAudio = new Map<string, Blob>();
 const pendingAudio = new Map<string, Promise<Blob | null>>();
 
+export function forgetDJStream(track: AnalyzableTrack, videoId?: string) {
+  recentAudio.delete(cleanTrackId(track.id) + ":" + (videoId || ""));
+}
+
 export function readDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
   const key = cleanTrackId(track.id) + ':' + (videoId || '');
   const cached = recentAudio.get(key);

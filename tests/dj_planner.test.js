@@ -646,3 +646,11 @@ it('accepts small extra padding on full tracks but rejects short reads and longe
   assert.ok(!ok(601,0));
   assert.ok(!ok(NaN,0));
 });
+
+it('ranks alternate recordings by duration and score and excludes rejected IDs and clips',async()=>{
+  const {rankMashupSources}=await import('../src/utils/mashupDuration.ts');
+  const source=(videoId,durationSec,score=1)=>({videoId,durationSec,score,kind:'audio',match:true});
+  const list=[source('failed',210),source('padding',213),source('near',211),source('best',211,3),
+    {...source('clip',210),kind:'video'}, {...source('wrong',210),match:false}, source('short',207)];
+  assert.deepEqual(rankMashupSources(list,210000,'failed').map(x=>x.videoId),['best','near','padding']);
+});
