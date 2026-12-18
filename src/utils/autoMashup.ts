@@ -2,13 +2,13 @@ import { analyzeAudio, chromagram, toAnalysisSignal } from './audioAnalysis.ts';
 
 const sampleRate = 22050;
 
-function describeTrack(samples: Float32Array) {
-  if (samples.some(value => !Number.isFinite(value))) return null;
+function describeTrack(samples: Float32Array, reject: (reason:string)=>null) {
+  if (samples.some(value => !Number.isFinite(value))) return reject('El audio contiene muestras inválidas.');
   const analysis = analyzeAudio([samples], sampleRate, true);
-  if (analysis.tempoConfidence < 0.4 || !analysis.head.bpm || !analysis.tail.bpm) return null;
+  if (analysis.tempoConfidence < 0.4 || !analysis.head.bpm || !analysis.tail.bpm) return reject('No se pudo confirmar el pulso del inicio y el final.');
   const bpm = analysis.tempo;
   for (const local of [analysis.head.bpm, analysis.tail.bpm]) {
-    if (![1, 2, 0.5].some(f => Math.abs(local * f / bpm - 1) < 0.025)) return null;
+    if (![1, 2, 0.5].some(f => Math.abs(local * f / bpm - 1) < 0.025)) return reject('El tempo cambia demasiado entre secciones.');
   }
   const { signal, sr } = toAnalysisSignal([samples], sampleRate);
   const bar = 240 / bpm;
@@ -39,7 +39,7 @@ function describeTrack(samples: Float32Array) {
     if (!norm) continue;
     phrases.push({ start, rms, weight, changes, notes: notes.map(x => x / norm) });
   }
-  if (analysis.keyConfidence < 0.5) return null;
+  if (analysis.keyConfidence < 0.5) return reject('No se pudo confirmar la tonalidad.');
   return { bpm, phrases, tonic: (analysis.key + (analysis.mode === 0 ? 3 : 0)) % 12 };
 }
 
@@ -60,17 +60,20 @@ function combinations(beds: Phrase[], leads: Phrase[]) {
   return options.sort((a,b) => b.score - a.score);
 }
 
-export function composeMashup(first: Float32Array, second: Float32Array) {
-  if (first.length < 45 * sampleRate || second.length < 45 * sampleRate) return null;
-  if (first.length === second.length && first.every((v,i) => v === second[i])) return null;
-  const a = describeTrack(first);
-  const b = describeTrack(second);
-  if (!a || !b || Math.abs(a.bpm / b.bpm - 1) > 0.035) return null;
-  if (![0,5,7].includes((12 + a.tonic - b.tonic) % 12)) return null;
+export function composeMashup(first: Float32Array, second: Float32Array, report: (reason:string)=>void = () => {}) {
+  const reject = (reason:string) => { report(reason); return null; };
+  if (first.length < 45 * sampleRate || second.length < 45 * sampleRate) return reject('Se necesitan al menos 45 segundos por canción.');
+  if (first.length === second.length && first.every((v,i) => v === second[i])) return reject('Las dos grabaciones son idénticas.');
+  const a = describeTrack(first, reason=>reject('A · '+reason));
+  if (!a) return null;
+  const b = describeTrack(second, reason=>reject('B · '+reason));
+  if (!b) return null;
+  if (Math.abs(a.bpm / b.bpm - 1) > 0.035) return reject('Los tempos difieren más del 3,5 %.');
+  if (![0,5,7].includes((12 + a.tonic - b.tonic) % 12)) return reject('Las tonalidades no encajan.');
   const tracks = [a,b];
   const audio = [first,second];
   const pools = [combinations(a.phrases,b.phrases), combinations(b.phrases,a.phrases)];
-  if (pools.some(pool => !pool.length)) return null;
+  if (pools.some(pool => !pool.length)) return reject('No hay frases complementarias para alternar ambas canciones.');
   const bpm = Math.sqrt(a.bpm * b.bpm);
   const phraseLength = Math.round(sampleRate * 960 / bpm);
   const sections: {deck: number; bed: Phrase; lead: Phrase}[] = [];
@@ -89,7 +92,7 @@ export function composeMashup(first: Float32Array, second: Float32Array) {
     used.add(choice.lead);
     sections.push({ deck, bed: choice.bed, lead: choice.lead });
   }
-  if (used.size < 6) return null;
+  if (used.size < 6) return reject('La mezcla repetiría demasiados fragmentos.');
   const output = new Float32Array(phraseLength * sections.length);
   for (const [index, section] of sections.entries()) {
     for (const role of ['bed','lead'] as const) {

@@ -2265,35 +2265,49 @@ class AudioEngine {
       });
   }
 
-  private async renderMashup(a: Track, b: Track, valid: () => boolean, onReady?: () => void) {
+  private async renderMashup(a: Track, b: Track, valid: () => boolean, onReady?: () => void, report?: (message:string)=>void) {
+    const started = performance.now();
+    const fail = (reason:string) => {
+      if (!valid()) return;
+      console.info('[DJ mashup]', Math.round(performance.now()-started), 'ms', reason);
+      report?.(reason);
+    };
     const decoder = new OfflineAudioContext(1, 1, 22050);
     const read = async (track: Track) => {
-      if (!valid() || track.duration_ms > 600000) return null;
+      if (!valid()) return null;
+      const side = track === a ? 'A · ' : 'B · ';
+      if (track.duration_ms > 600000) { fail(side+'La pista supera diez minutos.'); return null; }
+      let problem = 'No se obtuvo una grabación completa.';
       const queued = this.preloadedNext;
       const local = queued?.track.id === track.id && !queued.combined && queued.offlineUrl?.startsWith('blob:')
         ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track);
       if (!valid()) return null;
       const decode = async (file: Blob | null) => {
-        if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
+        if (!file || !valid()) return null;
+        if (file.size > 24 * 1024 * 1024) { problem = 'El audio supera 24 MB.'; return null; }
+        problem = 'No se pudo decodificar el audio.';
         const audio = await decoder.decodeAudioData(await file.arrayBuffer());
         if (!valid() || audio.duration > 600 ||
-            (track.duration_ms > 0 && Math.abs(audio.duration - track.duration_ms / 1000) > 1.5)) return null;
+            (track.duration_ms > 0 && Math.abs(audio.duration - track.duration_ms / 1000) > 1.5)) {
+          problem = 'Duración de la grabación: '+audio.duration.toFixed(1)+' s. Esperada: '+(track.duration_ms/1000).toFixed(1)+' s.';
+          return null;
+        }
         return audio;
       };
       const pinned = isLocalTrackId(track.id) || !!getSourceOverride(track.id);
-      if (pinned && !local) return null;
+      if (pinned && !local) { fail(side+'La fuente seleccionada no permite leer el audio.'); return null; }
       const selected = local ? undefined : await this.playlistRecording(track);
       if (!valid()) return null;
       const file = local ? fetch(local).then(r => r.blob()) : readDJStream(track, selected);
       let decoded = await file.then(decode).catch(() => null);
       // A stale recording may decode successfully but be a different cut.
-      if (!decoded && valid() && !local && navigator.onLine !== false) {
+      if (!decoded && valid() && (!local || local === queued?.offlineUrl) && !pinned && navigator.onLine !== false && !this.isDownloadedContextActive()) {
         const candidates = await this.fetchSourceCandidates(track);
         const other = candidates.find(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
           c.durationSec > 0 && Math.abs(c.durationSec - track.duration_ms / 1000) <= 1.5);
-        if (other && valid()) decoded = await decode(await readDJStream(track,other.videoId));
+        if (other && valid()) decoded = await readDJStream(track,other.videoId).then(decode).catch(()=>null);
       }
-      if (!decoded || !valid()) return null;
+      if (!decoded || !valid()) { fail(side+problem); return null; }
       const mono = decoded.getChannelData(0).slice();
       if (decoded.numberOfChannels > 1) {
         const right = decoded.getChannelData(1);
@@ -2318,23 +2332,26 @@ class AudioEngine {
         }
         resolve(samples);
       };
-      const timeout = window.setTimeout(() => finish(), 60000);
+      const timeout = window.setTimeout(() => { fail('El análisis superó un minuto.'); finish(); }, 60000);
       this.cancelMashup = () => finish();
-      worker.onmessage = event => finish(event.data?.output);
-      worker.onerror = () => finish();
+      worker.onmessage = event => {
+        if (!event.data?.output) fail(event.data?.reason || 'El análisis no devolvió audio.');
+        finish(event.data?.output);
+      };
+      worker.onerror = () => { fail('Falló el proceso de análisis musical.'); finish(); };
       worker.postMessage({ type: 'mashup', first, second }, [first.buffer, second.buffer]);
     });
     if (!output || !valid()) return undefined;
     return output;
   }
 
-  private async composeAudition(a: Track, b: Track, run: number, progress: (p: number) => void, ended: () => void) {
+  private async composeAudition(a: Track, b: Track, run: number, progress: (p: number) => void, ended: () => void, report?: (message:string)=>void) {
     if (AudioEngine.isSameTrack(a, b) || typeof Worker === 'undefined') return false;
     this.initAudioContext();
     const context = this.audioContext;
     if (!context) return false;
     await context.resume();
-    const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup());
+    const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup(), undefined, report);
     if (!output || run !== this.auditionId || !this.canPreviewMashup()) return false;
     const buffer = context.createBuffer(1, output.length, 22050);
     buffer.getChannelData(0).set(output);
@@ -2368,7 +2385,8 @@ class AudioEngine {
     config: DJTransitionConfig,
     onProgress: (progress: number) => void,
     onEnded: () => void,
-    mashup = false
+    mashup = false,
+    report?: (message:string)=>void
   ): Promise<boolean> {
     if (mashup && !this.canPreviewMashup()) return false;
     this.stopTransitionAudition();
@@ -2413,7 +2431,7 @@ class AudioEngine {
 
     const run = this.auditionId;
     if (mashup) {
-      const played = await this.composeAudition(trackA, trackB, run, onProgress, onEnded).catch(() => false);
+      const played = await this.composeAudition(trackA, trackB, run, onProgress, onEnded, report).catch(() => false);
       if (!played && run === this.auditionId) this.stopTransitionAudition();
       return played;
     }

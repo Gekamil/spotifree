@@ -8,8 +8,9 @@ type Mashup = { type: 'mashup'; first: Float32Array; second: Float32Array };
 self.onmessage = (e: MessageEvent<Mashup | Alignment | { reqId: number; channels: Float32Array[]; sampleRate: number; detailed?: boolean }>) => {
   if ('type' in e.data) {
     if (e.data.type === 'mashup') {
-      const mix = composeMashup(e.data.first, e.data.second);
-      (self as unknown as Worker).postMessage(mix, mix ? [mix.output.buffer] : []);
+      let reason = '';
+      const mix = composeMashup(e.data.first, e.data.second, message=>{ reason = message; });
+      (self as unknown as Worker).postMessage(mix ?? { reason }, mix ? [mix.output.buffer] : []);
       return;
     }
     const { a, b, sr, start, duration } = e.data;

@@ -621,3 +621,17 @@ it('tries a distinct compatible pair after rejection, preserving all tracks',()=
   assert.deepEqual(order.map(t=>t.id),['0','3','4','1','2','5']);
   assert.deepEqual(P.alternateDJPair(tracks.slice(0,3),1,t=>t),tracks.slice(0,3));
 });
+
+it('reports distinct mashup failures instead of blaming all sources on compatibility',async()=>{
+  const {composeMashup}=await import('../src/utils/autoMashup.ts');
+  const reasons=[];
+  const silent=new Float32Array(22050*46);
+  const report=r=>reasons.push(r);
+  assert.equal(composeMashup(silent.subarray(0,40),silent,report),null);
+  assert.equal(composeMashup(silent,silent,report),null);
+  const invalid=silent.slice();invalid[0]=NaN;
+  assert.equal(composeMashup(invalid,silent,report),null);
+  assert.match(reasons[0],/45/);
+  assert.match(reasons[1],/idénticas/);
+  assert.match(reasons[2],/^A · .*inválidas/);
+});

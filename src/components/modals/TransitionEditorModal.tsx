@@ -55,8 +55,6 @@ function sourceLabel(f: AudioFeature): string {
       return 'Sin medir';
   }
 }
-import { translateText } from '../../utils/domTranslator';
-import { useLanguageStore } from '../../utils/i18n';
 import { formatDuration } from '../../utils/formatters';
 import { getTrackCoverUrl } from '../../utils/trackCovers';
 import {
@@ -181,7 +179,6 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   onSaveConfig,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const language = useLanguageStore((s) => s.language);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [canvasWidth, setCanvasWidth] = useState<number>(640);
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -338,7 +335,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   };
 
   const analysisB = getTrackAnalysis(trackB?.id);
-  const mixInOptions: Array<{ label: string; sec: number }> = [{ label: 'Principio', sec: 0 }];
+  const mixInOptions: Array<{ label: string; sec: number }> = [{ label: 'Inicio', sec: 0 }];
   if (analysisB?.tempoSource === 'analysis') {
     if ((analysisB.audioStartSec || 0) > 0.4) mixInOptions.push({ label: 'Tras el silencio', sec: Math.round((analysisB.audioStartSec || 0) * 10) / 10 });
     if ((analysisB.introEndSec || 0) > (analysisB.audioStartSec || 0) + 2 && (analysisB.introEndSec || 0) <= 45) {
@@ -509,6 +506,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
       };
 
       try {
+        let failure = '';
         const playedReal = await audioEngine.startTransitionAudition(
           trackA,
           trackB,
@@ -525,14 +523,14 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             setIsAuditionLoading(false);
             setAuditionProgress(0);
           },
-          mashup
+          mashup, message => { failure = message; }
         );
 
         // Stopped by hand (or closed) while loading: nothing to report
         if (!playedReal && run === auditionRunRef.current) {
           setIsAuditionLoading(false);
           setIsPlayingAudition(false);
-          setToastMessage(mashup ? 'No se pudo preparar una combinación compatible con estas grabaciones.' : 'No se pudieron cargar las dos canciones. Comprueba la conexión e inténtalo otra vez.');
+          setToastMessage(mashup ? failure || 'No se pudo preparar una combinación compatible con estas grabaciones.' : 'No se pudieron cargar las dos canciones. Comprueba la conexión e inténtalo otra vez.');
           setTimeout(() => setToastMessage(null), 3000);
         }
       } catch {
@@ -619,8 +617,6 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    // The live translator only sees the DOM, not what is painted here
-    const tr = (text: string) => (language === 'es' ? text : translateText(text, language) ?? text);
     const width = canvasWidth > 0 ? canvasWidth : (canvas.clientWidth || 640);
     const height = CANVAS_HEIGHT;
 
@@ -722,7 +718,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     ctx.font = 'bold 9px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillStyle = '#facc15';
     ctx.textAlign = 'center';
-    ctx.fillText(tr('◆ CAMBIO'), X_crossover, 12);
+    ctx.fillText('◆ CAMBIO', X_crossover, 12);
 
     // 4. "Solo B" badge in lead-out
     const soloBW = Math.min(48, Math.max(36, W_leadOut * 0.55));
@@ -756,10 +752,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = DECK_A_PALETTE.labelColor;
-    ctx.fillText(tr('DECK A • SALIENTE'), 8, 38);
+    ctx.fillText('DECK A • SALIENTE', 8, 38);
 
     ctx.fillStyle = DECK_B_PALETTE.labelColor;
-    ctx.fillText(tr('DECK B • ENTRANTE'), 8, 144);
+    ctx.fillText('DECK B • ENTRANTE', 8, 144);
 
     // Render Slices across full timeline
     for (let i = 0; i < numSlices; i++) {
@@ -1070,7 +1066,6 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     syncRate,
     analysisVersion,
     isOpen,
-    language,
   ]);
 
   if (!isOpen || !trackA || !trackB) return null;
