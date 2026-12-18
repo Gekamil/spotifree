@@ -635,3 +635,14 @@ it('reports distinct mashup failures instead of blaming all sources on compatibi
   assert.match(reasons[1],/idénticas/);
   assert.match(reasons[2],/^A · .*inválidas/);
 });
+
+it('accepts small extra padding on full tracks but rejects short reads and longer edits',async()=>{
+  const {matchesMashupDuration:ok}=await import('../src/utils/mashupDuration.ts');
+  assert.ok(ok(197.9,196000));
+  assert.ok(ok(213.3,210000));
+  assert.ok(!ok(208,210000));
+  assert.ok(!ok(215,210000));
+  assert.ok(!ok(63,60000));
+  assert.ok(!ok(601,0));
+  assert.ok(!ok(NaN,0));
+});

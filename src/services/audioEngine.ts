@@ -1,3 +1,4 @@
+import { matchesMashupDuration } from '../utils/mashupDuration';
 import { mashupsEnabled, mashupWav } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
@@ -2287,8 +2288,7 @@ class AudioEngine {
         if (file.size > 24 * 1024 * 1024) { problem = 'El audio supera 24 MB.'; return null; }
         problem = 'No se pudo decodificar el audio.';
         const audio = await decoder.decodeAudioData(await file.arrayBuffer());
-        if (!valid() || audio.duration > 600 ||
-            (track.duration_ms > 0 && Math.abs(audio.duration - track.duration_ms / 1000) > 1.5)) {
+        if (!valid() || !matchesMashupDuration(audio.duration, track.duration_ms)) {
           problem = 'Duración de la grabación: '+audio.duration.toFixed(1)+' s. Esperada: '+(track.duration_ms/1000).toFixed(1)+' s.';
           return null;
         }
@@ -2304,7 +2304,7 @@ class AudioEngine {
       if (!decoded && valid() && (!local || local === queued?.offlineUrl) && !pinned && navigator.onLine !== false && !this.isDownloadedContextActive()) {
         const candidates = await this.fetchSourceCandidates(track);
         const other = candidates.find(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
-          c.durationSec > 0 && Math.abs(c.durationSec - track.duration_ms / 1000) <= 1.5);
+          track.duration_ms > 0 && matchesMashupDuration(c.durationSec, track.duration_ms));
         if (other && valid()) decoded = await readDJStream(track,other.videoId).then(decode).catch(()=>null);
       }
       if (!decoded || !valid()) { fail(side+problem); return null; }

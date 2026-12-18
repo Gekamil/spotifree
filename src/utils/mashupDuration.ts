@@ -1,0 +1,8 @@
+export function matchesMashupDuration(seconds: number, expectedMs: number): boolean {
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 600) return false;
+  if (!expectedMs) return true;
+  const expected = expectedMs / 1000;
+  // Allow minor extra padding on full recordings. Keep the strict cutoff for short reads.
+  const extra = Math.min(4, Math.max(1.5, expected * 0.02));
+  return seconds >= expected - 1.5 && seconds <= expected + extra;
+}
