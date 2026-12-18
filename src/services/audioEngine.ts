@@ -20,7 +20,7 @@ import { showGlobalToast } from '../utils/globalToast';
 import { cancelNativeTransitionFx, nativeTransitionFx } from './nativeAudioFx';
 import { sleepTimerHoldsTransition } from './sleepTimer';
 import { useLanguageStore } from '../utils/i18n';
-import { hashString, playlistPreloadDepth, isDJPlaylist, transitionSwapPoint, computeTransitionGains, djFxLevelGain, recordTransitionUsed, transitionFXLayers } from './djMixPlanner';
+import { selectedMashup, getMixTrackInfo, getDJSessionSeed, hashString, playlistPreloadDepth, isDJPlaylist, transitionSwapPoint, computeTransitionGains, djFxLevelGain, recordTransitionUsed, transitionFXLayers } from './djMixPlanner';
 import {
   createDJChannelStrip,
   disposeDJChannelStrip,
@@ -2225,6 +2225,7 @@ class AudioEngine {
         getSourceOverride(a.id) || getSourceOverride(b.id) ||
         djTransitionService.getSavedTransitionConfig(state.currentTrack.id,a.id) ||
         djTransitionService.getSavedTransitionConfig(a.id,b.id)) return;
+    if (!selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),getDJSessionSeed())) return;
     return { a,b,key: JSON.stringify([this.playSequenceId,state.currentContextId,a.id,b.id]) };
   }
 

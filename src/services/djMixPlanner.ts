@@ -712,6 +712,12 @@ export function isDJPlaylist(id?: string | null) {
 }
 
 /** Memoised plan for a pair within the current session (the engine asks many times/second). */
+export function selectedMashup(a: MixTrackInfo, b: MixTrackInfo, seed: number) {
+  return a.id !== b.id && !!a.camelot && /^(?:[1-9]|1[0-2])[AB]$/i.test(a.camelot) &&
+    a.camelot === b.camelot &&
+    mulberry32(seed ^ hashString('mashup:' + JSON.stringify([a.id,b.id])))() < 0.1;
+}
+
 export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): PlannedTransition {
   const seed = getDJSessionSeed();
   const a = getMixTrackInfo(trackA);
@@ -727,6 +733,26 @@ export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): P
   const memo = planMemo.get(key);
   if (memo) return memo;
   const plan = playlist ? planPlaylistPair(a, b, seed) : planTransition(a, b, { seed });
+  if (playlist && selectedMashup(a,b,seed)) {
+    const tags = [trackA,trackB].map(t => {
+      const meta = t as Track & {genre?: string; genres?: string[]};
+      return [t.name,meta.genre,meta.genres,...(t.artists || []).map(x =>
+        (x as {genres?:string[]}).genres)].join(' ');
+    }).join(' ');
+    const bpm = (a.tempo+b.tempo)/2;
+    const energy = a.energy ?? b.energy ?? 0.5;
+    const style = /\b(lo[ -]?fi|ambient|chillhop|downtempo)\b/i.test(tags) ? 'suave'
+      : /\b(rock|metal|punk|grunge|hardcore)\b/i.test(tags) ? 'marcado'
+      : bpm < 98 || energy < 0.35 ? 'suave' : bpm >= 135 || energy > 0.75 ? 'marcado' : 'regular';
+    if (plan.mixStartSec == null) plan.compases = style === 'marcado' ? 2 : style === 'suave' ? 8 : 4;
+    plan.preset = 'mezcla_voces';
+    plan.volumeEnvelope = 'superposicion';
+    plan.fxMode = 'ninguno';
+    plan.eqMode = style === 'suave' ? 'intercambio_gradual' : 'intercambio_graves_central';
+    plan.swapPoint = style === 'marcado' ? 0.625 : style === 'suave' ? 0.375 : 0.5;
+    plan.title = plan.label = 'Mashup ' + style;
+    plan.reason = plan.explanation = plan.detail = 'Mismo tono ' + a.camelot + ' · ' + plan.compases + ' compases';
+  }
   if (playlist && plan.syncRate) planMemo.set(sourceKey, plan);
   planMemo.set(key, plan);
   return plan;
@@ -776,7 +802,14 @@ export function computeTransitionGains(
   let out = 1;
   let inn = 0;
 
-  if (config.swapPoint !== undefined) {
+  if ((config as Partial<DJTransitionConfig>).title?.startsWith('Mashup ') &&
+      !(config as Partial<DJTransitionConfig>).isCustom && config.preset === 'mezcla_voces' && config.swapPoint != null) {
+    const ramp = config.swapPoint === 0.625 ? 0.16 : config.swapPoint === 0.375 ? 0.38 : 0.26;
+    const ease = (x:number) => (1 - Math.cos(Math.PI * clamp01(x))) / 2;
+    const lead = ease((p - config.swapPoint + 0.1) / 0.2);
+    out = ease((1-p)/ramp) * (1 - 0.34*ease(p/ramp) - 0.20*lead);
+    inn = ease(p/ramp) * (1 - 0.34*ease((1-p)/ramp) - 0.20*(1-lead));
+  } else if (config.swapPoint !== undefined) {
     const swap = transitionSwapPoint(config);
     const phase = p < swap ? 0.5 * p / swap : 0.5 + 0.5 * (p - swap) / (1 - swap);
     const width = style === 'blend' ? 1 : style === 'cut' ? 0.42 : style === 'build' ? 0.6 : 0.8;
