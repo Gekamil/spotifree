@@ -190,6 +190,38 @@ export function cleanTrackId(id?: string | null): string {
   return (id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
 }
 
+// Keep large beat grids outside the small synchronous storage quota.
+let database: Promise<IDBDatabase | null> | undefined;
+function analysisDB() {
+  return database ??= new Promise<IDBDatabase | null>(resolve => {
+    if (typeof indexedDB === 'undefined') return resolve(null);
+    const open = indexedDB.open('spotifree-dj-analysis', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('tracks');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = open.onblocked = () => resolve(null);
+  }).catch(() => null);
+}
+
+export async function restoreDJAnalyses(tracks: {id:string}[]) {
+  const db = await analysisDB();
+  if (!db) return;
+  const store = db.transaction('tracks').objectStore('tracks');
+  await Promise.all(tracks.map(({id}) => new Promise<void>(resolve => {
+    id = cleanTrackId(id);
+    const request = store.get(ANALYSIS_STORAGE_PREFIX + id);
+    request.onerror = () => resolve();
+    request.onsuccess = () => {
+      const data = request.result as TrackAnalysisData | undefined;
+      const previous = getTrackAnalysis(id);
+      if (data && (!previous || previous.analyzedAt < data.analyzedAt)) {
+        analysisMemory.set(id,data);
+        FEATURE_CACHE.delete(id);
+      }
+      resolve();
+    };
+  })));
+}
+
 /** Real measured data for a track, if it has been analysed (memory → localStorage). */
 export function getTrackAnalysis(trackId?: string | null): TrackAnalysisData | null {
   const id = cleanTrackId(trackId);
@@ -213,6 +245,11 @@ export function setTrackAnalysis(trackId: string, data: TrackAnalysisData): void
   const prev = getTrackAnalysis(id);
   if (prev && prev.tempoSource === 'analysis' && data.tempoSource !== 'analysis') return;
   analysisMemory.set(id, data);
+  void analysisDB().then(db => {
+    if (!db) return;
+    const write = db.transaction('tracks','readwrite').objectStore('tracks');
+    write.put(data, ANALYSIS_STORAGE_PREFIX + id);
+  }).catch(() => {});
   FEATURE_CACHE.delete(id);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

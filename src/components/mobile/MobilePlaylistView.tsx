@@ -31,7 +31,7 @@ import {
 } from '../icons/SpotifyNativeIcons';
 import { formatDuration, sanitizePlaylistDescription, toHDImage } from '../../utils/formatters';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
-import { bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
+import { restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { searchSpotify, fetchPlaylistRecommendations } from '../../services/spotifyApi';
 import { fetchArtistTopTracks, resolveArtistName } from '../../services/artistService';
 import { fetchAlbumTracks } from '../../services/albumService';
@@ -84,7 +84,7 @@ import { findDeviceMatch } from '../../utils/nativeLocalMusic';
 import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../../utils/playlistCover';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { djTransitionService } from '../../services/djTransitionService';
-import { registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { audioEngine } from '../../services/audioEngine';
 import { AIDJView } from '../dj/AIDJView';
@@ -1111,12 +1111,26 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
   // Playlist tracks maintain their original sequence (Spotify parity: shuffle does not rearrange the visible list)
   // Ordenar (Spotify): only how the list is shown; the playlist keeps its own order
+  const [isAutomixActive, setIsAutomixActive] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return (
+        window.localStorage.getItem('spotifree_dj_mode') === 'true' ||
+        window.localStorage.getItem('spotifree_dj_mode_desktop') === 'true'
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  // Spotify Audio Features (BPM, Key, Mode, Camelot Wheel)
   const displayTracks = useMemo(() => {
+    if (isAutomixActive && !isArtist) return tracks;
     if (isArtist && showRemixesOnly && artistVaultTracks.length > 0) {
       return sortPlaylistTracks(artistVaultTracks, sortKey);
     }
     return sortPlaylistTracks(tracks, sortKey);
-  }, [tracks, sortKey, isArtist, showRemixesOnly, artistVaultTracks]);
+  }, [tracks, isAutomixActive, sortKey, isArtist, showRemixesOnly, artistVaultTracks]);
 
   // Real-time synchronization for deleted tracks & deleted playlists
   useEffect(() => {
@@ -1406,35 +1420,45 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
   // Automix / Transiciones inteligentes (Modo DJ)
   const mixRows = React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
-  const [isAutomixActive, setIsAutomixActive] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return (
-        window.localStorage.getItem('spotifree_dj_mode') === 'true' ||
-        window.localStorage.getItem('spotifree_dj_mode_desktop') === 'true'
-      );
-    } catch {
-      return false;
-    }
-  });
-
-  // Spotify Audio Features (BPM, Key, Mode, Camelot Wheel)
   const [audioFeatures, setAudioFeatures] = useState<Record<string, AudioFeature>>({});
   const originalTracksRef = useRef<Track[] | null>(null);
+  useEffect(() => { originalTracksRef.current = null; }, [playlist.id]);
 
   useEffect(() => {
     let cancelled = false;
     if (!isAutomixActive) return;
     const stop = new AbortController();
     registerDJPlaylist(playlist.id);
-    void prepareDJAnalyses(tracks || [], stop.signal, () => audioEngine.djNetworkBusy());
-    if (tracks && tracks.length > 0) {
-      fetchAudioFeaturesBatch(tracks).then((feats) => {
-        if (!cancelled && feats) {
-          setAudioFeatures(feats);
-        }
+    const source = tracks;
+    const updateOrder = () => {
+      if (cancelled || source.length < 3 || playlist.type === 'artist' || playlist.type === 'album') return;
+      const player = usePlayerStore.getState();
+      const live = player.currentContextId === playlist.id && !!player.currentTrack;
+      const current = live ? source.findIndex(t=>t.id===player.currentTrack?.id) : -1;
+      if (live && (current < 0 || player.isShuffle)) return;
+      // Do not discard an independently edited playback queue.
+      const ids = new Set(source.map(t=>t.id));
+      if (live && player.queue.some(t => !ids.has(t.id))) return;
+      const locked = live && (audioEngine.djPairLocked() || (player.durationMs > 0 && player.durationMs-player.progressMs<30000));
+      // Leave one opener before the first pair so it can render while this track plays.
+      const fixed = Math.max(1,current + 1 + (locked ? 2 : 0));
+      const order = orderMeasuredDJTracks(source, fixed);
+      if (order.every((t,i)=>t.id===source[i].id)) return;
+      const positions = new Map(order.map((t,i)=>[t.id,i]));
+      if (source.some((t,i)=>i>0 && positions.get(t.id)! !== positions.get(source[i-1].id)!+1 &&
+          djTransitionService.getSavedTransitionConfig(source[i-1].id,t.id))) return;
+      if (!originalTracksRef.current) originalTracksRef.current = [...source];
+      setTracks(order);
+      if (live) player.syncContextQueue(order,playlist.id,playlist.name);
+    };
+    void restoreDJAnalyses(source).catch(()=>{}).then(() => {
+      if (cancelled) return;
+      updateOrder();
+      void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
+      void fetchAudioFeaturesBatch(source).then(feats => {
+        if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
       });
-    }
+    });
     return () => {
       cancelled = true;
       stop.abort();
@@ -1666,7 +1690,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       }
       // 2. New DJ session: build harmonious set order
       const seed = startNewDJSession();
-      const { order, strategy } = buildDJSetOrder(tracks, seed);
+      const { order: proposed, strategy } = buildDJSetOrder(tracks, seed);
+      const initial = tracks;
+      const order = initial.some((t,i)=>i>0 && djTransitionService.getSavedTransitionConfig(initial[i-1].id,t.id)) ? initial : proposed;
       console.info(`[DJ] Nueva sesión: orden "${SET_STRATEGY_LABELS[strategy]}" (${getSessionFlavour(seed)})`);
 
       // If a song is actively playing from this playlist, keep it at the top so it doesn't reset or jump!

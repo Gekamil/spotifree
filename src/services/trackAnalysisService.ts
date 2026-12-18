@@ -118,7 +118,9 @@ async function fetchDJStream(track: AnalyzableTrack, videoId?: string | null): P
 const inflight = new Map<string, Promise<TrackAnalysisData | null>>();
 const failedAt = new Map<string, number>();
 const RETRY_AFTER_MS = 20 * 60 * 1000;
-let chain: Promise<unknown> = Promise.resolve();
+// Overlap network waits. Keep a single DSP worker and cap concurrent decodes.
+const lanes = [Promise.resolve() as Promise<unknown>, Promise.resolve() as Promise<unknown>];
+let lane = 0;
 
 // --- Worker plumbing --------------------------------------------------------
 let worker: Worker | null = null;
@@ -176,7 +178,7 @@ export function hasMeasuredAudio(trackId: string): boolean {
 }
 
 /**
- * Measures a track from its real audio. Serialised (one download at a time) and cached.
+ * Measures a track from its real audio. Bounded and cached.
  * Pass `videoId` when known to skip the search on the server.
  */
 export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: string | null; audioUrl?: string | null; measureEnd?: boolean } = {}): Promise<TrackAnalysisData | null> {
@@ -194,8 +196,9 @@ export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: stri
   const running = inflight.get(key);
   if (running) return running;
   const run = () => doAnalyze(track, id, recording, blob, opts.videoId, opts.measureEnd);
-  const job = chain.then(run, run);
-  chain = job;
+  const slot = lane++ % lanes.length;
+  const job = lanes[slot].then(run, run);
+  lanes[slot] = job;
   const p = job
     .catch((err) => {
       failedAt.set(key, Date.now());
@@ -337,30 +340,22 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
     data.keySource = 'analysis';
     data.keyConfidence = r.keyConfidence;
   }
+  if (recording === 'lookup' && prev?.tail?.voiced && !data.tail?.voiced) return prev;
   setTrackAnalysis(id, data);
   return data;
 }
 
-// Feed one track at a time so an editor request or the current pair can jump the queue.
-export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: AbortSignal, busy: () => boolean = () => false): Promise<void> {
-  let previous: AnalyzableTrack | undefined;
-  for (const track of tracks) {
+
+export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: AbortSignal, busy: () => boolean = () => false, batch?: () => void) {
+  const missing = tracks.filter(t => !reusableAnalysis(getTrackAnalysis(t.id), 'lookup'));
+  for (let i=0; i<missing.length && !signal.aborted; i+=2) {
+    while (!signal.aborted && busy()) await new Promise(resolve => setTimeout(resolve, 600));
     if (signal.aborted) return;
-    if (!isLocalTrackId(track.id) && typeof navigator !== 'undefined' && navigator.onLine === false) continue;
-    // Give starts, seeks and deck preloads priority over background analysis.
-    if (!getTrackAnalysis(track.id)?.recording) await new Promise(resolve => setTimeout(resolve, 750));
-    while (!signal.aborted && busy()) await new Promise(resolve => setTimeout(resolve, 1200));
-    if (signal.aborted) return;
-    const current = await analyzeTrackAudio(track);
-    if (signal.aborted) return;
-    if (!busy() && previous && current?.head && !isLocalTrackId(previous.id)) {
-      const a = getTrackAnalysis(previous.id);
-      // Only request the longer stream when the two pulses could align.
-      if (a?.head && !a.tail && a.recording === 'lookup' &&
-          [1, 2, 0.5].some(f => Math.abs(a.tempo / current.tempo * f - 1) <= 0.045)) {
-        await analyzeTrackAudio(previous, { measureEnd: true });
-      }
-    }
-    previous = track;
+    await Promise.all(missing.slice(i,i+2).map(track => {
+      if (!isLocalTrackId(track.id) && typeof navigator !== 'undefined' && !navigator.onLine) return;
+      return analyzeTrackAudio(track);
+    }));
+    if (!signal.aborted && ((i+2)%6 === 0 || i+2 >= missing.length)) batch?.();
   }
+  // Full outros are measured by the live decks and the transition editor on demand.
 }
