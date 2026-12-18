@@ -600,6 +600,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const sharedMembers = useSharedMembers(sharedCode);
 
   // DJ Mode and Transitions State (Desktop)
+  const mixRows = React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
   const [isAutomixActive, setIsAutomixActive] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return (
@@ -2138,6 +2139,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     );
   }
 
+  const joined = isAutomixActive && audioEngine.canMashup() ? mixRows
+    .filter(r => r.context?.replace(/^spotify:playlist:/,'') === playlist.id.replace(/^spotify:playlist:/,''))
+    .map(r => ({...r,position:tracks.findIndex((t,i) => t.id === r.first && tracks[i+1]?.id === r.second)}))
+    .filter(r => r.position >= 0) : [];
+
   return (
     <div ref={containerRef} className="select-none min-h-full pb-20 relative bg-[#121212]">
       {!hasBanner && (
@@ -2986,8 +2992,13 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         {tracks.length > 0 && (
           <div className="space-y-0.5">
             {(isArtist && !showAllArtistTracks && !showRemixesOnly && !filterQuery.trim() ? tracks.slice(0, 5) : tracks).map((track, index) => {
-              const isThisTrackPlaying = isPlaying && currentTrack?.id === track.id;
-              const isThisTrackSelected = currentTrack?.id === track.id;
+              const mix = joined.find(r => r.position === index);
+              const hidden = joined.some(r => r.position + 1 === index);
+              const partner = mix ? tracks[index + 1] : undefined;
+              const rowTitle = partner ? track.name + ' × ' + partner.name : track.name;
+              const playRow = () => partner ? audioEngine.playMixRow(track.id,partner.id) : handleTrackClick(track);
+              const isThisTrackPlaying = isPlaying && currentTrack?.id === (partner?.id ?? track.id);
+              const isThisTrackSelected = currentTrack?.id === (partner?.id ?? track.id);
               const isLiked = isTrackLiked(track.id, track);
               const isDisliked = isTrackIgnoredOrDisliked(track);
 
@@ -2999,9 +3010,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
               return (
                 <React.Fragment key={`${track.id}-${index}`}>
-                  <div
+                  {!hidden && <div
                     data-testid="track-row"
-                    onClick={() => handleTrackClick(track)}
+                    onClick={() => playRow()}
                     onMouseEnter={() => setHoveredShortcutTrack(track, dynamicPlaylist.id)}
                     onMouseLeave={() => setHoveredShortcutTrack(null)}
                     onContextMenu={(e) => {
@@ -3023,7 +3034,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleTrackClick(track);
+                              playRow();
                             }}
                             className="hidden group-hover:flex text-white hover:scale-110 transition-transform items-center justify-center"
                             title="Pausar"
@@ -3041,15 +3052,15 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleTrackClick(track);
+                              playRow();
                             }}
                             className="hidden group-hover:flex text-white hover:scale-110 transition-transform items-center justify-center"
-                            title={`Reproducir ${track.name}`}
+                            title={`Reproducir ${rowTitle}`}
                           >
                             <PlayNativeIcon size={14} className="text-white ml-0.5" />
                           </button>
                           <span className="group-hover:hidden font-['SpotifyMixUI'] tabular-nums text-xs">
-                            {index + 1}
+                            {index + 1 - joined.filter(r => r.position < index).length}
                           </span>
                         </>
                       )}
@@ -3057,14 +3068,20 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
 
                     {/* Track Title + Artists */}
                     <div className={`flex items-center gap-3 min-w-0 pr-2 ${isDisliked ? 'opacity-55' : ''}`}>
-                      {!isCompact && (
+                      {(!isCompact || partner) && (
                         <TrackArtwork
                           src={trackCovers[track.id] || getTrackCoverUrl(track, dynamicPlaylist.images?.[0]?.url)}
-                          alt={track.name}
+                          alt={rowTitle}
                           size={40}
                           className="w-10 h-10 rounded shrink-0 object-cover shadow"
                         />
                       )}
+                      {partner && <div className="flex items-center gap-1 shrink-0 -ml-2">
+                        <button type="button" aria-label="Editar mezcla" className="text-[#b3b3b3] hover:text-white px-1"
+                          onClick={e => {e.stopPropagation(); setTransitionModalPair({trackA:track,trackB:partner});}}>+</button>
+                        <TrackArtwork src={trackCovers[partner.id] || getTrackCoverUrl(partner, dynamicPlaylist.images?.[0]?.url)} alt={partner.name} size={40}
+                          className="w-10 h-10 rounded shrink-0 object-cover" />
+                      </div>}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 min-w-0">
                           <p
@@ -3072,7 +3089,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                               isThisTrackPlaying ? 'text-[#1ed760]' : isDisliked ? 'text-[#a7a7a7] line-through decoration-white/30' : 'text-white'
                             }`}
                           >
-                            {track.name}
+                            {rowTitle}
                           </p>
                           {isDisliked && (
                             <button
@@ -3107,7 +3124,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                           )}
                           <span className="truncate">
                             {(() => {
-                              const parsed = parseTrackArtists(track.artists);
+                              const parsed = parseTrackArtists(partner ? [...track.artists, ...partner.artists] : track.artists);
                               return parsed.map((a, aIdx) => (
                                 <span
                                   key={`${track.id}-art-${aIdx}`}
@@ -3231,7 +3248,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                       )}
 
                       <span className="font-['SpotifyMixUI'] tabular-nums w-10 text-right">
-                        {formatDuration(track.duration_ms)}
+                        {formatDuration(mix?.duration ?? track.duration_ms)}
                       </span>
 
                       {/* 3-dots button on hover */}
@@ -3248,10 +3265,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                         </svg>
                       </button>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* DJ Transition Connector between tracks */}
-                  {isAutomixActive && index < tracks.length - 1 && (() => {
+                  {isAutomixActive && !partner && index < tracks.length - 1 && (() => {
                     const nextTrack = tracks[index + 1];
                     // Same plan the live mix and the editor use
                     const plannedTrans = djTransitionService.getPlannedTransition(track, nextTrack);

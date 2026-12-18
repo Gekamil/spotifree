@@ -12,6 +12,7 @@ import type { Track } from '../types/spotify';
 import { analyzeAudio, toAnalysisSignal, type AudioAnalysisResult } from '../utils/audioAnalysis';
 import {
   cleanTrackId,
+  reusableAnalysis,
   getCamelotKey,
   getTrackAnalysis,
   setTrackAnalysis,
@@ -40,6 +41,41 @@ export function readDJStream(track: AnalyzableTrack, videoId?: string | null): P
   }).finally(() => pendingAudio.delete(key));
   pendingAudio.set(key, job);
   return job;
+}
+
+// Keep the alternative out of the two-slot playlist cache.
+export async function inspectBufferedBacking(track: AnalyzableTrack, originalUrl: string, sourceId: string, start: number, duration: number) {
+  if (!originalUrl.startsWith('blob:') || typeof Worker === 'undefined') return null;
+  const backing = recentAudio.get(cleanTrackId(track.id) + ':' + sourceId);
+  if (!backing) return null;
+  const original = await fetch(originalUrl).then(response => response.blob());
+  if (original.size > 16 * 1024 * 1024 || original === backing) return null;
+  const sr = 8000;
+  const context = new OfflineAudioContext(1, 1, sr);
+  const decode = async (blob: Blob) => {
+    const audio = await context.decodeAudioData(await blob.arrayBuffer());
+    const end = Math.ceil((start + duration + 0.4) * sr);
+    return audio.getChannelData(0).slice(0, end);
+  };
+  const a = await decode(original);
+  const b = await decode(backing);
+  const job = new Worker(new URL('../workers/audioAnalysis.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 3000);
+      job.onmessage = event => {
+        clearTimeout(timer);
+        resolve(Number.isFinite(event.data.shift) ? event.data.shift : null);
+      };
+      job.onerror = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      job.postMessage({ type: 'align', a, b, sr, start, duration }, [a.buffer, b.buffer]);
+    });
+  } finally {
+    job.terminate();
+  }
 }
 
 async function fetchDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
@@ -115,7 +151,7 @@ function getWorker(): Worker | null {
   }
 }
 
-function runAnalysis(channels: Float32Array[], sampleRate: number): Promise<AudioAnalysisResult> {
+function runAnalysis(channels: Float32Array[], sampleRate: number, detailed: boolean): Promise<AudioAnalysisResult> {
   // Mono ~11 kHz first (cheap): ~8x less data to move, and we keep it for a main-thread fallback
   const { signal, sr } = toAnalysisSignal(channels, sampleRate);
   const w = getWorker();
@@ -124,7 +160,7 @@ function runAnalysis(channels: Float32Array[], sampleRate: number): Promise<Audi
     const reqId = ++reqCounter;
     pending.set(reqId, { resolve, reject });
     const copy = signal.slice();
-    w.postMessage({ reqId, channels: [copy], sampleRate: sr }, [copy.buffer]);
+    w.postMessage({ reqId, channels: [copy], sampleRate: sr, detailed }, [copy.buffer]);
     setTimeout(() => {
       if (pending.has(reqId)) {
         pending.delete(reqId);
@@ -151,14 +187,13 @@ export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: stri
   const blob = opts.audioUrl?.startsWith('blob:') ? opts.audioUrl : null;
   const full = opts.measureEnd && !local && !blob && /^[a-zA-Z0-9]{22}$/.test(id);
   const recording = local ? id : blob || (full ? 'stream:' + (opts.videoId || id) : opts.videoId || 'lookup');
-  const key = id + ':' + recording;
-  if (existing?.tempoSource === 'analysis' && existing.recording && (!opts.measureEnd || existing.tail?.voiced) &&
-      (existing.recording === recording || recording === 'lookup')) return Promise.resolve(existing);
+  const key = JSON.stringify([id, recording, !!opts.measureEnd]);
+  if (existing && reusableAnalysis(existing, recording, opts.measureEnd)) return Promise.resolve(existing);
   const failed = failedAt.get(key);
   if (failed && Date.now() - failed < RETRY_AFTER_MS) return Promise.resolve(existing);
   const running = inflight.get(key);
   if (running) return running;
-  const run = () => doAnalyze(track, id, recording, blob, opts.videoId);
+  const run = () => doAnalyze(track, id, recording, blob, opts.videoId, opts.measureEnd);
   const job = chain.then(run, run);
   chain = job;
   const p = job
@@ -172,10 +207,10 @@ export function analyzeTrackAudio(track: AnalyzableTrack, opts: { videoId?: stri
   return p;
 }
 
-async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, blob: string | null, videoId?: string | null): Promise<TrackAnalysisData | null> {
+async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, blob: string | null, videoId?: string | null, needEnd = false): Promise<TrackAnalysisData | null> {
   if (typeof window === 'undefined') return null;
   const already = getTrackAnalysis(id);
-  if (already?.tempoSource === 'analysis' && already.head?.voiced && (already.recording === recording || (recording === 'lookup' && already.recording))) return already;
+  if (already?.head?.voiced && reusableAnalysis(already, recording, needEnd)) return already;
   if (isLocalTrackId(id)) {
     blob = await getLocalTrackUrl(id);
     if (!blob) return null;
@@ -192,7 +227,7 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
   if (recording.startsWith('stream:')) {
     const entry = await readDJStream(track, videoId);
     if (entry) buf = await entry.arrayBuffer();
-    if (!buf && already?.head) throw new Error('incomplete stream');
+    if (!buf && (videoId || already?.head)) throw new Error('incomplete stream');
   }
   let isPreview = false;
   let lastErr = '';
@@ -226,7 +261,7 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
   const channels: Float32Array[] = [];
   for (let c = 0; c < Math.min(2, audio.numberOfChannels); c++) channels.push(audio.getChannelData(c));
 
-  const r = await runAnalysis(channels, audio.sampleRate);
+  const r = await runAnalysis(channels, audio.sampleRate, needEnd);
   const trackDur = track.duration_ms ? track.duration_ms / 1000 : 0;
   // The chunk may not reach the end of long songs: only keep outro info if it does
   const coversEnd = !isPreview && (blob !== null || (trackDur > 0 && Math.abs(r.durationSec - trackDur) <= 1.5));

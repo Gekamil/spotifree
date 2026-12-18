@@ -1,3 +1,4 @@
+import { mashupKey, mashupsEnabled } from '../../utils/mashupSettings';
 import React, { useState } from 'react';
 import { getRecentAtEnd, getShuffleAlgorithm, setRecentAtEnd, setShuffleAlgorithm, type ShuffleAlgorithm } from '../../utils/shuffleOrder';
 import { useLabsStore, type LyricsDisplayMode } from '../../services/labsService';
@@ -34,6 +35,7 @@ const LYRICS_DISPLAY_OPTIONS: Array<{ id: LyricsDisplayMode; title: string; badg
 /** Settings › Ajustes avanzados: shuffle, labs, playback speed, 3D spatial and taste ratings */
 export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' }> = ({ variant = 'mobile' }) => {
   const [algo, setAlgo] = useState<ShuffleAlgorithm>(() => getShuffleAlgorithm());
+  const [mixes, setMixes] = useState(mashupsEnabled);
   const [recent, setRecent] = useState(() => getRecentAtEnd());
   const desktop = variant === 'desktop';
 
@@ -423,6 +425,27 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
           className={`w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer ${recent ? 'bg-[#1ed760]' : 'bg-[#535353]'}`}
         >
           <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${recent ? 'left-[22px]' : 'left-0.5'}`} />
+        </button>
+      </div>
+
+      <div className="rounded-xl bg-[#181818] px-4 py-3.5 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-[15px] font-bold text-white">Obtener mashups</p>
+          <p className="text-[12.5px] text-[#a7a7a7] leading-snug mt-0.5">
+            Con el modo DJ de la playlist, combina dos canciones cuando encajen.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch" aria-label="Obtener mashups"
+          aria-checked={mixes}
+          onClick={() => {
+            localStorage.setItem(mashupKey, String(!mixes));
+            setMixes(!mixes);
+          }}
+          className={`w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer ${mixes ? 'bg-[#1ed760]' : 'bg-[#535353]'}`}
+        >
+          <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${mixes ? 'left-[22px]' : 'left-0.5'}`} />
         </button>
       </div>
 

@@ -410,6 +410,16 @@ describe('Playlist Automix', () => {
     const b = { id: 'b', tempo: 122, tempoReliable: true, analysis: { head: { ...edge, bpm: 122 } } };
     const mix = P.planPlaylistPair(a, b, 27);
     assert.equal(mix.syncRate, 120 / 122);
+    for (const seed of [1, 4, 17, 72, 1000]) {
+      assert.deepEqual(P.planPlaylistPair(a, b, seed), mix);
+    }
+    const invalid = { ...edge, bands: Array(768).fill(NaN) };
+    const broken = { ...b, analysis: { head: invalid } };
+    assert.equal(P.planPlaylistPair(a, broken, 27).syncRate, undefined);
+    assert.equal(mix.fusionRejected, undefined);
+    assert.equal(P.planPlaylistPair(a, broken, 27).fusionRejected, 'unsafe-overlap');
+    assert.equal(P.planPlaylistPair(a, { ...b, analysis: {} }, 27).fusionRejected, 'missing-intro');
+    assert.equal(P.planPlaylistPair(a, { ...b, analysis: { ...b.analysis, audioSource: 'preview' } }, 27).fusionRejected, 'preview');
     assert.equal(mix.mixStartSec + mix.compases * 2, 32);
     assert.deepEqual(P.transitionFXLayers(mix, 8), []);
     for (const swapPoint of [0.2, 0.5, 0.8]) {
@@ -457,4 +467,136 @@ describe('DJ set ordering', () => {
     for (let s = 1; s <= 40; s++) strategies.add(P.buildDJSetOrder(tracks, s, infoOf).strategy);
     assert.ok(strategies.size >= 3, [...strategies].join(','));
   });
+});
+
+describe('Playlist recording identity', () => {
+  it('rejects a different stream or an unresolved search for the same track', () => {
+    const src = '/api/audio/stream?trackId=same&videoId=recording-A';
+    assert.equal(F.matchesPlaylistRecording('stream:recording-A', src), true);
+    assert.equal(F.matchesPlaylistRecording('stream:recording-B', src), false);
+    assert.equal(F.matchesPlaylistRecording('stream:same', '/api/audio/stream?trackId=same'), false);
+    assert.equal(F.matchesPlaylistRecording('stream:recording-A', '/api/audio/chunk?videoId=recording-A'), false);
+  });
+  it('distinguishes downloaded blobs and local tracks', () => {
+    assert.equal(F.matchesPlaylistRecording('blob:a', 'blob:a'), true);
+    assert.equal(F.matchesPlaylistRecording('blob:a', 'blob:b'), false);
+    assert.equal(F.matchesPlaylistRecording('local:A', 'blob:b', 'local:A'), true);
+    assert.equal(F.matchesPlaylistRecording('local:B', 'blob:b', 'local:A'), false);
+  });
+  it('requires the ending when upgrading an intro analysis', () => {
+    const intro = { recording: 'stream:A', tempoSource: 'analysis', head: { voiced: [0] } };
+    assert.equal(F.reusableAnalysis(intro, 'stream:A'), true);
+    assert.equal(F.reusableAnalysis(intro, 'stream:A', true), false);
+    const full = { ...intro, tail: { voiced: [0] }, audioSource: 'full' };
+    assert.equal(F.reusableAnalysis(full, 'stream:A', true), true);
+    assert.equal(F.reusableAnalysis(full, 'stream:B', true), false);
+    assert.equal(F.reusableAnalysis({ ...full, audioSource: 'preview' }, 'stream:A', true), false);
+  });
+});
+
+describe('Playlist phrase selection', () => {
+  function pair(note, drift = 0) {
+    const edge = (pitch, offset) => ({
+      startSec: 0, bpm: 120, downbeatSec: 0, bands: Array(768).fill(46), voiced: Array(256).fill(0),
+      beats: { notes: Array(64).fill(pitch), driftMs: Array(64).fill(offset), accents: Array(64).fill(95) }
+    });
+    const common = { tempo: 120, tempoReliable: true, camelot: '8A', keyReliable: true };
+    return [
+      { ...common, id: 'a', analysis: { musicEndSec: 32, tail: edge(1, 0) } },
+      { ...common, id: 'b', analysis: { head: edge(note, drift) } }
+    ];
+  }
+  it('measures aligned beats only on detailed analysis', () => {
+    const signal = synth({ bpm: 120, chord: [57, 60, 64], sec: 35 });
+    const r = A.analyzeAudio([signal], 44100, true);
+    for (const edge of [r.head, r.tail]) {
+      assert.ok(edge.beats.notes.length > 50);
+      assert.ok(edge.beats.notes.some(mask => mask > 0));
+      assert.equal(edge.beats.notes.length, edge.beats.driftMs.length);
+      assert.ok(edge.beats.driftMs.every(Number.isFinite));
+    }
+    assert.equal(A.analyzeAudio([signal], 44100).head.beats, undefined);
+  });
+  it('rejects repeated semitone clashes and persistent offset despite matching global BPM and key', () => {
+    assert.equal(P.planPlaylistPair(...pair(1), 2).syncRate, 1);
+    assert.equal(P.planPlaylistPair(...pair(2), 2).fusionRejected, 'phrase-conflict');
+    assert.equal(P.planPlaylistPair(...pair(1, 90), 2).fusionRejected, 'phrase-conflict');
+    assert.equal(P.planPlaylistPair(...pair(2048), 2).syncRate, undefined);
+  });
+  it('can enter after four instrumental bars but protects a sustained lead', () => {
+    const [a, b] = pair(1);
+    b.analysis.head.beats.notes.fill(2, 0, 16);
+    b.analysis.head.beats.notes.fill(2, 16, 20);
+    const mix = P.planPlaylistPair(a, b, 5);
+    assert.equal(mix.mixInSec, 8);
+    assert.equal(P.planPlaylistPair(a, { ...b, keyReliable: false }, 5).syncRate, undefined);
+    b.analysis.head.voiced.fill(90, 0, 6);
+    assert.equal(P.planPlaylistPair(a, b, 5).syncRate, undefined);
+    b.analysis.head.downbeatSec = 1.28;
+    assert.equal(P.planPlaylistPair(a, b, 5).fusionRejected, 'phrase-conflict');
+  });
+  it('keeps the pickup and aligns the following downbeat', () => {
+    const [a, b] = pair(1);
+    b.analysis.head.downbeatSec = 1.28;
+    b.analysis.head.voiced.fill(90, 0, 7);
+    b.analysis.introEndSec = 1;
+    a.analysis.outroStartSec = 29;
+    const plan = P.planPlaylistPair(a, b, 5);
+    assert.equal(plan.mixInSec, 0);
+    assert.equal(plan.syncRate, 1);
+    assert.ok(Math.abs(plan.mixStartSec + 1.28 + plan.compases * 2 - 32) < 1e-6);
+    const swapSec = plan.swapPoint * plan.compases * 2;
+    assert.ok(Math.abs((swapSec - 1.28) / 2 - Math.round((swapSec - 1.28) / 2)) < 1e-6);
+    assert.ok(Math.abs(Math.sin(Math.PI * (plan.mixStartSec + swapSec) / 2)) < 1e-6);
+  });
+  it('requires local evidence before accepting a 4:3 tempo reference', () => {
+    const full = new Float32Array(3200);
+    const low = new Float32Array(3200);
+    const env = { full, low, fps: 96, latencySec: 0 };
+    for (let i = 0; i < full.length; i += 48) full[i] = 1;
+    assert.equal(A.detectTempo(env, 90).tempo, 120);
+    for (let i = 0; i < low.length; i += 64) {
+      low[i] = 1;
+      full[i] += 0.6;
+    }
+    assert.equal(A.detectTempo(env).tempo, 120);
+    assert.equal(A.detectTempo(env, 90).tempo, 90);
+  });
+});
+
+describe('Instrumental alignment', () => {
+  const sr = 8000;
+  let seed = 12;
+  const noise = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296 - 0.5);
+  const base = Float32Array.from({ length: sr * 8 }, noise);
+  const original = base.map((v, i) => v + 0.12 * Math.sin(i * 0.15));
+  it('recovers the signed offset despite a separate melodic layer', () => {
+    const delayed = new Float32Array(base.length + 640);
+    delayed.set(base, 640);
+    assert.equal(A.alignInstrumental(original, delayed, sr, 0, 6), 0.08);
+    assert.equal(A.alignInstrumental(delayed, original, sr, 1, 6), -0.08);
+  });
+  it('rejects silence, unrelated recordings, repeating loops and changing delay', () => {
+    const loop = base.map((_, i) => base[i % 800]);
+    const shifted = base.slice();
+    shifted.set(base.subarray(4 * sr, 7 * sr), 4 * sr + 100);
+    for (const other of [new Float32Array(base.length), base.map(noise), shifted]) {
+      assert.equal(A.alignInstrumental(original, other, sr, 0, 6), null);
+    }
+    assert.equal(A.alignInstrumental(loop, loop, sr, 0, 6), null);
+  });
+});
+
+it('short mashups require compatible measured edges and leave the default plan intact', () => {
+  const edge = { startSec:0, bands:Array(768).fill(60), bpm:120, downbeatSec:0, voiced:Array(256).fill(0) };
+  const shared = {tempo:120, tempoReliable:true, keyReliable:true, camelot:'9A'};
+  const a = {...shared,id:'a',analysis:{musicEndSec:32,tail:edge,downbeatOffsetSec:0}};
+  const b = {...shared,id:'b',analysis:{head:edge,downbeatOffsetSec:0}};
+  const normal = P.planPlaylistPair(a,b,1);
+  const plan = P.planShortMashup(a,b);
+  assert.ok(plan && plan.compases >= 4 && plan.syncRate === 1);
+  assert.match(plan.reason,/Mashup corto/);
+  assert.equal(P.planShortMashup(a,{...b,keyReliable:false}),null);
+  assert.equal(P.planShortMashup(a,{...b,analysis:{}}),null);
+  assert.deepEqual(P.planPlaylistPair(a,b,1),normal);
 });

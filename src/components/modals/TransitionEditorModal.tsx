@@ -1,3 +1,4 @@
+import { planShortMashup } from '../../services/djMixPlanner';
 import React, { useState, useEffect, useRef } from 'react';
 import type { Track } from '../../types/spotify';
 import {
@@ -382,6 +383,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
     }
     const a = getMixTrackInfo(trackA);
     const b = getMixTrackInfo(trackB);
+    setTiming({compases: 0});
     const shape =
       style === 'blend'
         ? { preset: 'automatica' as TransitionPreset, env: 'superposicion' as VolumeEnvelope, eq: 'intercambio_graves_central' as EQFilterMode, bars: 4, intensity: 'smooth' as const }
@@ -472,7 +474,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   const syncRate = currentStyle === 'blend' ? timing.syncRate : undefined;
 
   // Toggle Audition with Real Songs Audio
-  const handleToggleAudition = async () => {
+  const handleToggleAudition = async (mashup = false) => {
     if (!trackA || !trackB) return;
     auditionRunRef.current += 1;
     const run = auditionRunRef.current;
@@ -519,14 +521,15 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             setIsPlayingAudition(false);
             setIsAuditionLoading(false);
             setAuditionProgress(0);
-          }
+          },
+          mashup
         );
 
         // Stopped by hand (or closed) while loading: nothing to report
         if (!playedReal && run === auditionRunRef.current) {
           setIsAuditionLoading(false);
           setIsPlayingAudition(false);
-          setToastMessage('No se pudieron cargar las dos canciones. Comprueba la conexión e inténtalo otra vez.');
+          setToastMessage(mashup ? 'No se pudo preparar una combinación compatible con estas grabaciones.' : 'No se pudieron cargar las dos canciones. Comprueba la conexión e inténtalo otra vez.');
           setTimeout(() => setToastMessage(null), 3000);
         }
       } catch {
@@ -1187,6 +1190,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             </div>
           </div>
 
+          {audioEngine.canMashup() && <button type="button" className="text-xs font-semibold text-[#1ed760] hover:underline disabled:opacity-50"
+            disabled={isAuditionLoading || isPlayingAudition} onClick={() => handleToggleAudition(true)}>
+            Escuchar mashup automático
+          </button>}
           {/* Visualizer Canvas Container with High-DPI Support */}
           <div
             ref={containerRef}
@@ -1207,7 +1214,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             {/* Center Floating Audition Button (▶ / ■ / Loading spinner) */}
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <button
-                onClick={handleToggleAudition}
+                onClick={() => handleToggleAudition()}
                 className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-black/75 hover:bg-black/90 active:scale-95 border border-white/20 backdrop-blur-md flex items-center justify-center shadow-2xl transition-all cursor-pointer z-30 group"
                 title={
                   isAuditionLoading
@@ -1413,12 +1420,26 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                   <span>✦</span>
                   <span>Automática</span>
                 </button>
+                {audioEngine.canMashup() && (
+                  <button type="button"
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${planReason?.startsWith('Mashup corto') ? 'bg-white text-black' : 'bg-[#242424] hover:bg-[#2e2e2e] text-white border border-white/5'}`}
+                    title="Combina los últimos compases con la entrada de la siguiente canción"
+                    onClick={() => {
+                      const plan = planShortMashup(getMixTrackInfo(trackA),getMixTrackInfo(trackB));
+                      if (!plan) {
+                        setToastMessage('No hay suficientes compases compatibles medidos. Se mantiene la transición actual.');
+                        return;
+                      }
+                      applyConfig(plan);
+                      dirtyRef.current = true;
+                    }}>Mashup corto</button>
+                )}
                 {STYLE_CHIPS.map((s) => (
                   <button
                     key={s.id}
                     onClick={() => handleSelectStyle(s.id)}
                     className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                      currentStyle === s.id ? 'bg-white text-black shadow-md' : 'bg-[#242424] hover:bg-[#2e2e2e] text-white border border-white/5'
+                      !planReason?.startsWith('Mashup corto') && currentStyle === s.id ? 'bg-white text-black shadow-md' : 'bg-[#242424] hover:bg-[#2e2e2e] text-white border border-white/5'
                     }`}
                   >
                     {s.label}

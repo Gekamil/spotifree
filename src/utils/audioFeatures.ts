@@ -162,6 +162,30 @@ export const TRACK_ANALYSIS_EVENT = 'spotifree_track_analysis_updated';
 const ANALYSIS_STORAGE_PREFIX = 'spotifree_track_analysis_v2_';
 const analysisMemory = new Map<string, TrackAnalysisData | null>();
 
+export function playlistSourceVideo(src?: string): string | undefined {
+  if (!src || src.startsWith('blob:')) return;
+  try {
+    const url = new URL(src, 'https://localhost');
+    if (!url.pathname.endsWith('/api/audio/stream')) return;
+    return url.searchParams.get('videoId') || undefined;
+  } catch {
+    return;
+  }
+}
+
+export function matchesPlaylistRecording(recording: string | undefined, src: string | undefined, localId?: string) {
+  if (!recording || !src) return false;
+  if (src.startsWith('blob:')) return recording === src || recording === localId;
+  const video = playlistSourceVideo(src);
+  return !!video && recording === 'stream:' + video;
+}
+
+export function reusableAnalysis(data: TrackAnalysisData | null | undefined, recording: string, needEnd = false) {
+  return data?.tempoSource === 'analysis' && !!data.recording &&
+    (recording === 'lookup' || data.recording === recording) &&
+    (!needEnd || (!!data.tail?.voiced && data.audioSource !== 'preview'));
+}
+
 export function cleanTrackId(id?: string | null): string {
   return (id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
 }
@@ -502,4 +526,3 @@ export function calculateOctaveDelta(bpmA: number, bpmB: number): number {
 }
 
 export const calculateOctaveBpmDelta = calculateOctaveDelta;
-

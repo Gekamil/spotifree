@@ -28,6 +28,7 @@ export interface MixTrackInfo {
 }
 
 export interface PlannedTransition extends DJTransitionConfig {
+  fusionRejected?: string;
   intensity: MixIntensity;
   reason: string;
   mixInSec: number;
@@ -411,6 +412,48 @@ function capitalize(s: string) {
 
 type Edge = NonNullable<TrackAnalysisData['head']>;
 
+// Compare the beats actually heard together. A local grid can run at half
+// or double the transport tempo, so map each time independently.
+function beatIndex(edge: Edge, time: number) {
+  return Math.round((time - edge.downbeatSec!) * edge.bpm! / 60);
+}
+
+function phraseCost(tail: Edge, head: Edge, start: number, cue: number, bars: number, bar: number, barB: number) {
+  const a = tail.beats;
+  const b = head.beats;
+  if (!a || !b) return 0;
+  let tonal = 0, dissonant = 0, strong = 0, late = 0;
+  let accentDifference = 0;
+  for (let beat = 0; beat < bars * 4; beat++) {
+    const i = beatIndex(tail, start + beat * bar / 4);
+    const j = beatIndex(head, cue + beat * barB / 4);
+    const x = a.notes[i], y = b.notes[j];
+    if (x == null || y == null) continue;
+    if (x && y) {
+      tonal++;
+      const neighbours = ((x << 1) | (x >> 1) | (x >> 11) | (x << 11)) & 4095;
+      if (!(x & y) && (neighbours & y)) dissonant++;
+    }
+    accentDifference += Math.abs(a.accents[i] - b.accents[j]) / 100;
+    if (a.accents[i] >= 75 && b.accents[j] >= 75) {
+      strong++;
+      if (Math.abs(a.driftMs[i] - b.driftMs[j] * bar / barB) > 65) late++;
+    }
+  }
+  if (strong >= 4 && late > strong / 2) return Infinity;
+  if (tonal >= 4 && dissonant > tonal / 2) return Infinity;
+  return 0.18 * dissonant / Math.max(4, tonal) + 0.08 * accentDifference / (bars * 4);
+}
+
+function skipsLead(edge: Edge, entry: number, cue: number) {
+  let sustained = 0;
+  for (let t = entry; t < cue; t += 0.125) {
+    sustained = edgeLevels(edge, t)?.voiced ? sustained + 1 : 0;
+    if (sustained >= 3) return true;
+  }
+  return false;
+}
+
 export function edgeLevels(edge: Edge | undefined, sec: number) {
   const pos = edge ? Math.floor((sec - edge.startSec) * 8) * 3 : -1;
   if (!edge || pos < 0 || pos >= edge.bands.length) return null;
@@ -425,12 +468,25 @@ export function edgeLevels(edge: Edge | undefined, sec: number) {
 function overlapCost(tail: Edge, head: Edge, start: number, entry: number, duration: number, rate: number, swap: number) {
   let cost = 0;
   let clashes = 0;
+  let previousPower: number | undefined;
   for (let step = 0; step < 32; step++) {
     const p = (step + 0.5) / 32;
     const a = edgeLevels(tail, start + p * duration);
     const b = edgeLevels(head, entry + p * duration * rate);
     if (!a || !b) return Infinity;
     const overlap = Math.max(0, 1 - Math.abs(p - swap) * 3);
+    // Estimate power along the same equal-power envelope used by the decks.
+    // Prefer a stable handover when two cues have similar spectral overlap.
+    const phase = p < swap ? p / swap : 1 + (p - swap) / (1 - swap);
+    const incoming = Math.sin(phase * Math.PI / 4) ** 2;
+    const powerA = a.low ** 2 + a.mid ** 2 + a.high ** 2;
+    const powerB = b.low ** 2 + b.mid ** 2 + b.high ** 2;
+    const power = powerA * (1 - incoming) + powerB * incoming;
+    if (previousPower !== undefined) {
+      const change = Math.abs(power - previousPower) / (power + previousPower + 0.01);
+      cost += overlap * change * 0.25;
+    }
+    previousPower = power;
     if (overlap > 0.15 && a.voiced && b.voiced) {
       clashes++;
       if (clashes >= 3) return Infinity;
@@ -485,7 +541,14 @@ function planEnergyHandoff(base: PlannedTransition, tail: Edge, head: Edge, end:
   return result;
 }
 
-export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number, nonce = 0): PlannedTransition {
+export function planShortMashup(a: MixTrackInfo, b: MixTrackInfo) {
+  if (a.id === b.id || keyRelation(a,b).relation !== 'compatible' ||
+      !a.analysis?.tail?.voiced?.length || !b.analysis?.head?.voiced?.length) return null;
+  const plan = planPlaylistPair(a,b,0,0,true);
+  return plan.syncRate && plan.compases >= 4 && Math.abs(plan.syncRate - 1) <= 0.035 ? plan : null;
+}
+
+export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number, nonce = 0, shortMashup = false): PlannedTransition {
   const base = { trackAId: a.id, trackBId: b.id, tempoB: b.tempo, camelotA: a.camelot, camelotB: b.camelot };
   const tail = a.analysis?.tail;
   const head = b.analysis?.head;
@@ -521,23 +584,27 @@ export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number,
     const title = sparse && compatible ? 'Entrada progresiva' : 'Fundido de entrada';
     const detail = 'Entrada de B en ' + cue.toFixed(1) + ' s según la intensidad de su inicio. Final de A sin medir.';
     return {
-      ...fallback, title, label: title, reason: detail, explanation: detail, detail,
+      ...fallback, fusionRejected: "missing-outro", title, label: title, reason: detail, explanation: detail, detail,
       compases: fitBars(bars, tempoA), mixInSec: cue, swapPoint: nonce ? 0.32 + rng() * 0.36 : sparse ? 0.38 : 0.62,
       ...(sparse && compatible ? { preset: 'automatica' as const, volumeEnvelope: 'superposicion' as const,
         eqMode: 'intercambio_graves_central' as const } : {}),
     };
   }
-  if (!tail || !head || !end || a.analysis?.audioSource === 'preview' || b.analysis?.audioSource === 'preview') return fallback;
+  if (a.analysis?.audioSource === 'preview' || b.analysis?.audioSource === 'preview') {
+    return { ...fallback, fusionRejected: 'preview' };
+  }
+  if (!tail || !head || !end) return { ...fallback, fusionRejected: !head ? 'missing-intro' : 'missing-outro' };
   const handoff = planEnergyHandoff(fallback, tail, head, end, entry, nonce);
-  if (!known || !tail.bpm || !head.bpm || tail.downbeatSec == null || head.downbeatSec == null ||
-      harmony.relation === 'clash') return handoff;
+  if (!known || !tail.bpm || !head.bpm) return { ...handoff, fusionRejected: 'unmeasured-tempo' };
+  if (tail.downbeatSec == null || head.downbeatSec == null) return { ...handoff, fusionRejected: 'missing-downbeat' };
+  if (harmony.relation === 'clash') return { ...handoff, fusionRejected: 'key-clash' };
   if ([a.analysis, b.analysis].some(data => data?.tempoSource === 'analysis' &&
-      data.head?.voiced && data.downbeatOffsetSec == null)) return handoff;
+      data.head?.voiced && data.downbeatOffsetSec == null)) return { ...handoff, fusionRejected: 'uncertain-grid' };
   const bpmA = edgeTempo(tail.bpm, a.tempo);
   const measuredB = edgeTempo(head.bpm, b.tempo);
   const bpmB = bpmA && measuredB && [measuredB, measuredB * 2, measuredB / 2].find(t => Math.abs(bpmA / t - 1) <= 0.035);
-  if (!bpmA || !bpmB) return handoff;
-  if (nonce % 3 === 1) return handoff;
+  if (!bpmA || !bpmB) return { ...handoff, fusionRejected: 'tempo-mismatch' };
+  if (nonce % 3 === 1) return { ...handoff, fusionRejected: 'editor-variation' };
   const rate = bpmA / bpmB;
 
 
@@ -546,39 +613,85 @@ export function planPlaylistPair(a: MixTrackInfo, b: MixTrackInfo, seed: number,
   const last = tail.downbeatSec + Math.floor((end - tail.downbeatSec) / bar) * bar;
   const first = head.downbeatSec + Math.ceil((entry - 0.06 - head.downbeatSec) / barB) * barB;
   let best = Infinity;
-  let result = handoff;
-  for (const bars of [2, 4, 8]) {
+  let result: PlannedTransition = { ...handoff, fusionRejected: 'no-aligned-phrase' };
+  for (const bars of shortMashup ? [8, 4] : [2, 4, 8]) {
     const duration = bar * bars;
-    const start = last - duration;
-    if (duration > 16 || start < 11 || (bars === 8 && harmony.relation !== 'compatible')) continue;
-    for (let skip = 0; skip <= 2; skip++) {
-      const cue = Math.max(0, first + skip * barB);
-      if (cue > entry + 6 || cue + duration * rate > (b.durationSec ?? 180) - 8) continue;
+    const alignedStart = last - duration;
+    if (duration > 16 || alignedStart < 11 || (bars === 8 && harmony.relation !== 'compatible')) continue;
+    const detailed = !!tail.beats && !!head.beats;
+    const limit = detailed && bars >= 4 ? 4 : 2;
+    for (let skip = 0; skip <= limit; skip++) {
+      let cue = Math.max(0, first + skip * barB);
+      let start = alignedStart;
+      if (cue > entry + (skip === 4 ? 12 : 6) || cue + duration * rate > (b.durationSec ?? 180) - 8) continue;
       // Compare the starts of four-bar groups anchored at the intro and
       // final complete bar. Avoid entering halfway through a long phrase.
-      if (bars >= 4 && skip !== 0) continue;
+      if (bars >= 4 && skip % 4 !== 0) continue;
+      if (detailed && cue > entry && skipsLead(head, entry, cue)) {
+        // Keep the pickup before B's first downbeat. Shift both decks by
+        // the same musical interval so their first complete bars still align.
+        const pickup = (cue - entry) / rate;
+        if (skip || pickup > bar || end - last + pickup >= 4 || alignedStart - pickup < 11) {
+          if (!skip && result.fusionRejected === 'no-aligned-phrase') result.fusionRejected = 'protected-intro';
+          continue;
+        }
+        start -= pickup;
+        cue = entry;
+      }
       const intro = b.analysis?.introEndSec;
       const outro = a.analysis?.outroStartSec;
       // Do not straddle a measured section change on both decks. Leave
       // half a beat for the RMS window around the boundary.
       if (intro != null && outro != null) {
-        const intoA = (outro - start) / bar;
-        const intoB = (intro - cue) / barB;
+        const intoA = (outro - alignedStart) / bar;
+        const intoB = (intro - Math.max(first, cue)) / barB;
         const inside = (position: number) => position > 0.125 && position < bars - 0.125;
         if (inside(intoA) && inside(intoB) && Math.abs(intoA - intoB) > 0.125) continue;
       }
       if (bars >= 4 && harmony.relation === 'unknown' && tail.voiced && head.voiced) continue;
+      const phrase = phraseCost(tail, head, alignedStart, Math.max(first, cue), bars, bar, barB);
+      if (!Number.isFinite(phrase)) {
+        if (best === Infinity) result.fusionRejected = 'phrase-conflict';
+        continue;
+      }
       for (const swap of bars === 2 ? [0.5] : [0.25, 0.5, 0.75]) {
-        const collision = overlapCost(tail, head, start, cue, duration, rate, swap);
-        const score = collision + skip * 0.025 + rng() * 0.065 - Math.log2(bars) * 0.045;
-        if (collision > 0.52 || score >= best) continue;
+        if (best === Infinity) result.fusionRejected = 'unsafe-overlap';
+        // A pickup shifts the start, but the bass exchange belongs on a
+        // downbeat. Pick the nearest complete bar inside the renderer limits.
+        const pickup = (alignedStart - start) / bar;
+        const swapBar = Math.round(swap * bars - pickup);
+        const crossover = (swapBar + pickup) / bars;
+        if (crossover < 0.2 || crossover > 0.8) continue;
+        const collision = overlapCost(tail, head, start, cue, duration, rate, crossover);
+        // Automatic mixes must replay identically across sessions. Only an
+        // explicit request for another idea can vary the ranking.
+        const variation = nonce ? rng() * 0.065 : 0;
+        const offCenter = Math.abs(crossover - 0.5) * 0.04;
+        // For the short mashup one deck should supply a repeating bass bed
+        // while the other carries the midrange. Reject competing leads.
+        let contrast = 0;
+        if (shortMashup) {
+          let dualVoice = 0;
+          for (let beat = 0; beat < bars * 4; beat++) {
+            const offset = (beat + 0.5) * bar / 4;
+            const x = edgeLevels(tail,start + offset);
+            const y = edgeLevels(head,cue + offset * rate);
+            if (!x || !y) continue;
+            if (x.voiced && y.voiced) dualVoice++;
+            contrast += Math.max(x.low * y.mid, y.low * x.mid);
+          }
+          contrast /= bars * 4;
+          if (dualVoice > bars || contrast < 0.025) continue;
+        }
+        const score = collision - contrast * 0.25 + phrase + skip * 0.025 + offCenter + variation - Math.log2(bars) * 0.045;
+        if (!Number.isFinite(score) || collision > 0.52 || score >= best) continue;
         best = score;
-        const title = 'Fusión de ' + bars + ' compases';
-        const detail = 'Salida de A en ' + start.toFixed(1) + ' s y entrada de B en ' + cue.toFixed(1) +
-          ' s. Relevo en el compás ' + (1 + bars * swap) + ' según la energía de graves y medios.';
+        const title = (shortMashup ? 'Mashup corto de ' : 'Fusión de ') + bars + ' compases';
+        const detail = (shortMashup ? title + '. ' : '') + 'Salida de A en ' + start.toFixed(1) + ' s y entrada de B en ' + cue.toFixed(1) +
+          ' s. Relevo en el compás ' + (1 + swapBar) + ' según la energía de graves y medios.';
         result = {
           ...fallback, tempoA: bpmA, tempoB: bpmB, compases: bars, mixStartSec: start,
-          mixInSec: cue, swapPoint: swap, syncRate: rate, preset: 'automatica',
+          mixInSec: cue, swapPoint: crossover, syncRate: rate, preset: 'automatica',
           eqMode: 'intercambio_graves_central', volumeEnvelope: 'superposicion',
           intensity: 'smooth', title, label: title, reason: detail, explanation: detail, detail,
         };
