@@ -319,7 +319,7 @@ function resolveBaseFeature(trackId: string, trackName?: string): AudioFeature {
 }
 
 export async function fetchAudioFeaturesBatch(
-  tracks: Array<{ id: string; name?: string; artists?: Array<{ name: string }> }>, signal?: AbortSignal
+  tracks: Array<{ id: string; name?: string; artists?: Array<{ name: string }> }>, signal?: AbortSignal, onPage?: () => void
 ): Promise<Record<string, AudioFeature>> {
   const result: Record<string, AudioFeature> = {};
   if (!tracks || tracks.length === 0) return result;
@@ -375,6 +375,7 @@ export async function fetchAudioFeaturesBatch(
             setTrackAnalysis(feat.id, {tempo, tempoSource:'deezer', analyzedAt:Date.now()});
           }
         }
+        if (!signal?.aborted) onPage?.();
       } catch { /* A slow page must not hide the rest of the playlist. */ }
     }
   } catch (err) {

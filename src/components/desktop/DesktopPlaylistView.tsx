@@ -620,7 +620,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     const stop = new AbortController();
     registerDJPlaylist(playlist.id);
     const source = dynamicTracks;
-    const updateOrder = (alternate?: {a:string;b:string;rejected?:ReadonlySet<string>}) => {
+    type Alternate = {a:string;b:string;rejected?:ReadonlySet<string>};
+    let pending: Alternate | undefined;
+    const updateOrder = (alternate?: Alternate) => {
       if (cancelled || source.length < 3 || playlist.type === 'artist' || playlist.type === 'album') return;
       const player = usePlayerStore.getState();
       const live = player.currentContextId === playlist.id && !!player.currentTrack;
@@ -632,9 +634,14 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       const locked = live && (audioEngine.djPairLocked() || (player.durationMs > 0 && player.durationMs-player.progressMs<30000));
       // Leave one opener before the first pair so it can render while this track plays.
       const fixed = Math.max(1,current + 1 + (locked ? 2 : 0));
-      if (alternate && (!live || source[current+1]?.id!==alternate.a || source[current+2]?.id!==alternate.b)) return;
+      // A render can fail before the first metadata batch finishes.
+      if (alternate) pending = alternate;
+      if (pending && (!live || source[current+1]?.id !== pending.a || source[current+2]?.id !== pending.b ||
+          player.durationMs-player.progressMs <= 55000)) pending = undefined;
+      alternate = pending;
       const order = alternate ? alternateDJPair(source,current+1,undefined,alternate.rejected) : orderMeasuredDJTracks(source, fixed);
       if (order.every((t,i)=>t.id===source[i].id)) return;
+      pending = undefined;
       const positions = new Map(order.map((t,i)=>[t.id,i]));
       if (source.some((t,i)=>i>0 && positions.get(t.id)! !== positions.get(source[i-1].id)!+1 &&
           djTransitionService.getSavedTransitionConfig(source[i-1].id,t.id))) return;
@@ -648,7 +655,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       if (cancelled) return;
       updateOrder();
       void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
-      void fetchAudioFeaturesBatch(source, stop.signal).then(feats => {
+      void fetchAudioFeaturesBatch(source, stop.signal, () => { if (pending) updateOrder(); }).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
       });
     });
