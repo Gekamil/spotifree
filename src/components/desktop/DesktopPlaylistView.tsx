@@ -39,9 +39,9 @@ import {
   onDownloadsChanged,
 } from '../../utils/offlineStorage';
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
-import { restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
+import { preloadCatalog, restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { djTransitionService } from '../../services/djTransitionService';
-import { alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { selectedMashup, getMixTrackInfo, getDJSessionSeed, alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { AIDJView } from '../dj/AIDJView';
@@ -608,6 +608,13 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       window.localStorage.getItem('spotifree_dj_mode') === 'true'
     );
   });
+  useEffect(() => {
+    if (isAutomixActive || !dynamicTracks?.length) return;
+    const stop = new AbortController();
+    void restoreDJAnalyses(dynamicTracks).catch(()=>{}).then(()=>preloadCatalog(dynamicTracks,stop.signal,()=>{}));
+    return ()=>stop.abort();
+  },[dynamicTracks,isAutomixActive]);
+
   const [audioFeatures, setAudioFeatures] = useState<Record<string, AudioFeature>>({});
   const [transitionModalPair, setTransitionModalPair] = useState<{ trackA: Track; trackB: Track } | null>(null);
   const originalTracksRef = useRef<Track[] | null>(null);
@@ -647,6 +654,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     void restoreDJAnalyses(source).catch(()=>{}).then(() => {
       if (cancelled) return;
       updateOrder();
+      void preloadCatalog(source,stop.signal,updateOrder);
       void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
       void fetchAudioFeaturesBatch(source).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
@@ -2170,10 +2178,24 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     );
   }
 
-  const joined = isAutomixActive && audioEngine.canMashup() ? mixRows
+  const renderedRows = isAutomixActive && audioEngine.canMashup() ? mixRows
     .filter(r => r.context?.replace(/^spotify:playlist:/,'') === playlist.id.replace(/^spotify:playlist:/,''))
     .map(r => ({...r,position:tracks.findIndex((t,i) => t.id === r.first && tracks[i+1]?.id === r.second)}))
     .filter(r => r.position >= 0) : [];
+  const joined: {position:number; ready:boolean}[] = renderedRows.map(r=>({position:r.position,ready:true}));
+  if (isAutomixActive) {
+    const used = new Set(joined.flatMap(r=>[r.position,r.position+1]));
+    const seed = getDJSessionSeed();
+    for(let i=0;i+1<tracks.length;i++){
+      if(used.has(i)||used.has(i+1)) continue;
+      const a=tracks[i], b=tracks[i+1];
+      if(selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed) &&
+         !djTransitionService.getSavedTransitionConfig(a.id,b.id)){
+        joined.push({position:i,ready:false});
+        used.add(i); used.add(i+1);
+      }
+    }
+  }
 
   return (
     <div ref={containerRef} className="select-none min-h-full pb-20 relative bg-[#121212]">
@@ -3026,18 +3048,16 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               const mix = joined.find(r => r.position === index);
               const hidden = joined.some(r => r.position + 1 === index);
               const partner = mix ? tracks[index + 1] : undefined;
-              const rowTitle = partner ? track.name + ' × ' + partner.name : track.name;
-              const playRow = () => partner ? audioEngine.playMixRow(track.id,partner.id) : handleTrackClick(track);
-              const isThisTrackPlaying = isPlaying && currentTrack?.id === (partner?.id ?? track.id);
-              const isThisTrackSelected = currentTrack?.id === (partner?.id ?? track.id);
+              const rowTitle = partner ? 'Mashup · ' + track.name + ' × ' + partner.name : track.name;
+              const playRow = () => partner && mix?.ready ? audioEngine.playMixRow(track.id,partner.id) : handleTrackClick(track);
+              const isThisTrackPlaying = isPlaying && currentTrack?.id === (track.id) || (isAutomixActive && !!partner && currentTrack?.id === partner.id && isPlaying);
+              const isThisTrackSelected = currentTrack?.id === (track.id) || (isAutomixActive && !!partner && currentTrack?.id === partner.id && isPlaying);
               const isLiked = isTrackLiked(track.id, track);
               const isDisliked = isTrackIgnoredOrDisliked(track);
 
               const cleanId = (track.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
               const feat: AudioFeature =
-                audioFeatures[cleanId] ||
-                audioFeatures[track.id] ||
-                resolveClientSideRealFeature(cleanId, track.name, track.artists?.[0]?.name);
+                (isAutomixActive ? undefined : audioFeatures[cleanId]) || resolveClientSideRealFeature(cleanId, track.name, track.artists?.[0]?.name);
 
               return (
                 <React.Fragment key={`${track.id}-${index}`}>

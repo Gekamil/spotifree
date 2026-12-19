@@ -278,29 +278,70 @@ export function resolveClientSideRealFeature(trackId: string, trackName?: string
   if (!measured) return base;
 
   let { key, mode } = base;
-  let camelot = '';
+  let camelot = base.camelot;
   let source: AudioFeature['source'] = measured.tempoSource;
   if (measured.keySource === 'analysis' && typeof measured.key === 'number' && typeof measured.mode === 'number') {
     key = measured.key;
     mode = measured.mode;
     camelot = measured.camelot || getCamelotKey(measured.key, measured.mode);
-    source = 'analysis';
+    source = measured.tempoSource;
   }
   const visuals = getCamelotVisuals(camelot);
   return {
     ...base,
-    tempo: measured.tempo,
+    tempo: measured.tempoSource==='analysis' && (measured.tempoConfidence??0)<0.2 && base.source==='catalog' ? base.tempo : measured.tempo,
     key,
     mode,
     camelot,
     color: visuals.bg,
     textColor: visuals.text,
-    source,
+    source: source==='analysis' && (measured.tempoConfidence??0)<0.2 && base.source==='catalog' ? 'catalog' : source,
   };
 }
 
 // Titles alone cannot distinguish recordings. Treat catalogue matches as references only.
+const catalog = new Map<string,AudioFeature|null>();
+const requested = new Set<string>();
+function catalogFeature(id:string) {
+  if (!catalog.has(id)) {
+    let value = null;
+    try { value = JSON.parse(localStorage.getItem('dj:catalog:'+id) || 'null'); } catch {}
+    catalog.set(id,value);
+  }
+  return catalog.get(id);
+}
+
+export async function preloadCatalog(tracks:{id:string}[], signal:AbortSignal, changed:()=>void) {
+  const ids = [...new Set(tracks.map(t=>cleanTrackId(t.id)))].filter(id=>{
+    const a=getTrackAnalysis(id);
+    return /^[a-zA-Z0-9]{22}$/.test(id) && !(a?.keySource && (a.tempoConfidence??0)>=0.2) && !catalogFeature(id);
+  });
+  for(let i=0;i<ids.length && !signal.aborted;i+=40){
+    const page=ids.slice(i,i+40).filter(id=>!requested.has(id));
+    if(!page.length) continue;
+    page.forEach(id=>requested.add(id));
+    try {
+      const response=await fetch('/api/audio-features',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({catalog:true,ids:page})});
+      if(!response.ok) throw Error();
+      const rows=await response.json();
+      for(const row of rows){
+        const {id,key,mode,tempo}=row;
+        if(!page.includes(id)||!Number.isInteger(key)||key<0||key>11||![0,1].includes(mode)||!Number.isFinite(tempo)||tempo<=40||tempo>=250) continue;
+        const camelot=getCamelotKey(key,mode), visuals=getCamelotVisuals(camelot);
+        const feature:AudioFeature={id,key,mode,tempo:Math.round(tempo),camelot,source:'catalog',color:visuals.bg,textColor:visuals.text};
+        catalog.set(id,feature);
+        FEATURE_CACHE.delete(id);
+        try {localStorage.setItem('dj:catalog:'+id,JSON.stringify(feature));} catch {}
+        window.dispatchEvent(new CustomEvent(TRACK_ANALYSIS_EVENT,{detail:{id}}));
+      }
+      if(!signal.aborted && rows.length) changed();
+    } catch { page.forEach(id=>requested.delete(id)); break; }
+  }
+}
+
 function resolveBaseFeature(trackId: string, trackName?: string): AudioFeature {
+  const remote = catalogFeature(cleanTrackId(trackId));
+  if (remote) return remote;
   const title = normalizeTitle(trackName);
   const item = Object.hasOwn(VERIFIED_CLIENT_DB, title) ? VERIFIED_CLIENT_DB[title] : undefined;
   const camelot = item ? item.camelot || getCamelotKey(item.key, item.mode) : '';
@@ -324,6 +365,10 @@ export async function fetchAudioFeaturesBatch(
   const result: Record<string, AudioFeature> = {};
   if (!tracks || tracks.length === 0) return result;
 
+  if (tracks.length>40) {
+    for(let i=0;i<tracks.length;i+=40) Object.assign(result,await fetchAudioFeaturesBatch(tracks.slice(i,i+40)));
+    return result;
+  }
   const toFetch: Array<{ id: string; name: string; artist: string }> = [];
 
   for (const t of tracks) {
@@ -334,7 +379,9 @@ export async function fetchAudioFeaturesBatch(
       continue;
     }
 
-    if (FEATURE_CACHE.has(cleanId)) {
+    if (catalogFeature(cleanId)) {
+      result[cleanId]=resolveClientSideRealFeature(cleanId,t.name);
+    } else if (FEATURE_CACHE.has(cleanId)) {
       result[cleanId] = FEATURE_CACHE.get(cleanId)!;
     } else if (getTrackAnalysis(cleanId)) {
       // Already measured (real audio analysis or Deezer BPM): no need to ask the server

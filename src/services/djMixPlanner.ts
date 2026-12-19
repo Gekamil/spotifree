@@ -120,9 +120,9 @@ export function getMixTrackInfo(track: Pick<Track, 'id' | 'name' | 'artists' | '
     id: cleanTrackId(track.id),
     name: track.name,
     tempo: feat.source === 'analysis' && (analysis?.tempoConfidence ?? 0) < 0.2 ? 120 : feat.tempo,
-    tempoReliable: feat.source === 'deezer' || (feat.source === 'analysis' && (analysis?.tempoConfidence ?? 0) >= 0.2),
+    tempoReliable: feat.source === 'catalog' || feat.source === 'deezer' || (feat.source === 'analysis' && (analysis?.tempoConfidence ?? 0) >= 0.2),
     camelot: feat.camelot,
-    keyReliable: analysis?.keySource === 'analysis' && Boolean(analysis.camelot),
+    keyReliable: Boolean(feat.camelot),
     keyMeasured: feat.source === 'analysis',
     energy: analysis?.energy,
     analysis,
@@ -985,6 +985,9 @@ export function orderMeasuredDJTracks<T extends Pick<Track,'id'|'name'|'artists'
       const delta = anchor?.tempoReliable ? Math.abs(c.tempo/anchor.tempo-1) : 0;
       const relation = anchor ? keyRelation(anchor,c).relation : 'unknown';
       let score = delta * 100 + (relation === 'compatible' ? -9 : relation === 'clash' ? 12 : 0);
+      if (anchor && anchor.camelot && anchor.camelot===c.camelot) {
+        score -= 38;
+      }
       if (output.length === fixed && c.keyReliable && measured.slice(0,96).some((other,j) =>
           i!==j && Math.abs(c.tempo/other.info.tempo-1)<=0.035 && keyRelation(c,other.info).relation==='compatible')) score -= 100;
       if (anchor?.tempoReliable && delta<=0.035 && relation==='compatible') score -= 30;

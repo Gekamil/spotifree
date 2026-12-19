@@ -337,6 +337,21 @@ async function handleAudioFeatures(req, res) {
         if (raw) body = JSON.parse(raw);
       } catch {}
     }
+    if (body?.catalog === true) {
+      const requested = Array.isArray(body.ids) ? body.ids.slice(0,40).filter(id=>typeof id==='string' && /^[a-zA-Z0-9]{22}$/.test(id)) : [];
+      if (!requested.length) return res.status(200).json([]);
+      try {
+        const response = await fetch('https://api.reccobeats.com/v1/audio-features?ids='+requested.join(','), {signal:AbortSignal.timeout(4500)});
+        if (!response.ok) return res.status(502).json([]);
+        const {content} = await response.json();
+        const matches = [];
+        for (const row of content || []) {
+          const id = String(row?.href || '').match(/spotify\.com\/track\/([a-zA-Z0-9]{22})\b/)?.[1];
+          if (requested.includes(id)) matches.push({id,tempo:row.tempo,key:row.key,mode:row.mode});
+        }
+        return res.status(200).json(matches);
+      } catch { return res.status(502).json([]); }
+    }
     ids = body?.ids || [];
     // The web client sends [{ id, name, artist }]
     tracks = Array.isArray(body?.tracks) ? body.tracks.slice(0, 60) : [];

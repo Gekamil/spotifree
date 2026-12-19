@@ -31,7 +31,7 @@ import {
 } from '../icons/SpotifyNativeIcons';
 import { formatDuration, sanitizePlaylistDescription, toHDImage } from '../../utils/formatters';
 import { useSpotifreeMixes, refreshSpotifreeMixes } from '../../services/spotifreeMixes';
-import { restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
+import { preloadCatalog, restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { searchSpotify, fetchPlaylistRecommendations } from '../../services/spotifyApi';
 import { fetchArtistTopTracks, resolveArtistName } from '../../services/artistService';
 import { fetchAlbumTracks } from '../../services/albumService';
@@ -84,7 +84,7 @@ import { findDeviceMatch } from '../../utils/nativeLocalMusic';
 import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../../utils/playlistCover';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { djTransitionService } from '../../services/djTransitionService';
-import { alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { selectedMashup, getMixTrackInfo, getDJSessionSeed, alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { audioEngine } from '../../services/audioEngine';
 import { AIDJView } from '../dj/AIDJView';
@@ -1420,6 +1420,13 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
 
   // Automix / Transiciones inteligentes (Modo DJ)
   const mixRows = React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
+  useEffect(() => {
+    if (isAutomixActive || !tracks?.length) return;
+    const stop = new AbortController();
+    void restoreDJAnalyses(tracks).catch(()=>{}).then(()=>preloadCatalog(tracks,stop.signal,()=>{}));
+    return ()=>stop.abort();
+  },[tracks,isAutomixActive]);
+
   const [audioFeatures, setAudioFeatures] = useState<Record<string, AudioFeature>>({});
   const originalTracksRef = useRef<Track[] | null>(null);
   useEffect(() => { originalTracksRef.current = null; }, [playlist.id]);
@@ -1457,6 +1464,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     void restoreDJAnalyses(source).catch(()=>{}).then(() => {
       if (cancelled) return;
       updateOrder();
+      void preloadCatalog(source,stop.signal,updateOrder);
       void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
       void fetchAudioFeaturesBatch(source).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
@@ -1792,10 +1800,24 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     );
   }
 
-  const joined = isAutomixActive && audioEngine.canMashup() ? mixRows
+  const renderedRows = isAutomixActive && audioEngine.canMashup() ? mixRows
     .filter(r => r.context?.replace(/^spotify:playlist:/,'') === playlist.id.replace(/^spotify:playlist:/,''))
     .map(r => ({...r,position:displayTracks.findIndex((t,i) => t.id === r.first && displayTracks[i+1]?.id === r.second)}))
     .filter(r => r.position >= 0) : [];
+  const joined: {position:number; ready:boolean}[] = renderedRows.map(r=>({position:r.position,ready:true}));
+  if (isAutomixActive) {
+    const used = new Set(joined.flatMap(r=>[r.position,r.position+1]));
+    const seed = getDJSessionSeed();
+    for(let i=0;i+1<displayTracks.length;i++){
+      if(used.has(i)||used.has(i+1)) continue;
+      const a=displayTracks[i], b=displayTracks[i+1];
+      if(selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed) &&
+         !djTransitionService.getSavedTransitionConfig(a.id,b.id)){
+        joined.push({position:i,ready:false});
+        used.add(i); used.add(i+1);
+      }
+    }
+  }
 
   return (
     <div
@@ -2435,17 +2457,15 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               const mix = joined.find(r => r.position === idx);
               const hidden = joined.some(r => r.position + 1 === idx);
               const partner = mix ? displayTracks[idx + 1] : undefined;
-              const rowTitle = partner ? track.name + ' × ' + partner.name : track.name;
-              const playRow = () => partner ? audioEngine.playMixRow(track.id,partner.id) : handleTrackClick(track);
-              const isThisPlaying = isPlaying && currentTrack?.id === (partner?.id ?? track.id);
+              const rowTitle = partner ? 'Mashup · ' + track.name + ' × ' + partner.name : track.name;
+              const playRow = () => partner && mix?.ready ? audioEngine.playMixRow(track.id,partner.id) : handleTrackClick(track);
+              const isThisPlaying = isPlaying && currentTrack?.id === (track.id) || (isAutomixActive && !!partner && currentTrack?.id === partner.id && isPlaying);
               const trackCover = getTrackCoverUrl(track, isLikedPlaylist ? undefined : playlist.images?.[0]?.url);
               const isLiked = isTrackLiked(track.id, track);
               const isDisliked = Boolean(isNotInterested(track) || isTrackDisliked(track));
               const cleanTrackId = (track.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
               const feat =
-                audioFeatures[cleanTrackId] ||
-                audioFeatures[track.id] ||
-                resolveClientSideRealFeature(cleanTrackId, track.name, track.artists?.[0]?.name);
+                (isAutomixActive ? undefined : audioFeatures[cleanTrackId]) || resolveClientSideRealFeature(cleanTrackId, track.name, track.artists?.[0]?.name);
 
               return (
                 <React.Fragment key={track.id || idx}>
