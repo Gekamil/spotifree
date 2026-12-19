@@ -750,7 +750,7 @@ export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): P
     plan.fxMode = 'ninguno';
     plan.eqMode = style === 'suave' ? 'intercambio_gradual' : 'intercambio_graves_central';
     plan.swapPoint = style === 'marcado' ? 0.625 : style === 'suave' ? 0.375 : 0.5;
-    plan.title = plan.label = 'Transición · ' + style;
+    plan.title = plan.label = 'Mashup ' + style;
     plan.reason = plan.explanation = plan.detail = 'Mismo tono ' + a.camelot + ' · ' + plan.compases + ' compases';
   }
   if (playlist && plan.syncRate) planMemo.set(sourceKey, plan);
@@ -802,7 +802,7 @@ export function computeTransitionGains(
   let out = 1;
   let inn = 0;
 
-  if ((config as Partial<DJTransitionConfig>).title?.startsWith('Transición · ') &&
+  if ((config as Partial<DJTransitionConfig>).title?.startsWith('Mashup ') &&
       !(config as Partial<DJTransitionConfig>).isCustom && config.preset === 'mezcla_voces' && config.swapPoint != null) {
     const ramp = config.swapPoint === 0.625 ? 0.16 : config.swapPoint === 0.375 ? 0.38 : 0.26;
     const ease = (x:number) => (1 - Math.cos(Math.PI * clamp01(x))) / 2;
