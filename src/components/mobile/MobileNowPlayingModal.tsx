@@ -1,3 +1,4 @@
+import {MashupArtwork,mixSources} from '../common/MashupArtwork';
 import React, { useState, useEffect, useRef } from 'react';
 import { MotionCover } from '../common/MotionCover';
 
@@ -397,7 +398,8 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
       });
 
       // Fetch Spotify Canvas video loop dynamically for any track (including searched Deezer/iTunes tracks)
-      fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name).then((cUrl) => {
+      if (mixSources(currentTrack)) setIsCanvasMode(localStorage.getItem('spotifree_hide_canvas')!=='true');
+      if (!mixSources(currentTrack)) fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name).then((cUrl) => {
         if (!cancelled && currentTrackIdRef.current === trackId) {
           if (cUrl) {
             setCanvasUrl(cUrl);
@@ -587,7 +589,8 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
 
   // The Canvas only takes over once its video is really playing (it loads in the background as
   // soon as the song has one): no black screen / Android's default video icon in between
-  const showCanvas = Boolean(isCanvasMode && canvasUrl && canvasReady);
+  const showMixCanvas=!!mixSources(currentTrack) && isCanvasMode && localStorage.getItem('spotifree_hide_canvas')!=='true';
+  const showCanvas = showMixCanvas || Boolean(isCanvasMode && canvasUrl && canvasReady);
 
   return (
     <div
@@ -602,7 +605,8 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
       <div className={`absolute inset-0 pointer-events-none z-0 overflow-hidden transition-opacity duration-700 ease-in-out ${
         showCanvas ? 'opacity-100' : 'opacity-0'
       }`}>
-        {canvasUrl && (
+        {showMixCanvas && <MashupArtwork key={currentTrack.id} track={currentTrack} video/>}
+        {!showMixCanvas && canvasUrl && (
           <video
             key={canvasUrl}
             src={canvasUrl}
@@ -718,7 +722,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
           }`}>
             {displayCover ? (
               // Comes alive with the album's Apple Music animated cover when there is one
-              <MotionCover
+              mixSources(currentTrack) ? <MashupArtwork key={currentTrack.id} track={currentTrack}/> : <MotionCover
                 track={currentTrack}
                 src={displayCover}
                 alt={currentTrack.name}

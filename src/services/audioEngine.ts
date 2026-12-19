@@ -314,6 +314,45 @@ type MixRow = { first:string; second:string; duration:number; context?:string | 
 
 class AudioEngine {
   private mixRows: MixRow[] = [];
+  private readyAudio = new Map<string,{url:string;track:Track}>();
+  private preparingAudio = false;
+
+  public readyTrack(a:string,b:string) {
+    return this.readyAudio.get('local-dj-'+a+'~'+b)?.track;
+  }
+
+  public djQueue(list:Track[],enabled:boolean) {
+    if (!enabled) return list;
+    const queue:Track[]=[];
+    for(let i=0;i<list.length;i++){
+      const item=list[i], next=list[i+1];
+      const mix=next && this.readyTrack(item.id,next.id);
+      if(mix){ queue.push(mix); i++; }
+      else queue.push(item);
+    }
+    return queue;
+  }
+
+  public async preparePlaylistAudio(a:Track,b:Track,valid:()=>boolean) {
+    if(this.preparingAudio || this.renderingPair || this.isAuditioning || !valid() ||
+       this.readyTrack(a.id,b.id) || this.readyAudio.size>=6) return;
+    this.preparingAudio=true;
+    try {
+      const samples=await this.renderMashup(a,b,()=>valid() && !this.isAuditioning);
+      if(!samples || !valid() || samples.length<22050 || !samples.some(x=>Math.abs(x)>0.002)) return;
+      const id='local-dj-'+a.id+'~'+b.id;
+      const duration=Math.round(samples.length*1000/22050);
+      const track={...a,id,uri:'spotify:track:'+id,name:a.name+' × '+b.name,
+        artists:[...a.artists,...b.artists],duration_ms:duration,djSources:[a,b]};
+      const blob=mashupWav(samples);
+      const test=new OfflineAudioContext(1,1,22050);
+      const decoded=await test.decodeAudioData(await blob.arrayBuffer());
+      if(!valid() || decoded.duration<1) return;
+      this.readyAudio.set(id,{url:URL.createObjectURL(blob),track});
+      this.updateRows([...this.mixRows,{first:a.id,second:b.id,duration,active:false}]);
+    } catch { /* Leave both originals available. */ }
+    finally { this.preparingAudio=false; }
+  }
   private mixListeners = new Set<() => void>();
   public subscribeMixRows = (fn: () => void) => {
     this.mixListeners.add(fn);
@@ -592,6 +631,8 @@ class AudioEngine {
 
   private async resolveOfflinePlaybackUrl(track?: Track | null, allowDownloaded = false): Promise<string | null> {
     if (!track?.id) return null;
+    const ready=this.readyAudio.get(track.id);
+    if(ready) return ready.url;
     try {
       const deviceCopy = !isLocalTrackId(track.id) ? findDeviceMatch(track) : null;
       if (track.id.startsWith(DEVICE_PREFIX)) return getDeviceTrackUrl(track.id);
@@ -746,7 +787,7 @@ class AudioEngine {
     if (!el) return;
     el.removeAttribute('data-precued-src');
     const oldBlob = this.activeBlobUrls[deckIndex];
-    if (oldBlob && oldBlob !== srcUrl && oldBlob.startsWith('blob:') && !ownsLocalTrackUrl(oldBlob)) {
+    if (oldBlob && oldBlob !== srcUrl && oldBlob.startsWith('blob:') && !ownsLocalTrackUrl(oldBlob) && ![...this.readyAudio.values()].some(entry=>entry.url===oldBlob)) {
       try { URL.revokeObjectURL(oldBlob); } catch {}
     }
     this.activeBlobUrls[deckIndex] = srcUrl.startsWith('blob:') ? srcUrl : null;
@@ -2217,7 +2258,7 @@ class AudioEngine {
   private mixUrl?: string;
 
   private mixPair() {
-    if (this.mixCooldown > 0 || this.activeMixSequence === this.playSequenceId || !this.canMashup() || this.karaokeState.active || this.currentSpeedRate !== 1) return;
+    if (isDJPlaylist(usePlayerStore.getState().currentContextId) || this.preparingAudio || this.readyAudio.size || this.mixCooldown > 0 || this.activeMixSequence === this.playSequenceId || !this.canMashup() || this.karaokeState.active || this.currentSpeedRate !== 1) return;
     const state = usePlayerStore.getState();
     if (state.repeatMode === 'one' || state.isShuffle || !state.currentTrack) return;
     const [a,b] = state.getUpcomingTracks(2);
@@ -2323,7 +2364,7 @@ class AudioEngine {
       this.cancelMashup = () => finish();
       worker.onmessage = event => finish(event.data?.output);
       worker.onerror = () => finish();
-      worker.postMessage({ type: 'mashup', first, second }, [first.buffer, second.buffer]);
+      worker.postMessage({ type: 'mashup', first, second, tempoA:getMixTrackInfo(a).tempo, tempoB:getMixTrackInfo(b).tempo, auto:this.preparingAudio, tags:[a.name,b.name].join(' ') }, [first.buffer, second.buffer]);
     });
     if (!output || !valid()) return undefined;
     return output;
@@ -5603,7 +5644,7 @@ class AudioEngine {
         const deviceCopy = !isLocalTrackId(trackId) && playing?.id === trackId ? findDeviceMatch(playing) : null;
         if (deviceCopy) console.info('[AudioEngine] Playing the copy on this phone:', playing?.name);
         const shouldCheckDownloaded = this.isDownloadedContextActive();
-        const offlineBlobUrl = trackId.startsWith(DEVICE_PREFIX)
+        const offlineBlobUrl = this.readyAudio.get(trackId)?.url ?? (trackId.startsWith(DEVICE_PREFIX)
           ? getDeviceTrackUrl(trackId)
           : deviceCopy
           ? getDeviceTrackUrl(deviceCopy)
@@ -5611,7 +5652,7 @@ class AudioEngine {
           ? await getLocalTrackUrl(trackId)
           : shouldCheckDownloaded
           ? await getDownloadedTrackBlobUrl(trackId)
-          : null;
+          : null);
         if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) return;
         if (isLocalTrackId(trackId) && !offlineBlobUrl) {
           console.warn('[AudioEngine] Local file not found on this device:', trackId);
@@ -5681,7 +5722,7 @@ class AudioEngine {
       // 0b. SoundCloud tracks (`sc-<id>`): stream MP3 progressive / HLS fMP4 directly via backend
       // `-dup-N` is added by the importer to repeated songs in a playlist; it is still the same SoundCloud track
       const scDirectMatch = cleanNew.match(/^sc-(\d+)(?:-dup-\d+)?$/);
-      const useCatalogStream = this.usePlaylistDeck(trackId);
+      const useCatalogStream = !!preparedUrl && this.usePlaylistDeck(trackId);
       if ((scDirectMatch && !scNativeOverrideId) || useCatalogStream) {
         const scExplicit = scDirectMatch ? 'sc:' + scDirectMatch[1] : null;
         for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);

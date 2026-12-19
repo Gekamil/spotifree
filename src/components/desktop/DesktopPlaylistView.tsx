@@ -600,7 +600,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const sharedMembers = useSharedMembers(sharedCode);
 
   // DJ Mode and Transitions State (Desktop)
-  const mixRows = React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
+  const orderedSession = React.useRef<string>("");
+  React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
   const [isAutomixActive, setIsAutomixActive] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return (
@@ -631,6 +632,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       if (cancelled || source.length < 3 || playlist.type === 'artist' || playlist.type === 'album') return;
       const player = usePlayerStore.getState();
       const live = player.currentContextId === playlist.id && !!player.currentTrack;
+      const session=playlist.id+':'+getDJSessionSeed();
+      if (live || orderedSession.current===session) return;
+      orderedSession.current=session;
       const current = live ? source.findIndex(t=>t.id===player.currentTrack?.id) : -1;
       if (live && (current < 0 || player.isShuffle)) return;
       // Do not discard an independently edited playback queue.
@@ -653,9 +657,38 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     window.addEventListener('spotifree-dj-alternate',alternate);
     void restoreDJAnalyses(source).catch(()=>{}).then(() => {
       if (cancelled) return;
-      updateOrder();
-      void preloadCatalog(source,stop.signal,updateOrder);
-      void prepareDJAnalyses(source, stop.signal, () => audioEngine.djNetworkBusy(), updateOrder);
+      const seed=getDJSessionSeed();
+      const valid=()=>!cancelled && !stop.signal.aborted && getDJSessionSeed()===seed;
+      const catalog=preloadCatalog(source,stop.signal,()=>{});
+      void Promise.race([catalog,new Promise(resolve=>setTimeout(resolve,1800))]).then(async()=>{
+        if(!valid()) return;
+        updateOrder();
+        await new Promise(resolve=>setTimeout(resolve,350));
+        if(!valid()) return;
+        const attempted=new Set<string>();
+        const scan=async()=>{
+          for(let i=0;i+1<source.length && valid();i++){
+            const a=source[i],b=source[i+1];
+            if(audioEngine.readyTrack(a.id,b.id)){i++;continue;}
+            if(source[i+2] && audioEngine.readyTrack(b.id,source[i+2].id)) continue;
+            const key=a.id+'~'+b.id;
+            const free=()=>{
+              const player=usePlayerStore.getState();
+              return valid() && !(player.currentContextId===playlist.id && player.currentTrack &&
+                [a.id,b.id].includes(player.currentTrack.id));
+            };
+            if(!free() || attempted.has(key) || djTransitionService.getSavedTransitionConfig(a.id,b.id) ||
+               !selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed)) continue;
+            attempted.add(key);
+            await audioEngine.preparePlaylistAudio(a,b,free);
+            if(audioEngine.readyTrack(a.id,b.id)) i++;
+          }
+        };
+        await scan();
+        if(!valid()) return;
+        await prepareDJAnalyses(source,stop.signal,()=>audioEngine.djNetworkBusy());
+        if(valid()) await scan();
+      }).catch(()=>{});
       void fetchAudioFeaturesBatch(source).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
       });
@@ -1909,7 +1942,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       showGlobalToast('La lista no tiene canciones disponibles');
       return;
     }
-    const playableTracks = sourceTracks.filter((t) => !isTrackIgnoredOrDisliked(t));
+    const playableTracks = audioEngine.djQueue(sourceTracks.filter((t) => !isTrackIgnoredOrDisliked(t)),isAutomixActive);
     if (playableTracks.length === 0) {
       showGlobalToast('Todas las canciones de esta lista están marcadas como No me gusta');
       return;
@@ -1936,7 +1969,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   };
 
   const handleTrackClick = (track: Track) => {
-    const playableTracks = tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t));
+    const playableTracks = audioEngine.djQueue(tracksWithPlaylistId.filter((t) => !isTrackIgnoredOrDisliked(t)),isAutomixActive);
     if (currentTrack?.id === track.id || matchTrackId(currentTrack?.id, track.id)) {
       const pState = usePlayerStore.getState();
       const cleanPlId = (playlist.id || '').replace(/^spotify:(playlist|album):/i, '').split('?')[0].trim();
@@ -2178,22 +2211,11 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     );
   }
 
-  const renderedRows = isAutomixActive && audioEngine.canMashup() ? mixRows
-    .filter(r => r.context?.replace(/^spotify:playlist:/,'') === playlist.id.replace(/^spotify:playlist:/,''))
-    .map(r => ({...r,position:tracks.findIndex((t,i) => t.id === r.first && tracks[i+1]?.id === r.second)}))
-    .filter(r => r.position >= 0) : [];
-  const joined: {position:number; ready:boolean; duration?:number}[] = renderedRows.map(r=>({position:r.position,ready:true}));
-  if (isAutomixActive) {
-    const used = new Set(joined.flatMap(r=>[r.position,r.position+1]));
-    const seed = getDJSessionSeed();
+  const joined:{position:number;duration:number;audio:Track}[]=[];
+  if(isAutomixActive){
     for(let i=0;i+1<tracks.length;i++){
-      if(used.has(i)||used.has(i+1)) continue;
-      const a=tracks[i], b=tracks[i+1];
-      if(selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed) &&
-         !djTransitionService.getSavedTransitionConfig(a.id,b.id)){
-        joined.push({position:i,ready:false,duration:(a.duration_ms||0)+(b.duration_ms||0)});
-        used.add(i); used.add(i+1);
-      }
+      const audio=audioEngine.readyTrack(tracks[i].id,tracks[i+1].id);
+      if(audio){joined.push({position:i,duration:audio.duration_ms,audio});i++;}
     }
   }
 
@@ -3049,9 +3071,9 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               const hidden = joined.some(r => r.position + 1 === index);
               const partner = mix ? tracks[index + 1] : undefined;
               const rowTitle = partner ? 'Mashup · ' + track.name + ' × ' + partner.name : track.name;
-              const playRow = () => partner && mix?.ready ? audioEngine.playMixRow(track.id,partner.id) : handleTrackClick(track);
-              const isThisTrackPlaying = isPlaying && currentTrack?.id === (track.id) || (isAutomixActive && !!partner && currentTrack?.id === partner.id && isPlaying);
-              const isThisTrackSelected = currentTrack?.id === (track.id) || (isAutomixActive && !!partner && currentTrack?.id === partner.id && isPlaying);
+              const playRow = () => handleTrackClick(mix?.audio ?? track);
+              const isThisTrackPlaying = isPlaying && currentTrack?.id === (mix?.audio.id ?? track.id);
+              const isThisTrackSelected = currentTrack?.id === (mix?.audio.id ?? track.id);
               const isLiked = isTrackLiked(track.id, track);
               const isDisliked = isTrackIgnoredOrDisliked(track);
 
@@ -3319,7 +3341,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                   </div>}
 
                   {/* DJ Transition Connector between tracks */}
-                  {isAutomixActive && !partner && index < tracks.length - 1 && (() => {
+                  {isAutomixActive && !hidden && !partner && index < tracks.length - 1 && (() => {
                     const nextTrack = tracks[index + 1];
                     // Same plan the live mix and the editor use
                     const plannedTrans = djTransitionService.getPlannedTransition(track, nextTrack);

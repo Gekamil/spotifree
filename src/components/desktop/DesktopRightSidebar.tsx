@@ -1,3 +1,4 @@
+import {MashupArtwork,mixSources} from '../common/MashupArtwork';
 import React, { useState, useEffect, useRef } from 'react';
 import { getArtistPicture } from '../../utils/artistImage';
 import { MotionCover } from '../common/MotionCover';
@@ -590,7 +591,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
       setCanvasUrl(null);
 
       // Fetch Spotify Canvas video loop dynamically for any track (including searched Deezer/iTunes tracks)
-      fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name).then((cUrl) => {
+      if (!mixSources(currentTrack)) fetchTrackCanvas(currentTrack.id, currentTrack.name, currentTrack.artists?.[0]?.name).then((cUrl) => {
         if (!cancelled) {
           if (cUrl) {
             const prefHidden = typeof window !== 'undefined' && window.localStorage.getItem('spotifree_hide_canvas') === 'true';
@@ -926,7 +927,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
               </div>
 
               {/* Cover Image with smooth fade, subtle hover zoom & illumination */}
-              <MotionCover
+              {currentTrack && mixSources(currentTrack) ? <MashupArtwork key={currentTrack.id} track={currentTrack} video/> : <MotionCover
                 track={currentTrack}
                 src={hdCover}
                 alt={currentTrack?.name || 'Portada'}
@@ -934,7 +935,7 @@ export const DesktopRightSidebar: React.FC<DesktopRightSidebarProps> = ({ onSele
                 className={`w-full h-full transition-all duration-700 ease-in-out group-hover/npv:scale-[1.03] group-hover/npv:brightness-110 ${
                   isCanvasMode && canvasUrl ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
                 }`}
-              />
+              />}
 
               {/* Subtle Top Scrim + Hover Illumination Sheen */}
               <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/55 via-black/15 to-transparent pointer-events-none z-20 transition-opacity duration-300" />
