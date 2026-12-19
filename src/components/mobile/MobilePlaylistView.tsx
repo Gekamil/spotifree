@@ -2479,7 +2479,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               const mix = joined.find(r => r.position === idx);
               const hidden = joined.some(r => r.position + 1 === idx);
               const partner = mix ? displayTracks[idx + 1] : undefined;
-              const rowTitle = partner ? 'Mashup · ' + track.name + ' × ' + partner.name : track.name;
+              const rowTitle = partner ? (mix && mix.duration<90000?'Mashup corto · ':'Mashup · ') + track.name + ' × ' + partner.name : track.name;
               const playRow = () => handleTrackClick(mix?.audio ?? track);
               const isThisPlaying = isPlaying && currentTrack?.id === (mix?.audio.id ?? track.id);
               const trackCover = getTrackCoverUrl(track, isLikedPlaylist ? undefined : playlist.images?.[0]?.url);

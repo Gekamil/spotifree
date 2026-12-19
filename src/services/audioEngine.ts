@@ -334,6 +334,7 @@ class AudioEngine {
   }
 
   public async preparePlaylistAudio(a:Track,b:Track,valid:()=>boolean) {
+    while(this.preparingAudio && valid()) await new Promise(resolve=>setTimeout(resolve,300));
     if(this.preparingAudio || this.renderingPair || this.isAuditioning || !valid() ||
        this.readyTrack(a.id,b.id) || this.readyAudio.size>=6) return;
     this.preparingAudio=true;
@@ -349,8 +350,9 @@ class AudioEngine {
       const decoded=await test.decodeAudioData(await blob.arrayBuffer());
       if(!valid() || decoded.duration<1) return;
       this.readyAudio.set(id,{url:URL.createObjectURL(blob),track});
+      console.info('[DJ] Mezcla preparada',Math.round(decoded.duration),'s');
       this.updateRows([...this.mixRows,{first:a.id,second:b.id,duration,active:false}]);
-    } catch { /* Leave both originals available. */ }
+    } catch(error) { console.warn('[DJ] No se pudo preparar la pareja',error); }
     finally { this.preparingAudio=false; }
   }
   private mixListeners = new Set<() => void>();
@@ -2324,6 +2326,28 @@ class AudioEngine {
       };
       const pinned = isLocalTrackId(track.id) || !!getSourceOverride(track.id);
       if (pinned && !local) return null;
+      // The analysis endpoint can supply a playable excerpt if the full stream is unavailable.
+      if (!local && this.preparingAudio && !pinned) {
+        const title=track.name, artist=track.artists?.[0]?.name||'';
+        const params=new URLSearchParams({title,artist,q:(title+' '+artist).trim()});
+        try {
+          const response=await fetch(API_BASE+'/api/audio/chunk?'+params,{signal:AbortSignal.timeout(14000)});
+          if(response.ok && valid()){
+            const data=await response.arrayBuffer();
+            if(data.byteLength>60000 && data.byteLength<=24*1024*1024){
+              const clip=await decoder.decodeAudioData(data);
+              if(valid() && clip.duration>=15){
+                const samples=clip.getChannelData(0).slice();
+                if(clip.numberOfChannels>1){
+                  const right=clip.getChannelData(1);
+                  for(let j=0;j<samples.length;j++) samples[j]=(samples[j]+right[j])/2;
+                }
+                return samples;
+              }
+            }
+          }
+        } catch { /* Try the full stream below. */ }
+      }
       const selected = local ? undefined : await this.playlistRecording(track);
       if (!valid()) return null;
       const file = local ? fetch(local).then(r => r.blob()) : readDJStream(track, selected);
@@ -2343,10 +2367,8 @@ class AudioEngine {
       }
       return mono;
     };
-    const first = await read(a);
-    if (!first) return undefined;
-    const second = await read(b);
-    if (!second || !valid()) return undefined;
+    const [first,second]=await Promise.all([read(a),read(b)]);
+    if (!first || !second || !valid()) return undefined;
     const worker = new Worker(new URL('../workers/audioAnalysis.worker.ts', import.meta.url), { type: 'module' });
     onReady?.();
     this.mashupWorker = worker;
