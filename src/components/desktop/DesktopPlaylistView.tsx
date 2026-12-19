@@ -3070,7 +3070,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               const mix = joined.find(r => r.position === index);
               const hidden = joined.some(r => r.position + 1 === index);
               const partner = mix ? tracks[index + 1] : undefined;
-              const rowTitle = partner ? 'Mashup · ' + track.name + ' × ' + partner.name : track.name;
+              const rowTitle = partner ? (mix && mix.duration<90000?'Mashup corto · ':'Mashup · ') + track.name + ' × ' + partner.name : track.name;
               const playRow = () => handleTrackClick(mix?.audio ?? track);
               const isThisTrackPlaying = isPlaying && currentTrack?.id === (mix?.audio.id ?? track.id);
               const isThisTrackSelected = currentTrack?.id === (mix?.audio.id ?? track.id);
