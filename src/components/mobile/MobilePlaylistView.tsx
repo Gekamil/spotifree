@@ -1804,7 +1804,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     .filter(r => r.context?.replace(/^spotify:playlist:/,'') === playlist.id.replace(/^spotify:playlist:/,''))
     .map(r => ({...r,position:displayTracks.findIndex((t,i) => t.id === r.first && displayTracks[i+1]?.id === r.second)}))
     .filter(r => r.position >= 0) : [];
-  const joined: {position:number; ready:boolean}[] = renderedRows.map(r=>({position:r.position,ready:true}));
+  const joined: {position:number; ready:boolean; duration?:number}[] = renderedRows.map(r=>({position:r.position,ready:true}));
   if (isAutomixActive) {
     const used = new Set(joined.flatMap(r=>[r.position,r.position+1]));
     const seed = getDJSessionSeed();
@@ -1813,7 +1813,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       const a=displayTracks[i], b=displayTracks[i+1];
       if(selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed) &&
          !djTransitionService.getSavedTransitionConfig(a.id,b.id)){
-        joined.push({position:i,ready:false});
+        joined.push({position:i,ready:false,duration:(a.duration_ms||0)+(b.duration_ms||0)});
         used.add(i); used.add(i+1);
       }
     }
