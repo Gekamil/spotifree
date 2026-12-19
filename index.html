@@ -113,7 +113,23 @@
     <link rel="preconnect" href="https://music.youtube.com" />
     <link rel="dns-prefetch" href="https://www.youtube.com" />
     <link rel="dns-prefetch" href="https://googlevideo.com" />
-    <script src="https://www.youtube.com/iframe_api"></script>
+    <script async src="https://www.youtube.com/iframe_api"></script>
+    <script>
+      // A stale HTML shell can point to assets retired by a new deployment.
+      window.addEventListener('error',function(event){
+        var target=event.target;
+        if(target && target.tagName==='SCRIPT' && target.type==='module'){
+          console.error('[Spotifree] Entry failed',target.src);
+          try {
+            var key='sf:entry-retry';
+            if(navigator.onLine && Date.now()-Number(sessionStorage.getItem(key)||0)>60000){
+              sessionStorage.setItem(key,String(Date.now()));
+              location.reload();
+            }
+          } catch {}
+        } else if(event.message) console.error('[Spotifree] Startup error',event.message);
+      },true);
+    </script>
   </head>
   <body class="bg-[#121212] text-spotify-textBase select-none overflow-hidden m-0 p-0 antialiased font-sans overscroll-none touch-manipulation">
     <div id="sf-splash" aria-hidden="true"><div class="sf-logo"><img src="/icon-192.png" alt="" width="104" height="104" /></div><div class="sf-bars"><i></i><i></i><i></i><i></i></div></div>
