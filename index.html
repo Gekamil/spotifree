@@ -62,8 +62,8 @@
     <!-- APK launch animation: the official logo with a soft pulse, shown at once (no JS needed) and faded out by main.tsx when the app is ready -->
     <style>
       #sf-splash{display:none}
-      html.sf-native #sf-splash{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:#121212;transition:opacity .45s ease,visibility .45s ease}
-      html.sf-native #sf-splash.sf-hide{opacity:0;visibility:hidden}
+      html.sf-native #sf-splash{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:#121212;transition:opacity .22s ease,visibility .22s ease}
+      html.sf-native #sf-splash.sf-hide{opacity:0;visibility:hidden;pointer-events:none}
       #sf-splash .sf-logo{position:relative;width:104px;height:104px}
       #sf-splash .sf-logo img{position:relative;width:100%;height:100%;border-radius:50%;animation:sf-pop .7s cubic-bezier(.2,.9,.3,1.2) both,sf-breathe 1.8s ease-in-out .7s infinite}
       #sf-splash .sf-logo::before,#sf-splash .sf-logo::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #1ed760;opacity:0;animation:sf-ring 1.8s ease-out .5s infinite}
@@ -113,7 +113,7 @@
     <link rel="preconnect" href="https://music.youtube.com" />
     <link rel="dns-prefetch" href="https://www.youtube.com" />
     <link rel="dns-prefetch" href="https://googlevideo.com" />
-    <script src="https://www.youtube.com/iframe_api"></script>
+    <script async src="https://www.youtube.com/iframe_api"></script>
   </head>
   <body class="bg-[#121212] text-spotify-textBase select-none overflow-hidden m-0 p-0 antialiased font-sans overscroll-none touch-manipulation">
     <div id="sf-splash" aria-hidden="true"><div class="sf-logo"><img src="/icon-192.png" alt="" width="104" height="104" /></div><div class="sf-bars"><i></i><i></i><i></i><i></i></div></div>

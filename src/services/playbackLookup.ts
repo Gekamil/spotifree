@@ -20,9 +20,13 @@ export function rememberPlayable(track:Song,id:string|null) {
   } catch { /* private browsing or quota */ }
 }
 
+export function savedPlayback(track:Song) {
+  return entries().find(([k])=>k===key(track))?.[1];
+}
+
 export async function choosePlayback(track:Song, failed:Set<string>,
   ranked:()=>Promise<string|undefined>, resolve:()=>Promise<string|null>, grace=850) {
-  const saved=entries().find(([k])=>k===key(track))?.[1];
+  const saved=savedPlayback(track);
   if (saved && !failed.has(saved)) return saved;
   if (saved) rememberPlayable(track,null);
   const valid=(id?:string|null)=>id && !failed.has(id) ? id : null;

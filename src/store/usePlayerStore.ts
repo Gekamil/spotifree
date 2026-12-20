@@ -724,8 +724,6 @@ const store = create<PlayerState>((set, get) => ({
     const upcomingCoverSlice = curPlayIdx >= 0
       ? [...activeQueue.slice(curPlayIdx + 1, curPlayIdx + 7), ...activeQueue.slice(0, Math.min(curPlayIdx, 2))]
       : activeQueue.slice(0, 6);
-    hydrateCoversAndSyncStores([hydratedTrack, ...upcomingCoverSlice], set, get);
-
     const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
     if (engine) {
       engine.unlockAudio?.();
@@ -750,6 +748,7 @@ const store = create<PlayerState>((set, get) => ({
       }, 500);
     }
 
+    hydrateCoversAndSyncStores([hydratedTrack, ...upcomingCoverSlice], set, get);
     updateMediaSessionTrack(hydratedTrack, 0);
   },
 
@@ -818,6 +817,7 @@ const store = create<PlayerState>((set, get) => ({
     }
 
     if (safeCurrent) {
+      engine?.warmupInitialTracks?.([safeCurrent]);
       updateMediaSessionTrack(safeCurrent, progressMs / 1000, false);
 
       const curIdx = finalQueue.findIndex((t) => matchTrackId(t.id, safeCurrent.id));

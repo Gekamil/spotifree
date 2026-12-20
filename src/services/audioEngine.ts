@@ -1,4 +1,4 @@
-import { choosePlayback, rememberPlayable } from './playbackLookup';
+import { choosePlayback, rememberPlayable, savedPlayback } from './playbackLookup';
 import { mashupsEnabled } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
@@ -1170,6 +1170,8 @@ class AudioEngine {
    * Ensures zero-lag skipping and flawless instantaneous transitions on both Mobile & Desktop.
    */
   public async preloadUpcomingTracks(tracksToPreload?: (Track | null | undefined)[], due = false) {
+    // Give the first source priority over speculative queue work.
+    if (!due && this.isTransitioning && this.playSequenceId === 1 && Date.now()-this.lastTrackStartTime < 1450) return;
     // Older store/queue hooks also request a preload at play time.
     if (this.playlistMixActive() && !due) return;
     if (this.isPreloadingNext) return;
@@ -2892,11 +2894,8 @@ class AudioEngine {
         }
       });
 
-      // Pre-warm YouTube IFrame API immediately in background across ALL platforms
-      // (Desktop, Mobile, PWA) so tracks begin instantly with 0ms cold-start latency!
-      setTimeout(() => {
-        this.ensureYouTubeReady().catch(() => {});
-      }, 50);
+      // Start both decks alongside app initialization.
+      void this.ensureYouTubeReady().catch(() => {});
     }
   }
 
@@ -5530,61 +5529,57 @@ class AudioEngine {
     return null;
   }
 
-  /**
-   * Pre-warms the top tracks from the home feed or opened playlist in the background.
-   * Caches video IDs and pre-cues the very first track in the YouTube player so that
-   * the instant the user presses play, playback begins in < 100ms with zero cold-start delay.
-   */
+  private warmSequence = 0;
+  private firstCue: {player:any; videoId:string; seconds:number} | null = null;
+
+  // Share the ranked request with Play. No speculative track downloads or queue fan-out.
   public warmupInitialTracks(tracks: Track[]): void {
-    if (!tracks || tracks.length === 0) return;
-    const slice = tracks.slice(0, 8);
-
-    // 1. Resolve and pre-cue first track immediately
-    const first = slice[0];
-    if (first) {
-      const a0 = first.artists?.[0]?.name || '';
-      const q = `${first.name} ${a0}`.trim();
-      const d0 = first.duration_ms ? first.duration_ms / 1000 : undefined;
-      this.resolveVideoId(q, first.id, first.name, a0, d0).then((vid) => {
-        if (!vid && /^sc-(\d+)(?:-dup-\d+)?$/.test(AudioEngine.cleanId(first.id)) && !usePlayerStore.getState().isPlaying) {
-          void this.prepareSoundCloudTrack(first);
-        }
-        // Only on a cold start. With a paused song in the player, cueing another video here made
-        // "play" resume a different song than the one shown.
-        if (vid && !usePlayerStore.getState().isPlaying && !usePlayerStore.getState().currentTrack && !this.currentTrackId) {
-          this.ensureYouTubeReady()
-            .then(() => {
-              if (this.ytPlayer && typeof this.ytPlayer.cueVideoById === 'function') {
-                try {
-                  this.ytPlayer.cueVideoById({ videoId: vid, startSeconds: 0 });
-                } catch {}
-              }
-            })
-            .catch(() => {});
-        }
-      });
-    }
-
-    // 2. Concurrently resolve upcoming tracks into persistent cache in background
-    const bgResolve = () => {
-      slice.slice(1).forEach((t, i) => {
-        setTimeout(() => {
-          if (usePlayerStore.getState().isPlaying) return;
-          const art = t.artists?.[0]?.name || '';
-          const q = `${t.name} ${art}`.trim();
-          const dur = t.duration_ms ? t.duration_ms / 1000 : undefined;
-          if (!VIDEO_ID_CACHE.has(q)) {
-            this.resolveVideoId(q, t.id, t.name, art, dur).catch(() => {});
-          }
-        }, 300 + i * 350);
-      });
+    const state = usePlayerStore.getState();
+    if (state.isPlaying || this.currentTrackId || !tracks?.length) return;
+    const track = state.currentTrack || tracks[0];
+    const generation = ++this.warmSequence;
+    if (!track?.id || !track.name || isLocalTrackId(track.id) || this.isDownloadedContextActive()) return;
+    if (typeof navigator !== 'undefined' && (navigator.onLine === false || (navigator as any).connection?.saveData)) return;
+    const seq = this.playSequenceId;
+    const valid = () => {
+      const now = usePlayerStore.getState();
+      return generation === this.warmSequence && seq === this.playSequenceId && !this.currentTrackId &&
+        !now.isPlaying && (!now.currentTrack || now.currentTrack.id === track.id);
     };
+    const prepare = async () => {
+      if (!valid() || findDeviceMatch(track)) return;
+      const clean = AudioEngine.cleanId(track.id);
+      const manual = getSourceOverride(track.id);
+      if (manual?.startsWith('sc:')) return;
+      const direct = clean.match(/^(?:yt-|rec-ytm?-)([\w-]{11})$/i)?.[1];
+      let id = manual || direct;
+      if (!id && /^sc-\d+/.test(clean)) {
+        const artist=track.artists?.[0]?.name || '';
+        id = await this.resolveVideoId((track.name+' '+artist).trim(),track.id,track.name,artist,track.duration_ms/1000) || undefined;
+        if (!id && valid()) void this.prepareSoundCloudTrack(track);
+      } else if (!id) {
+        id = savedPlayback(track) || (await this.fetchSourceCandidates(track)).find(row=>row.match)?.videoId;
+      }
+      if (!id || !/^[\w-]{11}$/.test(id) || !valid()) return;
+      await this.ensureYouTubeReady();
+      const p = this.ytPlayer;
+      if (!valid() || !p?.cueVideoById || getSourceOverride(track.id) !== manual) return;
+      const now = usePlayerStore.getState();
+      const seconds = now.currentTrack ? Math.floor((now.progressMs || 0)/1000) : 0;
+      if (this.firstCue?.player===p && this.firstCue.videoId===id && this.firstCue.seconds===seconds) return;
+      p.cueVideoById({videoId:id,startSeconds:seconds});
+      this.firstCue = {player:p,videoId:id,seconds};
+    };
+    void prepare().catch(()=>{ /* Play still has all its normal fallbacks. */ });
+  }
 
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(bgResolve);
-    } else {
-      setTimeout(bgResolve, 500);
-    }
+  private consumeFirstCue(videoId:string, seconds:number): boolean {
+    const cue=this.firstCue;
+    this.firstCue=null;
+    try {
+      return !!cue && cue.player===this.ytPlayer && cue.videoId===videoId && cue.seconds===seconds &&
+        cue.player.getPlayerState?.()===5 && cue.player.getVideoData?.()?.video_id===videoId;
+    } catch { return false; }
   }
 
   public async playTrack(trackId: string, query: string, startSeconds = 0) {
@@ -5597,7 +5592,7 @@ class AudioEngine {
         // Already resolving and loading this exact track in active sequence, avoid restarting to 0!
         return;
       }
-      if (startSeconds === 0) {
+      if (startSeconds === 0 && (this.activeEngine === 'youtube' ? this.currentVideoId : this.audio?.currentSrc)) {
         // Already loaded this exact track, resume playback smoothly without duplicate playback!
         this.resume();
         return;
@@ -5659,7 +5654,7 @@ class AudioEngine {
     if (cleanNew !== cleanCur) {
       for (const p of this.ytPlayers) {
         if (p && typeof p.pauseVideo === 'function') {
-          try { p.setVolume?.(0); p.mute?.(); p.pauseVideo(); } catch {}
+          try { p.setVolume?.(0); p.mute?.(); if (p!==this.firstCue?.player || p.getPlayerState?.()!==5) p.pauseVideo(); } catch {}
         }
       }
       for (const a of this.audios) {
@@ -5950,7 +5945,7 @@ class AudioEngine {
 
         this.activeEngine = 'youtube';
         await this.ensureYouTubeReady();
-        if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) {
+        if (this.isExplicitlyPaused || this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) {
           return;
         }
 
@@ -5968,7 +5963,9 @@ class AudioEngine {
             this.ytPlayer.setVolume(isMuted ? 0 : Math.round(this.getEffectiveVolume() * 100));
           }
 
-          this.ytPlayer.loadVideoById({ videoId, startSeconds });
+          if (!this.consumeFirstCue(videoId,startSeconds)) {
+            this.ytPlayer.loadVideoById({ videoId, startSeconds });
+          }
           this.ytPlayer.playVideo();
           this.consecutiveFailedTracks = 0;
           this.startCarrier();
@@ -6002,8 +5999,11 @@ class AudioEngine {
           }
           return;
         }
-      } else {
-        console.warn('[AudioEngine] No videoId resolved, streaming via HTML5 fallback');
+      }
+      // A slow iframe may miss its readiness deadline even with a valid ID.
+      if (this.playSequenceId !== currentSeq || this.isExplicitlyPaused) return;
+      {
+        console.warn('[AudioEngine] Video player unavailable, streaming via HTML5 fallback');
         for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
         for (let i = 0; i < this.audios.length; i++) {
           if (i !== this.activeAudioIndex) this.silenceHtml5Deck(this.audios[i], true);
@@ -6014,7 +6014,7 @@ class AudioEngine {
         this.audio.volume = isMuted ? 0 : this.getEffectiveVolume();
         const fallbackUrl = this.buildStreamUrl(
           curTrk?.id === trackId ? curTrk : ({ id: trackId, name: query, artists: [], duration_ms: 0, album: { id: '', name: '', images: [] } } as Track),
-          query
+          query, videoId
         );
         this.setHtml5DeckSource(this.activeAudioIndex, fallbackUrl, startSeconds);
         try {
@@ -6301,6 +6301,8 @@ class AudioEngine {
   }
 
   public resetForRestoredTrack() {
+    this.firstCue = null;
+    this.warmSequence++;
     this.isExplicitlyPaused = true;
     this.scWarmUntil = 0;
     this.stopSoundCloudWarmTimer();
