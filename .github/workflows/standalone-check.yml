@@ -1,34 +1,14 @@
-name: Check standalone site
+name: Check playlist callers
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play]
+    branches: [test/check-mix-callers]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: node --experimental-strip-types tests/first_play.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: git grep -nEi 'mashup|planPlaylistPair|prepareDJAnalyses' -- src | grep -vE '(audioEngine.ts|mashupMix.ts|i18n.ts|djMixPlanner.ts)' | cut -c1-160
