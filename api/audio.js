@@ -297,7 +297,20 @@ function scoreCandidate(query, expectedTitle, expectedArtist, candTitle, candArt
 // (MUSIC_VIDEO_TYPE_ATV, the album audio with no video intro / outro)
 const YTM_SONGS_PARAMS = 'EgWKAQIIAWoMEA4QChADEAQQCRAF';
 
-async function ytmSearch(q, params) {
+const songSearches = new Map();
+function ytmSearch(q, params) {
+  const key = JSON.stringify([q.trim().toLowerCase(),params]);
+  const hit = songSearches.get(key);
+  if (hit && hit.until > Date.now()) return hit.job;
+  const job = requestYtmSearch(q,params);
+  if (songSearches.size >= 128) songSearches.delete(songSearches.keys().next().value);
+  songSearches.set(key,{job,until:Date.now()+180000});
+  const drop = () => { if (songSearches.get(key)?.job===job) songSearches.delete(key); };
+  job.then(rows=>{ if (!rows.length) drop(); },drop);
+  return job;
+}
+
+async function requestYtmSearch(q, params) {
   const res = await fetchWithTimeout(
     'https://music.youtube.com/youtubei/v1/search',
     {
@@ -351,8 +364,19 @@ async function ytmSearch(q, params) {
   return out.filter((c) => /^[a-zA-Z0-9_-]{11}$/.test(c.videoId));
 }
 
+function alternateTitle(title, artist) {
+  const stem=title.replace(/\s*[(\[]\s*(?:feat\.?\s|ft\.?\s|with\b|official\b|(?:music |lyric )?video\b|lyrics?\b|letra\b|audio oficial\b|v[ií]deo oficial\b|(?:(?:19|20)\d\d\s+)?remaster(?:ed)?\b)[^\])]*[\])]/gi,' ')
+    .replace(/\s+-\s+(?:(?:(?:19|20)\d\d\s+)?remaster(?:ed)?(?:\s+\d{4})?|official (?:audio|video)|lyrics?|letra)$/i,'')
+    .replace(/\s+(?:feat\.?|ft\.)\s+[^()[\]]+$/i,'').replace(/\s+/g,' ').trim();
+  const parts=stem.split(/\s+[-–—]\s+/);
+  if (parts.length>1 && parts[0].toLowerCase()===artist.trim().toLowerCase()) return parts.slice(1).join(' - ');
+  return stem;
+}
+
 function matchWords(s = '') {
-  return normForMatch(s).split(' ').filter((w) => w.length > 2 && !['feat', 'the', 'con', 'and', 'remastered', 'version'].includes(w));
+  const normalized = normForMatch(s);
+  if (!normalized) return String(s).toLowerCase().normalize('NFD').match(/[\p{L}\p{N}]+/gu) || [];
+  return normalized.split(' ').filter((w) => w.length > 2 && !['feat', 'the', 'con', 'and', 'remastered', 'version'].includes(w));
 }
 
 /**
@@ -379,7 +403,7 @@ async function collectCandidates(q, expectedTitle = '', expectedArtist = '', exc
       .toLowerCase()
       .normalize('NFD')
       .replace(/[̀-ͯ]/g, '')
-      .replace(/[^a-z0-9 ]/g, ' ');
+      .replace(/[^\p{L}\p{N} ]/gu, ' ');
     // Artist = the uploader/performer field ("Romeo Santos • Album • 3:56"), not the title:
     // covers say "Song (Romeo Santos)" in the title but are by someone else
     const performer = c.artist
@@ -388,7 +412,7 @@ async function collectCandidates(q, expectedTitle = '', expectedArtist = '', exc
       .toLowerCase()
       .normalize('NFD')
       .replace(/[̀-ͯ]/g, '')
-      .replace(/[^a-z0-9 ]/g, ' ');
+      .replace(/[^\p{L}\p{N} ]/gu, ' ');
     const titleHit = tWords.length === 0 || tWords.some((w) => hay.includes(w));
     // Whole words: "Princesita" is not "Prince"
     const performerWords = new Set(performer.split(/\s+/).filter(Boolean));
@@ -696,16 +720,18 @@ function pickBestAudioFormat(formats = [], preferCompact = false) {
 
   const parseNum = (v) => parseInt(String(v || '0'), 10) || 0;
   const enriched = audios.map((f) => {
-    const mime = (f.mime_type || f.mimeType || f.type || 'audio/mp4').split(';')[0].trim();
+    const rawMime = (f.mime_type || f.mimeType || f.type || 'audio/mp4').split(';')[0].trim().toLowerCase();
+    const mime = ['audio/m4a','audio/x-m4a'].includes(rawMime) ? 'audio/mp4' : rawMime;
     const clen = parseNum(f.content_length ?? f.contentLength ?? f.clen);
     const itag = String(f.itag || '');
-    const bitrate = parseNum(f.averageBitrate ?? f.average_bitrate) || parseNum(f.bitrate)
+    const rate = parseNum(f.averageBitrate ?? f.average_bitrate) || parseNum(f.bitrate) || parseNum(f.audioBitrate ?? f.audio_bitrate);
+    const bitrate = (rate > 0 && rate < 1000 ? rate*1000 : rate)
       || (itag === '141' ? 256000 : itag === '140' ? 128000 : 0);
     const channels = parseNum(f.audioChannels ?? f.audio_channels ?? f.channels);
     const codec = String(f.mime_type || f.mimeType || f.type || '') + ' ' + (f.codecs || f.codec || '');
     const compatible = mime === 'audio/mp4' && channels <= 2 &&
       !/ec-3|ac-3|opus|dts|iamf|ac-4/i.test(codec) &&
-      (itag === '140' || itag === '141' || /mp4a\.40\.2\b/i.test(codec));
+      (itag === '140' || itag === '141' || /mp4a\.40\.2\b/i.test(codec) || /^aac(?:[-_ ]?lc)?$/i.test(f.codec || f.codecs || ""));
     return { url: f.url, mime, clen, bitrate, itag, compatible, channels, ext: mimeToExt(mime) };
   });
 
@@ -1764,8 +1790,7 @@ export default async function handler(req, res) {
     try {
       const list = await collectCandidates(q, title, artist, new Set(), dur);
       if (!list.some(c=>c.match) && title && artist) {
-        const stem=title.replace(/\s*[(\[]\s*(?:feat\.?|ft\.?|with\b|official\b|remaster(?:ed)?\b)[^\])]*[\])]/gi,' ')
-          .replace(/\s+-\s+(?:(?:19|20)\d\d\s+)?remaster(?:ed)?(?:\s+\d{4})?$/i,'').trim();
+        const stem=alternateTitle(title,artist);
         if(stem){
           const extra=await collectCandidates(artist+' '+stem+' audio',stem,artist,new Set(),dur).catch(()=>[]);
           const seen=new Set(extra.filter(c=>c.match).map(c=>c.videoId));

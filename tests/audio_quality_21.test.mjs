@@ -36,3 +36,10 @@ for(const [mix,n] of [[mono,1],[stereo,2]]) {
   assert.equal(view.getUint32(28,true),sr*2*n);
   if(n===2) assert.equal(view.getInt16(46+4*12345,true),Math.round(right[12345]*32767));
 }
+
+const lc={url:'lc',mimeType:'audio/x-m4a',codec:'aac-lc',audioBitrate:256,audioChannels:2};
+assert.equal(pick([base,lc]).url,'lc');
+assert.equal(pick([base,{...lc,codec:'opus'}]).url,'base');
+const alternate=new Function(source.slice(source.indexOf('function alternateTitle'),source.indexOf('function matchWords'))+';return alternateTitle')();
+assert.equal(alternate('Rosalía – Tema (Vídeo Oficial) [Lyrics]','Rosalía'),'Tema');
+assert.equal(alternate('Tema (Live Remix) - 2020 Remaster','Artist'),'Tema (Live Remix)');

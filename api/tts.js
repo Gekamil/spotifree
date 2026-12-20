@@ -29,11 +29,12 @@ async function synthesizeWithAzureSpeech(text, voice = 'es-VE-SebastianNeural', 
   const region = (userRegion || '').trim() || getEnvKey('AZURE_SPEECH_REGION') || 'eastus';
   if (!apiKey) throw new Error('AZURE_SPEECH_KEY is not configured');
 
+  if (!/^[a-z0-9-]+$/i.test(region)) throw new Error('Invalid speech region');
   const locale = voice.split('-').slice(0, 2).join('-');
   const url = `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`;
   const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${locale}">
     <voice name="${voice}">
-      ${text}
+      ${text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')}
     </voice>
   </speak>`;
 

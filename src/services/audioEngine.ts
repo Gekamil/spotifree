@@ -1,3 +1,4 @@
+import { choosePlayback, rememberPlayable } from './playbackLookup';
 import { mashupsEnabled } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
@@ -82,7 +83,9 @@ if (typeof window !== 'undefined') {
 }
 
 function persistVideoId(query: string, videoId: string) {
+  VIDEO_ID_CACHE.delete(query);
   VIDEO_ID_CACHE.set(query, videoId);
+  while (VIDEO_ID_CACHE.size > 500) VIDEO_ID_CACHE.delete(VIDEO_ID_CACHE.keys().next().value!);
   if (typeof window !== 'undefined') {
     try {
       const obj: Record<string, string> = {};
@@ -5339,24 +5342,25 @@ class AudioEngine {
 
     const effectiveDur = durSec > 0 ? durSec : (typeof this.ytPlayer?.getDuration === 'function' ? this.ytPlayer.getDuration() : 0);
     const verdict = judgeSource(track, String(data.title || ''), String(data.author || ''), effectiveDur);
+    if (data.video_id && data.video_id !== this.currentVideoId) return;
     if (verdict.ok) {
+      if (effectiveDur > 0 && data.video_id === this.currentVideoId) rememberPlayable(track,this.currentVideoId);
       this.verifiedSources.add(key);
       return;
     }
 
-    // Mismatch detected! Immediately silence playback to shield user ears from wrong audio
-    try {
-      if (this.ytPlayer && typeof this.ytPlayer.setVolume === 'function') {
-        this.ytPlayer.setVolume(0);
-      }
-    } catch {}
-
+    rememberPlayable(track,null);
     this.verifiedSources.add(key);
     const n = this.autoSwitches.get(track.id) || 0;
     if (n >= 2) return;
     this.autoSwitches.set(track.id, n + 1);
+    const original = this.currentVideoId;
+    try { this.ytPlayer?.setVolume?.(0); } catch {}
     console.warn(`[AudioEngine] Source mismatch for "${track.name}": ${verdict.reason} ("${data.title}" by ${data.author}, ${Math.round(effectiveDur)}s)`);
-    void this.switchSource(null, { reason: verdict.reason }).then((ok) => {
+    void this.switchSource(null, { reason: verdict.reason }).catch(()=>false).then((ok) => {
+      if (!ok && original===this.currentVideoId && track.id===usePlayerStore.getState().currentTrack?.id) {
+        try { this.ytPlayer?.setVolume?.(usePlayerStore.getState().isMuted ? 0 : Math.round(100*this.getEffectiveVolume())); } catch {}
+      }
       if (ok) {
         showGlobalToast(
           useLanguageStore.getState().language === 'en'
@@ -5917,18 +5921,14 @@ class AudioEngine {
       // Keep direct IDs, manual choices and native sources authoritative.
       const native= /^(?:yt-|rec-ytm?-|sc-|local-)/i.test(AudioEngine.cleanId(trackId));
       const manual=getSourceOverride(trackId);
-      const ranked=curTrk?.id===trackId && !native && !manual && !scNativeOverrideId
-        ? this.fetchSourceCandidates(curTrk).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId)
-        : undefined;
-      // Resolve in parallel, but do not let an old negative cache block a playable first result.
-      const previous=scNativeOverrideId ? Promise.resolve(scNativeOverrideId) :
-        this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
-      const preferred=ranked && await Promise.race([ranked,new Promise<undefined>(r=>setTimeout(()=>r(undefined),1800))]);
-      let videoId=scNativeOverrideId || preferred || await previous;
+      const resolve=()=>this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
+      const automatic=curTrk?.id===trackId && !native && !manual && !scNativeOverrideId;
+      let videoId=scNativeOverrideId || (automatic ? await choosePlayback(curTrk!,this.failedVideoIds,
+        ()=>this.fetchSourceCandidates(curTrk!).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId),
+        resolve) : await resolve());
       if(videoId && this.failedVideoIds.has(videoId)) videoId=null;
-      if(!videoId && ranked) videoId=await ranked || null;
-      if(preferred && videoId===preferred && this.playSequenceId===currentSeq && this.currentTrackId===trackId){
-        persistVideoId(query,preferred);
+      if(automatic && videoId && this.playSequenceId===currentSeq && this.currentTrackId===trackId){
+        persistVideoId(query,videoId);
       }
       if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) {
         return;

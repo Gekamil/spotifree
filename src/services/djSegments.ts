@@ -261,7 +261,8 @@ export async function fetchSmartDJRecommendations(
   seedTracks: Track[],
   artists: string[],
   excludeSigsAndIds: Set<string>,
-  targetCount: number = 8
+  targetCount: number = 8,
+  quick = false
 ): Promise<Track[]> {
   const recs: Track[] = [];
   const seen = new Set<string>(excludeSigsAndIds);
@@ -315,7 +316,7 @@ export async function fetchSmartDJRecommendations(
     }
   }
 
-  const ytmPromises = diverseSeeds.map(async (seed) => {
+  const ytmPromises = (quick ? diverseSeeds.slice(0,2) : diverseSeeds).map(async (seed) => {
     if (!seed || !seed.name) return [];
     try {
       const isYtId = (id: string) => /^[a-zA-Z0-9_-]{11}$/.test(id);
@@ -330,7 +331,7 @@ export async function fetchSmartDJRecommendations(
 
       const res = await fetch(
         `/api/audio/recommendations?videoId=${encodeURIComponent(rawVideoId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&limit=10`,
-        { signal: AbortSignal.timeout ? AbortSignal.timeout(5500) : undefined }
+        { signal: AbortSignal.timeout ? AbortSignal.timeout(quick ? 1100 : 5500) : undefined }
       );
       if (res.ok) {
         const data = await res.json();
@@ -348,7 +349,7 @@ export async function fetchSmartDJRecommendations(
   } catch {}
 
   // 2. Discoveries based on user's favorite artists via YouTube Music Radio mixes
-  if (recs.length < targetCount && artists.length > 0) {
+  if (!quick && recs.length < targetCount && artists.length > 0) {
     try {
       const artistYtmPromises = artists.slice(0, 3).map(async (art) => {
         try {
@@ -371,7 +372,7 @@ export async function fetchSmartDJRecommendations(
   }
 
   // 3. Spotify catalog discoveries from user's favorite artists
-  if (recs.length < targetCount && artists.length > 0) {
+  if (!quick && recs.length < targetCount && artists.length > 0) {
     try {
       const artistPromises = artists.slice(0, 3).map((a) => searchArtistTracks(a, 6));
       const artistBatches = await Promise.all(artistPromises);
@@ -380,7 +381,7 @@ export async function fetchSmartDJRecommendations(
   }
 
   // 4. Fallback ONLY if the library was completely empty (e.g. brand new user with no listening history)
-  if (recs.length < targetCount && artists.length === 0) {
+  if (!quick && recs.length < targetCount && artists.length === 0) {
     try {
       const dominantTag = getDominantUserHashtag();
       const flagship = AUTHENTIC_FLAGSHIP_TRACKS[dominantTag] || [];
@@ -443,11 +444,12 @@ export async function buildSegmentedDJSet(opts: { blockSize?: number; exclude?: 
   }
 
   // Fetch smart shuffle recommendations (50/50 balance)
+  const quick = library.length >= 4 && !opts.exclude;
   const smartRecs = await fetchSmartDJRecommendations(
     prioritySeeds,
     artists,
     combinedExclude,
-    blockSize * 4
+    blockSize * 4, quick
   );
 
   let recIdx = 0;
@@ -469,7 +471,7 @@ export async function buildSegmentedDJSet(opts: { blockSize?: number; exclude?: 
   const recHalf = takeRecs(Math.floor(blockSize / 2));
   const openerTracks = (heavyHalf.length > 0 && recHalf.length > 0)
     ? interleave5050(heavyHalf, recHalf, blockSize)
-    : take(shuffle(heavy.slice(0, blockSize * 3)), blockSize);
+    : heavyHalf.concat(recHalf, take(shuffle(heavy), blockSize-heavyHalf.length-recHalf.length));
 
   if (openerTracks.length >= 2) {
     blocks.push({
@@ -501,14 +503,14 @@ export async function buildSegmentedDJSet(opts: { blockSize?: number; exclude?: 
     const own = library.filter((e) => (e.track.artists || []).some((a) => a.name === focusArtist));
     const ownTracks = take(shuffle(own), Math.ceil(blockSize / 2));
     let recArtistTracks = takeRecs(Math.floor(blockSize / 2));
-    if (recArtistTracks.length < Math.floor(blockSize / 2)) {
+    if (!quick && recArtistTracks.length < Math.floor(blockSize / 2)) {
       const more = await searchArtistTracks(focusArtist);
       const moreRecs = more.filter((t) => !librarySigs.has(sigOf(t)) && !used.has(sigOf(t)));
       recArtistTracks = recArtistTracks.concat(takeTracks(shuffle(moreRecs), Math.floor(blockSize / 2) - recArtistTracks.length));
     }
     const artist5050 = (ownTracks.length > 0 && recArtistTracks.length > 0)
       ? interleave5050(ownTracks, recArtistTracks, blockSize)
-      : ownTracks.concat(takeTracks(shuffle(recArtistTracks), blockSize - ownTracks.length));
+      : ownTracks.concat(recArtistTracks);
     if (artist5050.length >= 2) blocks.push({ kind: 'artist-focus', tracks: artist5050, reason: `es uno de sus artistas más escuchados`, focusArtist });
   }
 
@@ -518,7 +520,7 @@ export async function buildSegmentedDJSet(opts: { blockSize?: number; exclude?: 
   const throwbackRecs = takeRecs(Math.floor(blockSize / 2));
   const throwbackTracks = (throwbackHalf.length > 0 && throwbackRecs.length > 0)
     ? interleave5050(throwbackHalf, throwbackRecs, blockSize)
-    : take(shuffle(throwback.filter((e) => e.liked || e.plays > 0).concat(shuffle(throwback))), blockSize);
+    : throwbackHalf.concat(throwbackRecs, take(shuffle(throwback),blockSize-throwbackHalf.length-throwbackRecs.length));
   if (throwbackTracks.length >= 2) blocks.push({ kind: 'throwback', tracks: throwbackTracks, reason: 'canciones de su biblioteca que hace tiempo que no escucha' });
 
   // 5. Liked songs block as filler when the library is small
@@ -528,14 +530,21 @@ export async function buildSegmentedDJSet(opts: { blockSize?: number; exclude?: 
     const likedRecs = takeRecs(Math.floor(blockSize / 2));
     const likedTracks = (likedHalf.length > 0 && likedRecs.length > 0)
       ? interleave5050(likedHalf, likedRecs, blockSize)
-      : take(shuffle(liked), blockSize);
+      : likedHalf.concat(likedRecs, take(shuffle(liked),blockSize-likedHalf.length-likedRecs.length));
     if (likedTracks.length >= 2) blocks.push({ kind: 'liked', tracks: likedTracks, reason: 'canciones que guardó en Me gusta' });
   }
 
   // Fallback: anything in the library
   if (blocks.length === 0) {
+    used.clear();
     const any = take(shuffle(library), blockSize * 3);
     if (any.length > 0) blocks.push({ kind: 'liked', tracks: any, reason: 'canciones de su biblioteca' });
+  }
+
+  if (quick && blocks.length && blocks.reduce((n,b)=>n+b.tracks.length,0)<3) {
+    used.clear();
+    for (const b of blocks) for (const t of b.tracks) used.add(sigOf(t));
+    blocks[0].tracks.push(...take(shuffle(library), Math.max(0,blockSize-blocks[0].tracks.length)));
   }
 
   // Order: opener is ALWAYS the 50/50 heavy rotation mix

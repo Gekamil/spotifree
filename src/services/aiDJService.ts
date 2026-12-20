@@ -147,7 +147,9 @@ function buildDJContext(track?: Track | null): Record<string, unknown> {
   return ctx;
 }
 
+let retryDJAt = 0;
 async function callGroqDJ(payload: any, timeoutMs = 4500): Promise<any | null> {
+  if (Date.now() < retryDJAt) return null;
   try {
     const res = await fetch('/api/groq', {
       method: 'POST',
@@ -161,6 +163,7 @@ async function callGroqDJ(payload: any, timeoutMs = 4500): Promise<any | null> {
     });
     if (!res.ok) return null;
     const data = await res.json();
+    if (!data?.success && /groq: sin clave.*gemini: sin clave/i.test(data?.reason || "")) retryDJAt = Date.now()+300000;
     if (data && !data.success && data.reason) console.info('[AIDJ] AI not available, using local DJ lines:', data.reason);
     return data && data.success ? data : null;
   } catch {
@@ -226,30 +229,16 @@ let introVoiceHeard = false;
 
 async function djSpeak(text: string, set: (p: Partial<AIDJState>) => void) {
   set({ visualizerState: 'speaking', currentMessage: text, displayedTranscript: '' });
-  audioEngine.setDuckedVolume(0.32, 750);
-  let voiceTimer: any = null;
   try {
-    // If voice has not started outputting sound within 1.2s, restore music volume so user never waits in low volume
-    voiceTimer = setTimeout(() => {
-      if (!introVoiceHeard) {
-        audioEngine.restoreDuckedVolume(800);
-      }
-    }, 1200);
-
     const speakPromise = aiDJVoiceService.speak(text, {
       onWord: (_w, partial) => set({ displayedTranscript: partial }),
       onVoiceLevel: (level) => {
         if (level > 0.06) {
           introVoiceHeard = true;
-          if (voiceTimer) {
-            clearTimeout(voiceTimer);
-            voiceTimer = null;
-          }
         }
         set({ voiceLevel: level });
       },
       onEnd: () => {
-        if (voiceTimer) clearTimeout(voiceTimer);
         audioEngine.restoreDuckedVolume(1000);
         set({ visualizerState: usePlayerStore.getState().isPlaying ? 'playing' : 'idle', voiceLevel: 0 });
       },
@@ -265,7 +254,6 @@ async function djSpeak(text: string, set: (p: Partial<AIDJState>) => void) {
   } catch (err) {
     console.warn('[AIDJ] djSpeak error:', err);
   } finally {
-    if (voiceTimer) clearTimeout(voiceTimer);
     audioEngine.restoreDuckedVolume(1000);
     set({ visualizerState: usePlayerStore.getState().isPlaying ? 'playing' : 'idle', voiceLevel: 0 });
   }
@@ -276,7 +264,7 @@ const announcedSegments = new Set<string>();
 /** Asks the AI (in the background) for nicer block intros; keeps the local ones if it is slow. */
 function polishSegmentIntros(segments: DJSegment[], tracks: Track[], set: (fn: (s: AIDJState) => Partial<AIDJState>) => void) {
   const userName = firstName();
-  segments.slice(1).forEach((seg) => {
+  segments.slice(1,2).forEach((seg) => {
     const first = tracks[seg.startIndex];
     if (!first) return;
     callGroqDJ({ action: 'segment', kind: seg.title, reason: seg.reason, currentTrack: first, userName }, 5000).then((r) => {
@@ -286,8 +274,6 @@ function polishSegmentIntros(segments: DJSegment[], tracks: Track[], set: (fn: (
       set((s) => ({ segments: s.segments.map((x) => (x.id === seg.id ? { ...x, intro: speech } : x)) }));
     });
   });
-  // Warm up the local lines too, so the voice starts instantly at each block
-  segments.forEach((s) => aiDJVoiceService.prefetchPhrase(s.intro));
 }
 
 function hydrateAndSyncDJCovers(tracks: Track[], set: any) {
@@ -946,10 +932,6 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
         currentMessage: '',
         displayedTranscript: '',
       });
-      // Defer prefetching quick vibe voices to leave 100% network bandwidth and audio channels for the initial track & greeting
-      setTimeout(() => {
-        prefetchQuickVibeVoices(cleanName);
-      }, 4000);
 
       // 1. Build the set in blocks from the user's real listening (fresh order every time)
       let tracks: Track[] = [];
@@ -1027,6 +1009,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
 
       const firstTrack = tracks[0];
       const introText = cleanTextForNaturalTTS(segments[0]?.intro || buildSegmentIntro({ kind: 'liked' }, firstTrack, cleanName, true));
+      if (options?.speakFirst !== false) aiDJVoiceService.prefetchPhrase(introText);
       announcedSegments.clear();
       if (segments[0]) announcedSegments.add(segments[0].id);
 
@@ -1057,11 +1040,8 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
       get().stopVoiceListening();
       const shouldSpeak = options?.speakFirst ?? true;
 
-      // Start music playback immediately with ducked volume so user NEVER experiences dead silence!
+      // Duck only once the greeting actually starts.
       if (tracks.length > 0) {
-        if (shouldSpeak) {
-          audioEngine.setDuckedVolume(0.32, 750);
-        }
         usePlayerStore.getState().playTrack(tracks[0], tracks, 'dj-session');
       }
 

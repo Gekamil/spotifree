@@ -11,7 +11,7 @@ const root = path.resolve('dist');
 const version = JSON.parse(fs.readFileSync('package.json','utf8')).version;
 const {rewrites} = JSON.parse(fs.readFileSync('vercel.json','utf8'));
 const aliases = rewrites.filter(r => r.destination.startsWith('/api/'));
-const handlers = new Map(['audio','metadata','login','auth','search','lyrics','playlist']
+const handlers = new Map(['audio','metadata','login','auth','search','lyrics','playlist','tts','groq']
   .map(name => ['/api/'+name, () => import('../api/'+name+'.js')]));
 const types = {
   '.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript',
@@ -50,6 +50,12 @@ async function serveApi(req,res,url) {
     }
     try { req.body=JSON.parse(Buffer.concat(parts).toString()||'{}'); }
     catch { return res.status(400).json({error:'Invalid JSON'}); }
+  }
+  if (url.pathname==='/api/tts' || url.pathname==='/api/groq') {
+    res.setHeader('Cache-Control','no-store');
+    if (req.method!=='POST' && req.method!=='GET') return res.status(405).end();
+    if (url.pathname==='/api/tts' && String(req.query.text || req.body?.text || '').length>1200)
+      return res.status(413).json({error:'Speech too long'});
   }
   const handler = (await load()).default;
   return handler(req,res);

@@ -88,7 +88,9 @@ class AIDJVoiceService {
   private currentUtterance: SpeechSynthesisUtterance | null = null;
   private currentAudio: HTMLAudioElement | null = null;
   private unlockedAudio: HTMLAudioElement | null = null;
-  private abortController: AbortController | null = null;
+  private speechRun = 0;
+  private cancelVoice?: () => void;
+  private pendingSpeech = new Map<string,Promise<{url:string;words:WordTiming[]}|null>>();
   private voiceLevelInterval: any = null;
   private cachedSpanishVoice: SpeechSynthesisVoice | null = null;
   private ttsCache: Map<string, string> = new Map();
@@ -152,7 +154,7 @@ class AIDJVoiceService {
       const playPromise = this.unlockedAudio.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise.then(() => {
-          this.unlockedAudio?.pause();
+          if (this.unlockedAudio?.src.startsWith('data:')) this.unlockedAudio.pause();
         }).catch(() => {});
       }
 
@@ -176,7 +178,9 @@ class AIDJVoiceService {
 
   public setConfig(newConfig: Partial<AIDJConfig>) {
     this.config = { ...this.config, ...newConfig };
+    for (const url of this.ttsCache.values()) URL.revokeObjectURL(url);
     this.ttsCache.clear();
+    this.wordCache.clear();
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('spotifree_ai_dj_config', JSON.stringify(this.config));
@@ -218,9 +222,15 @@ class AIDJVoiceService {
   }
 
   /** Audio (blob URL) + word timings; works with the JSON answer and with plain audio */
-  private async fetchSpeech(text: string, lang: string, voice: DJVoiceId, signal?: AbortSignal): Promise<{ url: string; words: WordTiming[] } | null> {
-    const fetchSignal = signal || (AbortSignal.timeout ? AbortSignal.timeout(1500) : undefined);
-    const res = await fetch(`/api/tts?${this.ttsParams(text, lang, voice).toString()}`, { signal: fetchSignal });
+  private async fetchSpeech(text:string, lang:string, voice:DJVoiceId) {
+    const params=this.ttsParams(text,lang,voice);
+    if (this.saveData()) params.set('timings','0');
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),voice==='gemini' || this.config.azureKey ? 7500 : 3600);
+    const res=await fetch('/api/tts',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.fromEntries(params)), signal:controller.signal,
+    }).finally(()=>clearTimeout(timeout));
     if (!res.ok) throw new Error(`TTS API returned ${res.status}`);
     if ((res.headers.get('content-type') || '').includes('json')) {
       const data = await res.json();
@@ -236,10 +246,39 @@ class AIDJVoiceService {
     return { url: URL.createObjectURL(blob), words: [] };
   }
 
+  private saveData() {
+    return typeof navigator !== 'undefined' && !!(navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData;
+  }
+
+  private prepareSpeech(text:string,lang:string,voice:DJVoiceId) {
+    const key = [lang,voice,text].join(':');
+    const url = this.ttsCache.get(key);
+    if (url) return Promise.resolve({url,words:this.wordCache.get(key) || []});
+    const pending = this.pendingSpeech.get(key);
+    if (pending) return pending;
+    const job = this.fetchSpeech(text,lang,voice).then(result=>{
+      if (!result) return null;
+      if (this.ttsCache.size>=12) {
+        const first=this.ttsCache.keys().next().value;
+        if (first) {
+          URL.revokeObjectURL(this.ttsCache.get(first)!);
+          this.ttsCache.delete(first);
+          this.wordCache.delete(first);
+        }
+      }
+      this.ttsCache.set(key,result.url);
+      this.wordCache.set(key,result.words);
+      return result;
+    }).finally(()=>this.pendingSpeech.delete(key));
+    this.pendingSpeech.set(key,job);
+    return job;
+  }
+
   private wordCache: Map<string, WordTiming[]> = new Map();
 
   /** Real loudness of the DJ's voice (drives the sphere), when the audio can be analysed */
   private analyserCtx: AudioContext | null = null;
+  private analysers=new WeakMap<HTMLAudioElement,AnalyserNode>();
   private attachAnalyser(audio: HTMLAudioElement): AnalyserNode | null {
     try {
       const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -251,12 +290,15 @@ class AIDJVoiceService {
         // Not running yet: the element would be silent through the graph. Keep it direct.
         return null;
       }
+      const existing=this.analysers.get(audio);
+      if (existing) return existing;
       const src = ctx.createMediaElementSource(audio);
       const an = ctx.createAnalyser();
       an.fftSize = 512;
       an.smoothingTimeConstant = 0.6;
       src.connect(an);
       an.connect(ctx.destination);
+      this.analysers.set(audio,an);
       return an;
     } catch {
       return null;
@@ -273,15 +315,8 @@ class AIDJVoiceService {
     try {
       const lang = useLanguageStore.getState().language;
       const activeVoice = this.getSelectedVoice();
-      const cacheKey = `${lang}:${activeVoice}:${clean}`;
-      if (this.ttsCache.has(cacheKey)) return;
-      this.fetchSpeech(clean, lang, activeVoice)
-        .then((r) => {
-          if (!r) return;
-          this.ttsCache.set(cacheKey, r.url);
-          this.wordCache.set(cacheKey, r.words);
-        })
-        .catch(() => {});
+      if (!this.saveData() && navigator.onLine!==false && this.pendingSpeech.size<2)
+        void this.prepareSpeech(clean,lang,activeVoice).catch(()=>{});
     } catch {}
   }
 
@@ -420,35 +455,13 @@ class AIDJVoiceService {
    */
   private async speakViaNeuralTTS(text: string, options: DJVoiceOptions = {}): Promise<boolean> {
     try {
-      this.abortController = new AbortController();
-      const signal = this.abortController.signal;
-
+      const run = this.speechRun;
       const lang = useLanguageStore.getState().language;
       const activeVoice = this.getSelectedVoice();
-      const cacheKey = `${lang}:${activeVoice}:${text}`;
-      let audioUrl = this.ttsCache.get(cacheKey);
-      let timings = this.wordCache.get(cacheKey) || [];
-      if (!audioUrl) {
-        const got = await this.fetchSpeech(text, lang, activeVoice, signal);
-        if (!got) {
-          throw new Error('TTS returned incomplete audio blob');
-        }
-        audioUrl = got.url;
-        timings = got.words;
-        if (this.ttsCache.size > 20) {
-          const firstKey = this.ttsCache.keys().next().value;
-          if (firstKey) {
-            const oldUrl = this.ttsCache.get(firstKey);
-            if (oldUrl) URL.revokeObjectURL(oldUrl);
-            this.ttsCache.delete(firstKey);
-            this.wordCache.delete(firstKey);
-          }
-        }
-        this.ttsCache.set(cacheKey, audioUrl);
-        this.wordCache.set(cacheKey, timings);
-      }
-
-      if (!this.isSpeaking) return true;
+      const got = await this.prepareSpeech(text,lang,activeVoice);
+      if (run!==this.speechRun || !this.isSpeaking) return true;
+      if (!got) return false;
+      const audioUrl=got.url, timings=got.words;
 
       // Ensure any previous audio instance is stopped immediately
       if (this.currentAudio) {
@@ -488,9 +501,11 @@ class AIDJVoiceService {
         let safetyTimeout: any = null;
         const words = text.split(/\s+/).filter(Boolean);
 
-        const cleanup = () => {
+        const cleanup = (played=true) => {
           if (isDone) return;
           isDone = true;
+          this.cancelVoice = undefined;
+          audio.onplaying = audio.onended = audio.onerror = null;
           if (safetyTimeout) {
             clearTimeout(safetyTimeout);
             safetyTimeout = null;
@@ -502,6 +517,11 @@ class AIDJVoiceService {
           try {
             audio.pause();
           } catch {}
+          this.currentAudio = null;
+          if (!played || run!==this.speechRun) {
+            resolve(false);
+            return;
+          }
           options.onVoiceLevel?.(0);
           options.onWord?.('', text);
           this.restoreAudio();
@@ -511,14 +531,17 @@ class AIDJVoiceService {
           resolve(true);
         };
 
-        // Safety fallback timer: guarantee cleanup after at most 9s or word duration + 2s
-        const maxExpectedMs = Math.min(9000, Math.max(3000, words.length * 280 + 2000));
-        safetyTimeout = setTimeout(() => {
-          cleanup();
-        }, maxExpectedMs);
+        this.cancelVoice = () => cleanup(false);
+        safetyTimeout = setTimeout(()=>cleanup(false),2800);
+        audio.onplaying = () => {
+          clearTimeout(safetyTimeout);
+          this.duckAudio();
+          const seconds=Number.isFinite(audio.duration) && audio.duration>0 ? audio.duration : words.length*.55;
+          safetyTimeout=setTimeout(()=>cleanup(),Math.max(5000,seconds*1000+3000));
+        };
 
         // The sphere follows the real loudness of the voice when the audio can be analysed
-        const analyser = this.attachAnalyser(audio);
+        const analyser = /Android|iPhone|iPad/i.test(navigator.userAgent) ? null : this.attachAnalyser(audio);
         const samples = analyser ? new Uint8Array(analyser.fftSize) : null;
 
         // Smooth 30ms high-frequency timer for fluid voice level and real-time streaming word subtitles
@@ -574,23 +597,20 @@ class AIDJVoiceService {
 
         audio.onerror = (e) => {
           console.warn('[AIDJVoice] Neural audio playback error:', e);
-          cleanup();
-          resolve(false);
+          cleanup(false);
         };
 
-        // Duck music right as speech playback starts
-        this.duckAudio();
+
         if (typeof window !== 'undefined' && (window as any).speechRecognitionInstance) {
           try { (window as any).speechRecognitionInstance.abort(); } catch {}
         }
         audio.play().catch((err) => {
           console.warn('[AIDJVoice] Play rejected (autoplay block or aborted):', err);
-          cleanup();
-          resolve(false);
+          cleanup(false);
         });
       });
     } catch (e: any) {
-      if (e?.name === 'AbortError') return true;
+
       console.warn('[AIDJVoice] Neural TTS fetch failed, will fallback to speechSynthesis:', e);
       return false;
     }
@@ -612,12 +632,14 @@ class AIDJVoiceService {
     return new Promise((resolve) => {
       const utterance = new SpeechSynthesisUtterance(text);
       this.currentUtterance = utterance;
+      const run=this.speechRun;
 
-      const voice = this.getSpanishVoice();
+      const english=useLanguageStore.getState().language==='en';
+      const voice = english ? null : this.getSpanishVoice();
       if (voice) {
         utterance.voice = voice;
       }
-      utterance.lang = voice ? voice.lang : 'es-ES';
+      utterance.lang = voice ? voice.lang : english ? 'en-US' : 'es-ES';
       utterance.rate = options.rate || 1.16;
       utterance.pitch = options.pitch || 1.0;
 
@@ -650,6 +672,9 @@ class AIDJVoiceService {
         if (isDone) return;
         isDone = true;
         clearInterval(wordInterval);
+        clearTimeout(safetyTimer);
+        if (run!==this.speechRun) { resolve(); return; }
+        this.cancelVoice=undefined;
         clearInterval(this.voiceLevelInterval);
         this.voiceLevelInterval = null;
         options.onVoiceLevel?.(0);
@@ -665,6 +690,7 @@ class AIDJVoiceService {
         finish();
       }, maxSpeechMs);
 
+      this.cancelVoice=finish;
       utterance.onend = () => {
         clearTimeout(safetyTimer);
         finish();
@@ -702,11 +728,14 @@ class AIDJVoiceService {
 
     this.isSpeaking = true;
 
-    // High-fidelity Neural Studio TTS with crisp intonation and zero awkward pauses
+    const run=this.speechRun;
+    const local = typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined';
+    if (local && navigator.onLine===false) return this.speakViaSpeechSynthesis(clean,options);
     const success = await this.speakViaNeuralTTS(clean, options);
+    if (run!==this.speechRun) return;
     if (!success && this.isSpeaking) {
       // The voice service failed: fallback immediately to device speechSynthesis rather than silence
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      if (local) {
         await this.speakViaSpeechSynthesis(clean, options);
         return;
       }
@@ -739,12 +768,9 @@ class AIDJVoiceService {
    */
   public stopSpeaking() {
     this.isSpeaking = false;
-    if (this.abortController) {
-      try {
-        this.abortController.abort();
-      } catch {}
-      this.abortController = null;
-    }
+    this.speechRun++;
+    this.cancelVoice?.();
+    this.cancelVoice=undefined;
     if (this.voiceLevelInterval) {
       clearInterval(this.voiceLevelInterval);
       this.voiceLevelInterval = null;

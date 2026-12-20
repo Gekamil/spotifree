@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { Track } from '../../types/spotify';
 import { SpotifyDJVisualizer } from './SpotifyDJVisualizer';
 import { InteractiveMusicWaves } from './InteractiveMusicWaves';
-import { useAIDJStore, prefetchQuickVibeVoices, DJ_VIBE_PRESETS } from '../../services/aiDJService';
+import { useAIDJStore, DJ_VIBE_PRESETS } from '../../services/aiDJService';
 import { aiDJVoiceService } from '../../services/aiDJVoiceService';
 import { getUserDynamicVibeChips } from '../../services/musicTaggingService';
 import { usePlayerStore } from '../../store/usePlayerStore';
@@ -230,13 +230,6 @@ export const AIDJView: React.FC<AIDJViewProps> = ({ onBack, isMobile = false, on
     setQueueDragY(0);
   };
 
-  // Defer pre-caching quick vibe voices to leave 100% bandwidth for track playback and greeting voice
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      prefetchQuickVibeVoices();
-    }, 3500);
-    return () => clearTimeout(timer);
-  }, []);
 
   // Smooth bottom sheet glide transition for the queue
   useEffect(() => {
