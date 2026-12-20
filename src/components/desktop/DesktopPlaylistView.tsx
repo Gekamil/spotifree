@@ -3081,6 +3081,12 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 <React.Fragment key={`${track.id}-${index}`}>
                   {!hidden && <div
                     data-testid="track-row"
+                    onPointerDown={event=>{
+                      if (!event.isPrimary || event.button!==0 || mix || isDisliked ||
+                          (event.target as Element).closest('button,a,[role="button"]') ||
+                          !useSpotifyDataStore.getState().isAuthenticated) return;
+                      audioEngine.primeSelection(track,playlist.id);
+                    }}
                     onClick={() => playRow()}
                     onMouseEnter={() => setHoveredShortcutTrack(track, dynamicPlaylist.id)}
                     onMouseLeave={() => setHoveredShortcutTrack(null)}

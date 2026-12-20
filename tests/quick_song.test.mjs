@@ -26,3 +26,18 @@ await run(true,{title:'Tema (Live)'},false);
 await run(true,{artist:'Otro'},false);
 await run(true,{type:'MUSIC_VIDEO_TYPE_OMV'},false);
 console.log('RESULT exact studio audio returns early, ambiguous versions and manual search wait for full ranking');
+
+let probes=0;
+const collect=new Function('ytmSearch',body+';return collectCandidates')(async()=>{probes++;return [song]});
+const args=['Tema Artista','Tema','Artista',new Set(),200];
+await collect(...args,true);
+assert.equal(probes,2);
+await collect(...args,true);
+assert.equal(probes,2);
+await collect(...args,false);
+assert.equal(probes,4);
+await collect('Tema Artista','Tema','Artista',new Set([song.videoId]),200,true);
+assert.equal(probes,6);
+await collect('Tema Artista','Tema','Artista',new Set(),210,true);
+assert.equal(probes,8);
+console.log('RESULT exact cache reused, manual, excluded and other lengths rechecked');

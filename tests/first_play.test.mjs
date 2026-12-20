@@ -7,14 +7,14 @@ const code=readFileSync('src/services/audioEngine.ts','utf8');
 const section=(a,b)=>code.slice(code.indexOf(a),code.indexOf(b,code.indexOf(a)));
 const methods=stripTypeScriptTypes('class AudioEngine {static cleanId(id){return id;}'+
   section('  private async prepareQueueSource(', '  public async preloadUpcomingTracks(')+
-  section('  private candidateJobs=', '  private async lookupSourceCandidates')+
+  section('  public primeSelection(', '  private async lookupSourceCandidates')+
   section('  private warmSequence =', '  public async playTrack(')+'}');
 const state={isPlaying:false,currentTrack:null,progressMs:0};
 let manual=null;
 let stored='';
 globalThis.localStorage={getItem:()=>stored,setItem:(k,v)=>{stored=v}};
-const engine=new Function('usePlayerStore','isLocalTrackId','getSourceOverride','findDeviceMatch','savedPlayback',methods+';return new AudioEngine()')(
-  {getState:()=>state},id=>id.startsWith('local-'),()=>manual,()=>null,savedPlayback);
+const engine=new Function('DEVICE_PREFIX','usePlayerStore','isLocalTrackId','getSourceOverride','findDeviceMatch','savedPlayback',methods+';return new AudioEngine()')(
+  "device-",{getState:()=>state},id=>id.startsWith('local-'),()=>manual,()=>null,savedPlayback);
 const tracks=Array.from({length:8},(_,i)=>({id:'s'+i,name:'Song '+i,artists:[{name:'Artist'}]}));
 const id='ABCDEFGHIJK';
 let lookups=0, cues=[],ready=Promise.resolve();
@@ -95,5 +95,16 @@ assert.equal(engine.matchesCue(idle,id,0),true);
 assert.equal(engine.matchesCue(idle,id,30),false);
 idle.getVideoData=()=>({video_id:'different'});
 assert.equal(engine.matchesCue(idle,id,0),false);
+const before=lookups;
+engine.primeSelection(tracks[3]);
+assert.equal(lookups,before+1);
+const [a,b]=await Promise.all([engine.fetchSourceCandidates(tracks[3],true),engine.fetchSourceCandidates(tracks[3],true)]);
+assert.equal(a,b);
+assert.equal(lookups,before+1);
+manual=id;
+engine.primeSelection(tracks[4]);
+manual=null;
+engine.primeSelection({id:'local-1',name:'test'});
+assert.equal(lookups,before+1);
 console.log('RESULT cold play, resume, manual, late response, local and verified ID passed');
 process.exit(0);

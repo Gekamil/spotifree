@@ -323,7 +323,7 @@ function ytmSearch(q, params) {
 
 async function requestYtmSearch(q, params) {
   const res = await fetchWithTimeout(
-    'https://music.youtube.com/youtubei/v1/search',
+    'https://music.youtube.com/youtubei/v1/search?prettyPrint=false',
     {
       method: 'POST',
       headers: {
@@ -395,21 +395,43 @@ function matchWords(s = '') {
  * audio) win over video clips, which often add intros, skits and outros; the length must
  * agree with Spotify's. `match` = same song (title, artist and length agree).
  */
+// Share only exact album matches. Keys include the requested edition and duration.
+const quickAlbums = new Map();
+function albumKey(title,artist,duration) {
+  const clean = s => s.normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
+  return JSON.stringify([clean(title),clean(artist),duration]);
+}
+function exactAlbum(row,title,artist,duration) {
+  if (!row?.match || row.kind!=='audio' || !(duration>35) || Math.abs(row.durationSec-duration)>1) return false;
+  const performer=row.artist.replace(/^(?:Canción|Song)\s*•\s*/i,'').split(' • ')[0].replace(/\s+- Topic$/i,'');
+  return albumKey(row.title,performer,duration)===albumKey(title,artist,duration);
+}
+
 async function collectCandidates(q, expectedTitle = '', expectedArtist = '', excludeSet = new Set(), expectedDurationSec = 0, quick = false) {
+  const sig=expectedTitle && expectedArtist && expectedDurationSec>35 && !excludeSet.size
+    ? albumKey(expectedTitle,expectedArtist,expectedDurationSec) : '';
+  if (quick && sig) {
+    const hit=quickAlbums.get(sig);
+    if (hit && hit.until>Date.now()) return [hit.row];
+    quickAlbums.delete(sig);
+  }
+  const remember = rows => {
+    if (sig && exactAlbum(rows[0],expectedTitle,expectedArtist,expectedDurationSec)) {
+      if (quickAlbums.size>=1024) quickAlbums.delete(quickAlbums.keys().next().value);
+      quickAlbums.set(sig,{row:rows[0],until:Date.now()+3600000});
+    }
+    return rows;
+  };
   const albums = ytmSearch(q, YTM_SONGS_PARAMS).catch(() => []);
   const all = ytmSearch(q).catch(() => []);
   // Only short-circuit playback for an exact album recording. The manual picker always gets both lists.
   if (quick && expectedTitle && expectedArtist && expectedDurationSec > 35) {
     const first = await Promise.race([albums,all]);
-    const exact = s => s.trim().normalize('NFC').toLowerCase();
     const ranked = rankUploads(first,q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec);
-    const top = ranked[0];
-    if (top?.match && top.kind === 'audio' && Math.abs(top.durationSec-expectedDurationSec)<=1 &&
-        exact(top.title)===exact(expectedTitle) &&
-        exact(top.artist.replace(/^(?:Canción|Song)\s*•\s*/i,'').split(' • ')[0])===exact(expectedArtist)) return ranked;
+    if (exactAlbum(ranked[0],expectedTitle,expectedArtist,expectedDurationSec)) return remember(ranked);
   }
   const [songs,general]=await Promise.all([albums,all]);
-  return rankUploads([...songs,...general],q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec);
+  return remember(rankUploads([...songs,...general],q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec));
 }
 
 function rankUploads(uploads,q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec) {

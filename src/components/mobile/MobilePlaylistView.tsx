@@ -2488,6 +2488,12 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               return (
                 <React.Fragment key={track.id || idx}>
                   {!hidden && <div
+                    onPointerUp={event=>{
+                      if (!event.isPrimary || event.button!==0 || mix || isDisliked ||
+                          (event.target as Element).closest('button,a,[role="button"]') ||
+                          !useSpotifyDataStore.getState().isAuthenticated) return;
+                      audioEngine.primeSelection(track,playlist.id);
+                    }}
                     onClick={() => playRow()}
                     className="flex items-center justify-between p-2.5 rounded-lg active:bg-white/10 cursor-pointer transition-colors group"
                   >

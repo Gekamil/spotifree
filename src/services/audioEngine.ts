@@ -675,11 +675,11 @@ class AudioEngine {
     return AudioEngine.cleanId(a.id) === AudioEngine.cleanId(b.id);
   }
 
-  private isDownloadedContextActive(): boolean {
+  private isDownloadedContextActive(requestedContext?:string|null): boolean {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
     try {
       const state = usePlayerStore.getState();
-      const ctx = state.currentContextId || (state.currentTrack as any)?.playlistId;
+      const ctx = requestedContext || state.currentContextId || (state.currentTrack as any)?.playlistId;
       if (!ctx) return false;
       if (
         ctx === LOCAL_FILES_PLAYLIST_ID ||
@@ -4084,9 +4084,21 @@ class AudioEngine {
   }
 
   /** Uploads of a song ranked by the resolver (songs-only "audio" uploads first). */
+  // Start metadata resolution before rebuilding a large playlist. Never change the playing deck here.
+  public primeSelection(track: Track, context?:string|null) {
+    try {
+      if (!track?.id || !track.name || this.currentTrackId===track.id ||
+          /^(?:yt-|rec-ytm?-|sc-|local-)/i.test(AudioEngine.cleanId(track.id)) ||
+          track.id.startsWith(DEVICE_PREFIX) || isLocalTrackId(track.id) || getSourceOverride(track.id) ||
+          navigator.onLine===false || (navigator as any).connection?.saveData ||
+          this.isDownloadedContextActive(context) || findDeviceMatch(track) || savedPlayback(track)) return;
+      void this.fetchSourceCandidates(track,true).catch(()=>{});
+    } catch { /* Playback can still resolve the track on demand. */ }
+  }
+
   private candidateJobs=new Map<string,Promise<SourceCandidate[]>>();
   public fetchSourceCandidates(track:Track,quick=false):Promise<SourceCandidate[]> {
-    const key=JSON.stringify([track.id,track.name,track.artists?.[0]?.name,track.duration_ms,quick]);
+    const key=JSON.stringify([AudioEngine.cleanId(track.id),track.name?.trim(),track.artists?.[0]?.name?.trim(),Math.round((track.duration_ms||0)/1000),quick]);
     const old=this.candidateJobs.get(key);
     if(old) return old;
     const job=this.lookupSourceCandidates(track,quick);
@@ -5359,7 +5371,9 @@ class AudioEngine {
     const verdict = judgeSource(track, String(data.title || ''), String(data.author || ''), effectiveDur);
     if (data.video_id && data.video_id !== this.currentVideoId) return;
     if (verdict.ok) {
-      if (effectiveDur > 0 && data.video_id === this.currentVideoId) rememberPlayable(track,this.currentVideoId);
+      // Early player metadata can lack duration. Retry verification on the next progress tick.
+      if (!(effectiveDur > 0) || !data.video_id) return;
+      rememberPlayable(track,this.currentVideoId);
       this.verifiedSources.add(key);
       return;
     }
@@ -6136,6 +6150,8 @@ class AudioEngine {
   private async resolveAndPlayAlternate(originalQuery: string, failedId?: string, djStartup = false) {
     if (failedId) {
       this.failedVideoIds.add(failedId);
+      const playing=usePlayerStore.getState().currentTrack;
+      if (playing && savedPlayback(playing)===failedId) rememberPlayable(playing,null);
     }
     const ownerSeq = this.playSequenceId;
     const ownerTrackId = this.currentTrackId;

@@ -15,8 +15,8 @@ export function rememberPlayable(track:Song,id:string|null) {
   try {
     const sig=key(track);
     const rows=entries().filter(([k])=>k!==sig);
-    if (id) rows.unshift([sig,id,Date.now()+86400000]);
-    localStorage.setItem(storageKey,JSON.stringify(rows.slice(0,128)));
+    if (id) rows.unshift([sig,id,Date.now()+7*86400000]);
+    localStorage.setItem(storageKey,JSON.stringify(rows.slice(0,256)));
   } catch { /* private browsing or quota */ }
 }
 

@@ -18,11 +18,15 @@ import { useUIStore } from './useUIStore';
 import { useSpotifyDataStore } from './useSpotifyDataStore';
 import { recordRecentPlaylistUsage, recordPlaylistPlayCount } from '../utils/recentPlaylists';
 
+function queueIdentity(id?:string|null) {
+  return (id || '').replace(/^spotify:track:/i,'').replace(/^(search-add-|artist-song-|imported-|itunes-|search-)/i,'').split('?')[0].trim().toLowerCase();
+}
+
 export function matchTrackId(a?: string | null, b?: string | null): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
-  const ca = a.replace(/^spotify:track:/i, '').replace(/^(search-add-|artist-song-|imported-|itunes-|search-)/i, '').split('?')[0].trim().toLowerCase();
-  const cb = b.replace(/^spotify:track:/i, '').replace(/^(search-add-|artist-song-|imported-|itunes-|search-)/i, '').split('?')[0].trim().toLowerCase();
+  const ca = queueIdentity(a);
+  const cb = queueIdentity(b);
   return Boolean(ca && cb && ca === cb);
 }
 
@@ -585,6 +589,10 @@ const store = create<PlayerState>((set, get) => ({
     const cleanCur = (state.currentTrack?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
     const cleanNew = (hydratedTrack?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
 
+    if (cleanNew !== cleanCur && typeof window !== 'undefined') {
+      (window as any).__audioEngine?.primeSelection?.(hydratedTrack,contextId);
+    }
+
     // Guard originalQueue against smart recommendations and preserve original un-shuffled playlist order
     const isClickFromActiveQueue = Boolean(
       newQueue &&
@@ -619,7 +627,7 @@ const store = create<PlayerState>((set, get) => ({
                 (!isExcludedTrack(t) || t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id))
             )
           : rawOriginal;
-        activeQueue = filteredClickQueue.map(hydrateTrackCoverSync);
+        activeQueue = isClickFromActiveQueue ? filteredClickQueue.map(hydrateTrackCoverSync) : rawOriginal.slice();
       }
     } else {
       const exists = state.queue.some((t) => t && (t.id === hydratedTrack.id || matchTrackId(t.id, hydratedTrack.id)));
@@ -677,7 +685,8 @@ const store = create<PlayerState>((set, get) => ({
 
     let nextPreselectedId: string | null = null;
     if (isShuffleActive && activeQueue.length > 1) {
-      const unplayed = activeQueue.filter((t) => !updatedShuffle.some((id) => matchTrackId(id, t.id)));
+      const played = new Set(updatedShuffle.map(id=>queueIdentity(id)));
+      const unplayed = activeQueue.filter(t=>!played.has(queueIdentity(t.id)));
       if (unplayed.length > 0) {
         const rnd = Math.floor(Math.random() * unplayed.length);
         nextPreselectedId = unplayed[rnd].id;
