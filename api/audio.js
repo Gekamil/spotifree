@@ -395,15 +395,28 @@ function matchWords(s = '') {
  * audio) win over video clips, which often add intros, skits and outros; the length must
  * agree with Spotify's. `match` = same song (title, artist and length agree).
  */
-async function collectCandidates(q, expectedTitle = '', expectedArtist = '', excludeSet = new Set(), expectedDurationSec = 0) {
-  const [songs, general] = await Promise.all([
-    ytmSearch(q, YTM_SONGS_PARAMS).catch(() => []),
-    ytmSearch(q).catch(() => []),
-  ]);
+async function collectCandidates(q, expectedTitle = '', expectedArtist = '', excludeSet = new Set(), expectedDurationSec = 0, quick = false) {
+  const albums = ytmSearch(q, YTM_SONGS_PARAMS).catch(() => []);
+  const all = ytmSearch(q).catch(() => []);
+  // Only short-circuit playback for an exact album recording. The manual picker always gets both lists.
+  if (quick && expectedTitle && expectedArtist && expectedDurationSec > 35) {
+    const first = await Promise.race([albums,all]);
+    const exact = s => s.trim().normalize('NFC').toLowerCase();
+    const ranked = rankUploads(first,q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec);
+    const top = ranked[0];
+    if (top?.match && top.kind === 'audio' && Math.abs(top.durationSec-expectedDurationSec)<=1 &&
+        exact(top.title)===exact(expectedTitle) &&
+        exact(top.artist.replace(/^(?:Canción|Song)\s*•\s*/i,'').split(' • ')[0])===exact(expectedArtist)) return ranked;
+  }
+  const [songs,general]=await Promise.all([albums,all]);
+  return rankUploads([...songs,...general],q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec);
+}
+
+function rankUploads(uploads,q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec) {
   const byId = new Map();
   const tWords = matchWords(expectedTitle || q);
   const aWords = matchWords(expectedArtist);
-  for (const c of [...songs, ...general]) {
+  for (const c of uploads) {
     if (excludeSet.has(c.videoId)) continue;
     const isAudio = c.type === 'MUSIC_VIDEO_TYPE_ATV';
     let score = scoreCandidate(q, expectedTitle, expectedArtist, c.title, c.artist, c.durationSec, expectedDurationSec);
@@ -1820,7 +1833,7 @@ export default async function handler(req, res) {
     if (dur <= 35) dur = 0; // Ignore iTunes / Apple 30s preview metadata
     if (!q) return res.status(400).json({ error: 'Missing query' });
     try {
-      const list = await collectCandidates(q, title, artist, new Set(), dur);
+      const list = await collectCandidates(q, title, artist, new Set(), dur, req.query?.quick === '1');
       if (!list.some(c=>c.match) && title && artist) {
         const stem=alternateTitle(title,artist);
         if(stem){

@@ -1,7 +1,7 @@
 name: Check standalone site
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality]
+    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed]
 permissions:
   contents: read
 jobs:
@@ -27,6 +27,7 @@ jobs:
         run: node --experimental-strip-types tests/audio_dynamics.test.mjs
       - run: node --experimental-strip-types tests/first_play.test.mjs
       - run: node --experimental-strip-types tests/playlist_opt_in.test.mjs
+      - run: node tests/quick_song.test.mjs
       - run: npm run build
       - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
       - run: node --experimental-strip-types tests/audio_quality_21.test.mjs

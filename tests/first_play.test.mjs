@@ -6,6 +6,7 @@ import {choosePlayback, savedPlayback, rememberPlayable} from '../src/services/p
 const code=readFileSync('src/services/audioEngine.ts','utf8');
 const section=(a,b)=>code.slice(code.indexOf(a),code.indexOf(b,code.indexOf(a)));
 const methods=stripTypeScriptTypes('class AudioEngine {static cleanId(id){return id;}'+
+  section('  private async prepareQueueSource(', '  public async preloadUpcomingTracks(')+
   section('  private candidateJobs=', '  private async lookupSourceCandidates')+
   section('  private warmSequence =', '  public async playTrack(')+'}');
 const state={isPlaying:false,currentTrack:null,progressMs:0};
@@ -23,7 +24,7 @@ Object.assign(engine,{playSequenceId:0,ytPlayer:{
   lookupSourceCandidates:async()=>{lookups++;await new Promise(r=>setTimeout(r,200));return [{match:true,videoId:id}]}
 });
 const tick=()=>new Promise(r=>setImmediate(r));
-const lookup=()=>choosePlayback(tracks[0],new Set(),()=>engine.fetchSourceCandidates(tracks[0]).then(rows=>rows[0].videoId),async()=>null);
+const lookup=()=>choosePlayback(tracks[0],new Set(),()=>engine.fetchSourceCandidates(tracks[0],true).then(rows=>rows[0].videoId),async()=>null);
 engine.warmupInitialTracks(tracks);
 engine.warmupInitialTracks(tracks);
 const tap=performance.now();
@@ -64,5 +65,20 @@ await tick();
 assert.equal(engine.consumeFirstCue(id,0),true);
 assert.equal(lookups,1);
 assert.match(readFileSync('index.html','utf8'),/<script async src="https:\/\/www.youtube.com\/iframe_api"/);
+engine.playlistMixActive=()=>false;
+assert.equal(await engine.prepareQueueSource(tracks[0],'Song 0 Artist'),'ABCDEFGHIJK');
+assert.equal(lookups,1);
+engine.activeEngine='youtube';
+engine.karaokeState={active:false};
+engine.activeYtIndex=0;
+engine.secondaryYtPlayer=engine.ytPlayer;
+engine.preloadedNext={track:tracks[1],videoId:id};
+assert.equal(engine.reuseQueueCue('different',0),false);
+assert.equal(engine.reuseQueueCue(tracks[1].id,15),false);
+assert.equal(engine.reuseQueueCue(tracks[1].id,0),true);
+assert.equal(engine.activeYtIndex,1);
+assert.equal(engine.consumeFirstCue('wrong',0),false);
+assert.equal(engine.reuseQueueCue(tracks[1].id,0),true);
+assert.equal(engine.consumeFirstCue(id,0),true);
 console.log('RESULT cold play, resume, manual, late response, local and verified ID passed');
 process.exit(0);

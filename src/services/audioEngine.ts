@@ -1176,6 +1176,23 @@ class AudioEngine {
    * Universal Background Preloader for upcoming tracks N+1 and N+2.
    * Ensures zero-lag skipping and flawless instantaneous transitions on both Mobile & Desktop.
    */
+  private async prepareQueueSource(track:Track, query:string) {
+    const manual=getSourceOverride(track.id);
+    const native=/^(?:yt-|rec-ytm?-|sc-|local-)/i.test(AudioEngine.cleanId(track.id));
+    if (manual?.startsWith('sc:')) return undefined;
+    if (!native && !manual && !this.playlistMixActive()) {
+      const known=savedPlayback(track);
+      if (known) return known;
+      const rows=await this.fetchSourceCandidates(track,true);
+      const ranked=rows.find(row=>row.match)?.videoId;
+      if (ranked) return ranked;
+    }
+    const candidate=manual || getAutoSource(track.id) || VIDEO_ID_CACHE.get(query);
+    if (candidate && !candidate.startsWith('sc:')) return candidate;
+    return (await this.resolveVideoId(query,track.id,track.name,track.artists?.[0]?.name || '',
+      track.duration_ms ? track.duration_ms/1000 : undefined)) || undefined;
+  }
+
   public async preloadUpcomingTracks(tracksToPreload?: (Track | null | undefined)[], due = false) {
     // Give the first source priority over speculative queue work.
     if (!due && this.isTransitioning && this.playSequenceId === 1 && Date.now()-this.lastTrackStartTime < 1450) return;
@@ -1230,16 +1247,8 @@ class AudioEngine {
           }
         }
 
-        let videoId1: string | null | undefined =
-          getSourceOverride(next1.id) ||
-          getAutoSource(next1.id) ||
-          VIDEO_ID_CACHE.get(query1);
-        if (videoId1 && videoId1.startsWith('sc:')) videoId1 = undefined;
-        if (this.usePlaylistDeck(next1.id)) videoId1 = undefined;
-        if (!this.usePlaylistDeck(next1.id) && !offlineUrl1 && !videoId1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-          const dur1 = next1.duration_ms ? next1.duration_ms / 1000 : undefined;
-          videoId1 = (await this.resolveVideoId(query1, next1.id, next1.name, artist1, dur1)) || undefined;
-        }
+        const videoId1 = !this.usePlaylistDeck(next1.id) && !offlineUrl1 && navigator.onLine !== false
+          ? await this.prepareQueueSource(next1,query1) : undefined;
 
         const expectedNext = tracksToPreload && tracksToPreload.length > 0 ? next1 : usePlayerStore.getState().getNextTrack?.();
         if (
@@ -1305,7 +1314,8 @@ class AudioEngine {
           try {
             secPlayer.setVolume?.(0);
             secPlayer.mute?.();
-            secPlayer.cueVideoById({ videoId: videoId1, startSeconds: 0 });
+            if (secPlayer.getPlayerState?.()!==5 || secPlayer.getVideoData?.()?.video_id!==videoId1)
+              secPlayer.cueVideoById({ videoId: videoId1, startSeconds: 0 });
           } catch {}
         }
 
@@ -1353,14 +1363,8 @@ class AudioEngine {
         if (next2 && !isLocalTrackId(next2.id) && next2.id !== this.currentTrackId) {
           const artist2 = next2.artists?.[0]?.name || '';
           const query2 = `${next2.name} ${artist2}`.trim();
-          let videoId2: string | null | undefined = VIDEO_ID_CACHE.get(query2);
-          if (!videoId2) {
-            const dur2 = next2.duration_ms ? next2.duration_ms / 1000 : undefined;
-            this.resolveVideoId(query2, next2.id, next2.name, artist2, dur2).then((vid) => {
-              if (vid) {
-                VIDEO_ID_CACHE.set(query2, vid);
-              }
-            }).catch(() => {});
+          if (!VIDEO_ID_CACHE.has(query2) && !(navigator as any).connection?.saveData && !this.isDownloadedContextActive()) {
+            void this.prepareQueueSource(next2,query2).catch(()=>{});
           }
         }
       }
@@ -4075,22 +4079,24 @@ class AudioEngine {
 
   /** Uploads of a song ranked by the resolver (songs-only "audio" uploads first). */
   private candidateJobs=new Map<string,Promise<SourceCandidate[]>>();
-  public fetchSourceCandidates(track:Track):Promise<SourceCandidate[]> {
-    const key=JSON.stringify([track.id,track.name,track.artists?.[0]?.name,track.duration_ms]);
+  public fetchSourceCandidates(track:Track,quick=false):Promise<SourceCandidate[]> {
+    const key=JSON.stringify([track.id,track.name,track.artists?.[0]?.name,track.duration_ms,quick]);
     const old=this.candidateJobs.get(key);
     if(old) return old;
-    const job=this.lookupSourceCandidates(track);
+    const job=this.lookupSourceCandidates(track,quick);
+    if(this.candidateJobs.size>=64) this.candidateJobs.delete(this.candidateJobs.keys().next().value!);
     this.candidateJobs.set(key,job);
     void job.then(rows=>{
       const remove=()=>{if(this.candidateJobs.get(key)===job)this.candidateJobs.delete(key);};
-      if(rows.length) setTimeout(remove,120000); else remove();
-    },()=>this.candidateJobs.delete(key));
+      if(rows.length) setTimeout(remove,quick && rows.some(r=>r.match) ? 600000 : 120000); else remove();
+    },()=>{if(this.candidateJobs.get(key)===job)this.candidateJobs.delete(key);});
     return job;
   }
 
-  private async lookupSourceCandidates(track: Track): Promise<SourceCandidate[]> {
+  private async lookupSourceCandidates(track: Track,quick=false): Promise<SourceCandidate[]> {
     const artist = track.artists?.[0]?.name || '';
     const params = new URLSearchParams();
+    if(quick) params.set('quick','1');
     params.set('q', `${track.name} ${artist}`.trim());
     params.set('title', track.name || '');
     if (artist) params.set('artist', artist);
@@ -5575,7 +5581,7 @@ class AudioEngine {
         id = await this.resolveVideoId((track.name+' '+artist).trim(),track.id,track.name,artist,track.duration_ms/1000) || undefined;
         if (!id && valid()) void this.prepareSoundCloudTrack(track);
       } else if (!id) {
-        id = savedPlayback(track) || (await this.fetchSourceCandidates(track)).find(row=>row.match)?.videoId;
+        id = savedPlayback(track) || (await this.fetchSourceCandidates(track,true)).find(row=>row.match)?.videoId;
       }
       if (!id || !/^[\w-]{11}$/.test(id) || !valid()) return;
       await this.ensureYouTubeReady();
@@ -5589,6 +5595,20 @@ class AudioEngine {
       this.firstCue = {player:p,videoId:id,seconds};
     };
     void prepare().catch(()=>{ /* Play still has all its normal fallbacks. */ });
+  }
+
+  private reuseQueueCue(trackId:string, seconds:number) {
+    const next=this.preloadedNext;
+    if (seconds!==0 || !next?.videoId || next.track.id!==trackId || next.offlineUrl || next.combined ||
+        this.isCrossfading || this.isAuditioning || this.karaokeState.active || this.secondaryKaraokeLoadedSource ||
+        this.playlistMixActive() || this.activeEngine!=='youtube') return false;
+    const player=this.secondaryYtPlayer;
+    try {
+      if (player?.getPlayerState?.()!==5 || player.getVideoData?.()?.video_id!==next.videoId) return false;
+      this.activeYtIndex=this.activeYtIndex===0?1:0;
+      this.firstCue={player,videoId:next.videoId,seconds};
+      return true;
+    } catch { return false; }
   }
 
   private consumeFirstCue(videoId:string, seconds:number): boolean {
@@ -5625,6 +5645,7 @@ class AudioEngine {
     this.mixUrl = undefined;
     this.updateRows([]);
     this.preparedMix = undefined;
+    const keptCue = this.reuseQueueCue(trackId,startSeconds);
     const preparedUrl = !this.preloadedNext?.combined && this.usePlaylistDeck(trackId) && this.preloadedNext?.track.id === trackId &&
       this.preloadedNext.offlineUrl?.startsWith('blob:') ? this.preloadedNext.offlineUrl : null;
     djTransitionService.clearPlaylistDecks();
@@ -5683,7 +5704,7 @@ class AudioEngine {
     }
     // Mobile always plays on deck 0 unless deck 1 already holds a verified pre-buffered stream for this track
     if (this.isMobileOrPWA()) {
-      this.activeYtIndex = 0;
+      if (!keptCue) this.activeYtIndex = 0;
       this.activeAudioIndex = preservedPrecuedIdx !== -1 ? preservedPrecuedIdx : 0;
     } else if (preservedPrecuedIdx !== -1) {
       this.activeAudioIndex = preservedPrecuedIdx;
@@ -5924,7 +5945,7 @@ class AudioEngine {
       const resolve=()=>this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
       const automatic=curTrk?.id===trackId && !native && !manual && !scNativeOverrideId;
       let videoId=scNativeOverrideId || (automatic ? await choosePlayback(curTrk!,this.failedVideoIds,
-        ()=>this.fetchSourceCandidates(curTrk!).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId),
+        ()=>this.fetchSourceCandidates(curTrk!,true).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId),
         resolve) : await resolve());
       if(videoId && this.failedVideoIds.has(videoId)) videoId=null;
       if(automatic && videoId && this.playSequenceId===currentSeq && this.currentTrackId===trackId){
