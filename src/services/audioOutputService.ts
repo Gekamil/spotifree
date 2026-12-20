@@ -5,6 +5,7 @@
  */
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { create } from 'zustand';
+import { createOutputGuard } from './outputDisconnect';
 import { audioEngine } from './audioEngine';
 import { showGlobalToast } from '../utils/globalToast';
 
@@ -138,6 +139,30 @@ interface AudioOutputState {
 }
 
 let listenersAttached = false;
+let outputRevision = 0;
+const observeOutput = createOutputGuard(() => audioEngine.pauseForOutputLoss());
+
+function observeNative(snapshot: NativeAudioSnapshot) {
+  if (!Array.isArray(snapshot?.devices)) return;
+  observeOutput(snapshot.devices, snapshot.activeDevice ?? snapshot.devices.find(d => d.active));
+}
+
+function observeWeb(outputs: MediaDeviceInfo[], saved: string) {
+  // Without labels or IDs a browser cannot reliably identify the car.
+  if (!outputs.some(d => d.deviceId && d.label)) return;
+  const system = outputs.find(d => d.deviceId === 'default');
+  const actual = outputs.find(d => d.deviceId !== 'default' && system?.groupId && d.groupId === system.groupId);
+  const selected = outputs.find(d => saved !== 'default' && d.deviceId === saved) ?? actual ?? system;
+  const routes = outputs.filter(d => d.deviceId && d.deviceId !== 'default').map(d => ({
+    id: d.deviceId, kind: inferWebDeviceKind(d.label, d.deviceId),
+  }));
+  const active = selected && {
+    id: selected.deviceId,
+    kind: inferWebDeviceKind(selected.label, ''),
+  };
+  if (active?.id === 'default') routes.push(active);
+  observeOutput(routes, active);
+}
 
 export const useAudioOutputStore = create<AudioOutputState>((set, get) => ({
   isSheetOpen: false,
@@ -159,6 +184,7 @@ export const useAudioOutputStore = create<AudioOutputState>((set, get) => ({
   closeSheet: () => set({ isSheetOpen: false }),
 
   refreshDevices: async () => {
+    const revision = ++outputRevision;
     const isApk = isNativeApk();
     const nativeReady = isNativeAudioOutputAvailable();
     const webSink = canChooseWebOutput();
@@ -166,6 +192,8 @@ export const useAudioOutputStore = create<AudioOutputState>((set, get) => ({
     if (nativeReady) {
       try {
         const snap = await NativeAudioOutput.getOutputDevices();
+        if (revision !== outputRevision) return;
+        observeNative(snap);
         const nativeDevs: AudioOutputDevice[] = (snap?.devices || []).map((d) => ({
           id: d.id,
           label: d.label,
@@ -195,6 +223,8 @@ export const useAudioOutputStore = create<AudioOutputState>((set, get) => ({
     try {
       const list = (await navigator.mediaDevices?.enumerateDevices?.()) || [];
       const audioOuts = list.filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'communications');
+      if (revision !== outputRevision) return;
+      if (!nativeReady) observeWeb(audioOuts, getSavedSink());
       const others = audioOuts.filter((d) => d.deviceId !== 'default');
       const saved = getSavedSink();
       const mapped: AudioOutputDevice[] = [
@@ -257,6 +287,7 @@ export const useAudioOutputStore = create<AudioOutputState>((set, get) => ({
     }
 
     if (await applyOutput(device.id)) {
+      void get().refreshDevices();
       set({
         currentId: device.id,
         activeLabel: device.id === 'default' ? 'Salida predeterminada' : device.label,
@@ -284,7 +315,9 @@ export function initAudioOutputListeners(): void {
   listenersAttached = true;
 
   if (isNativeAudioOutputAvailable()) {
-    NativeAudioOutput.addListener('devicesChanged', () => {
+    NativeAudioOutput.addListener('devicesChanged', (snapshot) => {
+      // Consume the event immediately, before the next asynchronous refresh.
+      observeNative(snapshot);
       void useAudioOutputStore.getState().refreshDevices();
     }).catch(() => {});
   }
@@ -296,13 +329,13 @@ export function initAudioOutputListeners(): void {
   } catch {}
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (isNativeAudioOutputAvailable() || useAudioOutputStore.getState().isSheetOpen)) {
+    if (!document.hidden && (isNativeAudioOutputAvailable() || navigator.mediaDevices || useAudioOutputStore.getState().isSheetOpen)) {
       void useAudioOutputStore.getState().refreshDevices();
     }
   });
 
-  // Populate initial active device state cleanly when starting on APK
-  if (isNativeAudioOutputAvailable()) {
+  // Establish a baseline before the first disconnect, even with the picker closed.
+  if (isNativeAudioOutputAvailable() || navigator.mediaDevices) {
     void useAudioOutputStore.getState().refreshDevices();
   }
 }

@@ -6302,6 +6302,13 @@ class AudioEngine {
     }
   }
 
+  public pauseForOutputLoss() {
+    if (this.isAuditioning) this.stopTransitionAudition();
+    // Android can already have paused the media element. Clear the pending
+    // interruption even in that case, so focus or a timer cannot resume it.
+    this.pause();
+  }
+
   public pause() {
     this.wasPlayingBeforeInterruption = false;
     this.isSystemInterrupted = false;

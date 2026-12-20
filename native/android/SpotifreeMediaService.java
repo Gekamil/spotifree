@@ -741,9 +741,10 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             interruptedBySystem = false;
             main.removeCallbacks(pollInterruptionEndTask);
             main.removeCallbacks(resumeAfterSettleTask);
-            if (playing) {
-                SpotifreeMediaPlugin.emit("pause", null);
-            }
+            // The WebView may already report paused while a recovery is pending.
+            JSONObject reason = new JSONObject();
+            try { reason.put("reason", "output_lost"); } catch (Exception ignored) {}
+            SpotifreeMediaPlugin.emit("pause", reason);
             return;
         }
 

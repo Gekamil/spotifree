@@ -903,7 +903,13 @@ async function runCommand(c: MediaCommand) {
       }
       break;
     case 'pause':
-      if (player.isPlaying) player.togglePlay();
+      if (c.reason === 'output_lost' && engine()?.pauseForOutputLoss) {
+        engine().pauseForOutputLoss();
+      } else if (player.isPlaying) player.togglePlay();
+      else if (engine()?.wasPlayingBeforeInterruption || engine()?.isSystemInterrupted) {
+        // Older APKs send a plain pause when the audio route disappears.
+        engine()?.pause?.();
+      }
       break;
     case 'toggle':
       if (player.currentTrack) {
