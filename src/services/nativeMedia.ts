@@ -1,3 +1,4 @@
+import { showGlobalToast } from '../utils/globalToast';
 /**
  * APK only: Android Auto (Spotify-like car app), playback notification, lock screen and
  * Bluetooth / car controls. Keeps the native media session in sync with the player and runs
@@ -987,6 +988,12 @@ async function runCommand(c: MediaCommand) {
       break;
     case 'audioInterruption':
       if (c.state === 'pause') {
+        if (player.isPlaying) {
+          const reason = c.reason === 'recording' ? (en() ? 'Microphone in use' : 'Micr\u00f3fono en uso')
+            : c.reason === 'communication' ? (en() ? 'Call mode' : 'Modo de llamada')
+            : (en() ? 'Other audio detected' : 'Se ha detectado otro audio');
+          showGlobalToast((en() ? 'Android paused playback. ' : 'Pausa de Android. ') + reason, 4500);
+        }
         engine()?.pauseForSystemInterruption?.(c.reason || 'external');
         pushNowPlaying(true);
       } else if (c.state === 'resume') {

@@ -11,14 +11,23 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.1.3';
+export const APP_VERSION = '2.1.4';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.1.4',
+    date: '21 de diciembre, 2026',
+    title: 'Spotifree 2.1.4 · Pausas en Android',
+    isLatest: true,
+    highlights: [
+      'Se evitan pausas al iniciar la escucha con el micro ya activo o Bluetooth conectado.',
+      'La app indica el motivo de las interrupciones de Android y recupera la escucha cuando terminan.',
+    ],
+  },
   {
     version: '2.1.3',
     date: '21 de diciembre, 2026',
     title: 'Spotifree 2.1.3 · Reproducción y Canvas',
-    isLatest: true,
     highlights: [
       'El reproductor conserva tu selección cuando otro dispositivo queda en pausa.',
       'El audio y Canvas comprueban el título y el artista.',

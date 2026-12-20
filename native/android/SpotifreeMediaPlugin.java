@@ -239,6 +239,8 @@ public class SpotifreeMediaPlugin extends Plugin {
         SpotifreeMediaService.positionMs = pos == null ? 0 : pos.longValue();
         SpotifreeMediaService.djSpeaking = Boolean.TRUE.equals(call.getBoolean("djSpeaking", false));
         boolean playing = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
+        SpotifreeMediaService service = SpotifreeMediaService.current;
+        if (playing && !SpotifreeMediaService.playing && service != null) service.capturePlaybackBaseline();
         SpotifreeMediaService.playing = playing;
         if (playing) {
             SpotifreeMediaService.sessionOpen = true;
