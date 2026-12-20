@@ -1,6 +1,6 @@
 // Session only. Never persist names, searches, identifiers or signed URLs.
-const recent: Array<{engine:string, ms:number, retries:number}> = [];
-let pending: {sequence:number, start:number, retries:number} | undefined;
+const recent: Array<{engine:string, ms:number, resolutionMs:number|null, startupMs:number|null, retries:number}> = [];
+let pending: {sequence:number, start:number, resolved?:number, retries:number} | undefined;
 const totals = {hits:0, requests:0, networkBytesDeclared:0, localBytesDeclared:0,
   failedRequests:0, failedTracks:0, retries:0, source:'', mime:'', estimatedKbps:null as number|null};
 
@@ -8,13 +8,19 @@ export const playbackMetrics = {
   begin(sequence:number) {
     pending = {sequence, start:performance.now(), retries:0};
   },
+  resolved(sequence:number) {
+    if (pending?.sequence === sequence && pending.resolved === undefined) pending.resolved = performance.now();
+  },
   retry(sequence:number) {
     totals.retries++;
     if (pending?.sequence === sequence) pending.retries++;
   },
   finish(sequence:number, engine:string) {
     if (pending?.sequence !== sequence) return;
-    recent.unshift({engine, ms:Math.round(performance.now()-pending.start), retries:pending.retries});
+    const end = performance.now();
+    const resolutionMs = pending.resolved === undefined ? null : Math.round(pending.resolved-pending.start);
+    const startupMs = pending.resolved === undefined ? null : Math.round(end-pending.resolved);
+    recent.unshift({engine, ms:Math.round(end-pending.start), resolutionMs, startupMs, retries:pending.retries});
     recent.length = Math.min(30,recent.length);
     pending = undefined;
   },

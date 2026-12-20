@@ -63,3 +63,8 @@ assert.ok(rank('Tema')>rank('Tema (Bass Boosted)')+85);
 assert.ok(rank('Tema')>rank('Tema (Acoustic)'));
 assert.ok(rank('Tema (Acoustic)','Tema (Acoustic)')>rank('Tema','Tema (Acoustic)'));
 console.log('RESULT formats and original recording preference passed');
+
+assert.equal(pick([base,{...high,isDrc:true}]).url,'base');
+assert.equal(pick([base,{...high,audioTrack:{isAutoDubbed:true}}]).url,'base');
+assert.equal(pick([base,{...high,approxDurationMs:240000,contentLength:2400000}]).url,'base');
+assert.equal(pick([{...base,bitrate:48000},{...high,isDrc:true}]).url,'high');

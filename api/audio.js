@@ -425,10 +425,23 @@ async function collectCandidates(q, expectedTitle = '', expectedArtist = '', exc
   const albums = ytmSearch(q, YTM_SONGS_PARAMS).catch(() => []);
   const all = ytmSearch(q).catch(() => []);
   // Only short-circuit playback for an exact album recording. The manual picker always gets both lists.
-  if (quick && expectedTitle && expectedArtist && expectedDurationSec > 35) {
+  if (quick && expectedTitle && expectedArtist) {
     const first = await Promise.race([albums,all]);
     const ranked = rankUploads(first,q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec);
-    if (exactAlbum(ranked[0],expectedTitle,expectedArtist,expectedDurationSec)) return remember(ranked);
+    const top = ranked[0];
+    if (exactAlbum(top,expectedTitle,expectedArtist,expectedDurationSec)) return remember(ranked);
+    // Some recommendations lack duration or round it differently. Give the
+    // other search 220 ms to improve an otherwise exact album match.
+    if (top?.durationSec > 35 && exactAlbum(top,expectedTitle,expectedArtist,top.durationSec) &&
+        (!expectedDurationSec || Math.abs(top.durationSec-expectedDurationSec) <= 3)) {
+      let timer;
+      const ready = await Promise.race([
+        Promise.all([albums,all]).then(() => true),
+        new Promise(resolve => {timer = setTimeout(() => resolve(false),220);})
+      ]);
+      clearTimeout(timer);
+      if (!ready) return ranked;
+    }
   }
   const [songs,general]=await Promise.all([albums,all]);
   return remember(rankUploads([...songs,...general],q,expectedTitle,expectedArtist,excludeSet,expectedDurationSec));
@@ -770,10 +783,11 @@ function pickBestAudioFormat(formats = [], preferCompact = false, allowOpus = fa
     const mime = ['audio/m4a','audio/x-m4a'].includes(rawMime) ? 'audio/mp4' : rawMime;
     const clen = parseNum(f.content_length ?? f.contentLength ?? f.clen);
     const itag = String(f.itag || '');
-    const rate = parseNum(f.averageBitrate ?? f.average_bitrate) || parseNum(f.bitrate) || parseNum(f.audioBitrate ?? f.audio_bitrate);
+    const average = parseNum(f.averageBitrate ?? f.average_bitrate);
+    const rate = parseNum(f.bitrate) || parseNum(f.audioBitrate ?? f.audio_bitrate);
     const durationMs = parseNum(f.approxDurationMs ?? f.approx_duration_ms);
     const estimated = durationMs > 0 && clen > 0 ? Math.round(8000*clen/durationMs) : 0;
-    const bitrate = (rate > 0 && rate < 1000 ? rate*1000 : rate) || estimated
+    const bitrate = (average < 1000 ? average*1000 : average) || estimated || (rate < 1000 ? rate*1000 : rate)
       || (itag === '141' ? 256000 : itag === '140' ? 128000 : 0);
     const channels = parseNum(f.audioChannels ?? f.audio_channels ?? f.channels);
     const sampleRate = parseNum(f.audioSampleRate ?? f.audio_sample_rate ?? f.sampleRate);
@@ -781,7 +795,7 @@ function pickBestAudioFormat(formats = [], preferCompact = false, allowOpus = fa
     const alternate = f.audioTrack || f.audio_track;
     const original = alternate?.audioIsDefault ?? alternate?.audio_is_default;
     const processing = String(f.audioTrack?.displayName || f.audio_track?.display_name || '');
-    const modified = !!(f.isDrc || f.is_drc || f.isAutoDubbed || f.is_auto_dubbed) ||
+    const modified = !!(f.isDrc || f.is_drc || f.isAutoDubbed || f.is_auto_dubbed || alternate?.isAutoDubbed || alternate?.is_auto_dubbed) ||
       /\b(drc|audio description|descriptive audio|auto.dubbed)\b/i.test(processing);
     const opus = allowOpus && !preferCompact && mime === 'audio/webm' &&
       channels === 2 && bitrate >= 96000 && (/\bopus\b/i.test(codec) || itag === '251');
@@ -797,6 +811,11 @@ function pickBestAudioFormat(formats = [], preferCompact = false, allowOpus = fa
   // Reject low sample rates when a full-bandwidth alternative exists.
   // Prefer the original dynamics at the same encoding quality.
   const narrow = f => f.sampleRate > 0 && f.sampleRate < 32000;
+  // Do not trade dynamics or the original language for inflated bitrate.
+  // Keep the higher-quality fallback if the clean stream is bandwidth-limited.
+  const cleanStereo = pool.filter(f => f.compatible && !narrow(f) && f.channels !== 1 &&
+    f.original !== false && !f.modified && f.bitrate >= 128000 &&
+    (!f.clen || f.clen <= 16 * 1024 * 1024));
   const byQuality = (a,b) => Number(narrow(a))-Number(narrow(b)) ||
     Number(a.original===false)-Number(b.original===false) ||
     Math.round(b.bitrate/16000)-Math.round(a.bitrate/16000) ||
@@ -808,7 +827,7 @@ function pickBestAudioFormat(formats = [], preferCompact = false, allowOpus = fa
       || compact.find(f => f.channels <= 2) || compact[0];
     if (small) return small;
   }
-  const best = pool.filter(f => f.compatible && f.channels !== 1 &&
+  const best = (cleanStereo.length ? cleanStereo : pool).filter(f => f.compatible && f.channels !== 1 &&
     (!f.clen || f.clen <= 16 * 1024 * 1024)).sort(byQuality)[0];
   if (best && !preferCompact) return best;
   const itag140 = enriched.find((f) => f.itag === '140');
@@ -1105,7 +1124,7 @@ async function findStrictNativeYouTubeMatch(q = '', rawTitle = '', rawArtist = '
     return { videoId: verified, title: effTitle || rawTitle || effQ, artist: effArtist || rawArtist || '', kind: 'audio', verified: true };
   }
 
-  const cands = await collectCandidates(effQ, effTitle, effArtist, excludeSet, expectedDurationSec);
+  const cands = await collectCandidates(effQ, effTitle, effArtist, excludeSet, expectedDurationSec, true);
   const reqVariants = extractVariantTagTokens(`${effTitle} ${rawTitle}`);
   for (const cand of cands) {
     if (!cand || !cand.match || cand.score < 55) continue;

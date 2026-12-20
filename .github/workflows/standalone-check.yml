@@ -1,7 +1,7 @@
 name: Check standalone site
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed, fix/queue-ready, fix/empty-player, fix/fast-selection, fix/audio-cache]
+    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed, fix/queue-ready, fix/empty-player, fix/fast-selection, fix/audio-cache, fix/recommended-start]
 permissions:
   contents: read
 jobs:

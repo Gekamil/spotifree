@@ -41,3 +41,11 @@ assert.equal(probes,6);
 await collect('Tema Artista','Tema','Artista',new Set(),210,true);
 assert.equal(probes,8);
 console.log('RESULT exact cache reused, manual, excluded and other lengths rechecked');
+
+for (const duration of [0,198]) {
+  const match = new Function('ytmSearch',body+';return collectCandidates')(
+    async (_,filter)=>filter?[song]:new Promise(()=>{}));
+  const result=await match('Tema Artista','Tema','Artista',new Set(),duration,true);
+  assert.equal(result[0].videoId,song.videoId);
+}
+console.log('RESULT recommendations with missing or rounded duration survive stalled secondary search');

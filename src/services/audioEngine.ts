@@ -461,6 +461,7 @@ class AudioEngine {
   private sourceNodes: [MediaElementAudioSourceNode | null, MediaElementAudioSourceNode | null] = [null, null];
   private masterGain: GainNode | null = null;
   private eqTargets: number[] = [];
+  private eqProbe?: BiquadFilterNode;
   private karaokeCuts = [0,0,0,0,0,0];
   private filterNodes: BiquadFilterNode[] = [];
   private compressorNode: DynamicsCompressorNode | null = null;
@@ -5467,6 +5468,7 @@ class AudioEngine {
 
     let resolvedId: string | null = null;
 
+    let definitiveMiss = false;
     // 1. Primary backend resolve with title, artist & duration parameters
     const backendPromise = (async () => {
       try {
@@ -5478,11 +5480,12 @@ class AudioEngine {
         if (trackDurationSec && trackDurationSec > 0) params.set('duration', Math.round(trackDurationSec).toString());
         if (isScTrack) params.set('strict', '1');
         const url = `${API_BASE}/api/audio/resolve?${params.toString()}`;
-        const timeoutMs = isScTrack ? 1350 : 6500;
+        const timeoutMs = isScTrack ? (this.currentTrackId === trackId ? 500 : 1350) : 6500;
         const res = await fetch(url, { signal: AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined });
         if (res.ok) {
           const data = await res.json();
           if (isScTrack && data && data.found === false) {
+            definitiveMiss = true;
             return null;
           }
           if (data && data.videoId) {
@@ -5564,7 +5567,7 @@ class AudioEngine {
       return resolvedId;
     }
 
-    if (isScTrack && cleanTrackRef) {
+    if (isScTrack && cleanTrackRef && definitiveMiss) {
       this.notInSpotifreeCache.set(cleanTrackRef, Date.now());
       if (this.notInSpotifreeCache.size > 400) {
         const firstMiss = this.notInSpotifreeCache.keys().next().value;
@@ -5827,6 +5830,7 @@ class AudioEngine {
           return;
         }
         if (offlineBlobUrl) {
+          playbackMetrics.resolved(currentSeq);
           for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
           for (let i = 0; i < this.audios.length; i++) {
             if (i !== this.activeAudioIndex) this.silenceHtml5Deck(this.audios[i], true);
@@ -5879,7 +5883,8 @@ class AudioEngine {
       let scNativeOverrideId: string | null = null;
       if (/^sc-(\d+)(?:-dup-\d+)?$/.test(cleanNew)) {
         const manualSrc = getSourceOverride(trackId);
-        if (!manualSrc || !manualSrc.startsWith('sc:')) {
+        const readyNative = preservedPrecuedIdx !== -1 && this.audios[preservedPrecuedIdx].readyState >= 2;
+        if (!manualSrc?.startsWith('sc:') && (!readyNative || manualSrc || getAutoSource(trackId))) {
           scNativeOverrideId = await this.resolveVideoId(query, trackId, tTitle, tArtist, tDur);
           if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) return;
         }
@@ -5890,6 +5895,7 @@ class AudioEngine {
       const scDirectMatch = cleanNew.match(/^sc-(\d+)(?:-dup-\d+)?$/);
       const useCatalogStream = !!preparedUrl && this.usePlaylistDeck(trackId);
       if ((scDirectMatch && !scNativeOverrideId) || useCatalogStream) {
+        playbackMetrics.resolved(currentSeq);
         const scExplicit = scDirectMatch ? 'sc:' + scDirectMatch[1] : null;
         for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
         for (let i = 0; i < this.audios.length; i++) {
@@ -6005,6 +6011,7 @@ class AudioEngine {
       }
 
       if (videoId) {
+        playbackMetrics.resolved(currentSeq);
         this.currentVideoId = videoId;
 
         // If user has Audio Mono or 3D Spatial enabled, route directly to HTML5 stream for real-time DSP
@@ -6844,7 +6851,32 @@ class AudioEngine {
   private updateEqHeadroom(initial = false) {
     if (!this.masterGain || !this.audioContext) return;
     const boost = Math.max(0,...this.eqTargets);
-    const scale = 10 ** (-(boost + Math.min(1.5, boost*0.25))/20);
+    let margin = boost + Math.min(1.5, boost*0.25);
+    // Predict the response of the entire EQ chain at its target gains.
+    // Probe only on EQ changes, never per audio frame or on a flat preset.
+    if (boost && this.eqFrequencies?.length && this.audioContext.createBiquadFilter) {
+      try {
+        const ctx = this.audioContext;
+        if (this.eqProbe?.context !== ctx) this.eqProbe = ctx.createBiquadFilter();
+        const probe = this.eqProbe;
+        const hz = Float32Array.from({length:192}, (_,i) => 10 * (ctx.sampleRate/20.01)**(i/191));
+        const mag = new Float32Array(hz.length);
+        const phase = new Float32Array(hz.length);
+        const total = new Float32Array(hz.length).fill(1);
+        for (let i=0;i<this.eqFrequencies.length;i++) {
+          if (!this.eqTargets[i]) continue;
+          probe.type = i===0 ? 'lowshelf' : i===this.eqFrequencies.length-1 ? 'highshelf' : 'peaking';
+          probe.Q.value = 1;
+          probe.frequency.value = this.eqFrequencies[i];
+          probe.gain.value = this.eqTargets[i];
+          probe.getFrequencyResponse(hz,mag,phase);
+          for (let j=0;j<hz.length;j++) total[j] *= mag[j];
+        }
+        const peak = 20*Math.log10(Math.max(...total));
+        if (Number.isFinite(peak)) margin = Math.max(margin,peak+1);
+      } catch { /* Older WebViews retain the per-band fallback. */ }
+    }
+    const scale = 10 ** (-margin/20);
     const gain = this.masterGain.gain;
     if (initial || this.audioContext.state !== 'running') gain.value = scale;
     else {
