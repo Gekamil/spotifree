@@ -1,7 +1,7 @@
 name: Check standalone site
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget]
+    branches: [fix/standalone-host, fix/dj-transfer-budget, test/standalone-live]
 permissions:
   contents: read
 jobs:
@@ -20,3 +20,4 @@ jobs:
       - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
       - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
       - run: node --experimental-strip-types tests/output_disconnect.test.mjs
+      - run: node tests/standalone_live.mjs
