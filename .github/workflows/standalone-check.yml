@@ -1,33 +1,33 @@
-name: Check standalone site
+name: Check first playback
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics]
+    branches: [test/check-startup-path]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: git grep -nE 'warmupInitialTracks|hydratePlaybackSession\(' -- src | cut -c1-180
+      - run: npm install --prefix "$RUNNER_TEMP/measure" --ignore-scripts playwright-core@1.56.1
+      - run: |
+          cd "$RUNNER_TEMP/measure"
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          const b=await chromium.launch({channel:'chrome'});
+          try{
+            const p=await b.newPage({isMobile:true,viewport:{width:393,height:852}});
+            await p.goto('https://www.spotifree.es/',{waitUntil:'domcontentloaded'});
+            await p.waitForFunction(()=>window.__audioEngine);
+            console.log('RESULT engine',await p.evaluate(()=>Math.round(performance.now())));
+            await p.waitForFunction(()=>window.__audioEngine.ytPlayers[0]?.getPlayerState,{},{timeout:8000}).catch(()=>{});
+            console.log('RESULT startup',await p.evaluate(()=>JSON.stringify({time:Math.round(performance.now()),ready:!!window.__audioEngine.ytPlayers[0]?.getPlayerState,api:performance.getEntriesByType('resource').filter(r=>r.name.includes('iframe_api')).map(r=>[r.startTime,r.duration])})));
+            const t=Date.now();
+            const r=await fetch('https://www.spotifree.es/api/audio/candidates?title=Blinding%20Lights&artist=The%20Weeknd&q=Blinding%20Lights%20The%20Weeknd');
+            console.log('RESULT lookup',r.status,(await r.json()).candidates?.filter(c=>c.match).length,Date.now()-t);
+          }finally{await b.close()}
+          JS
