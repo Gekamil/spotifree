@@ -11,14 +11,23 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.1.1';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.1.1',
+    date: '20 de diciembre, 2026',
+    title: 'Spotifree 2.1.1 · Actualización de Android',
+    isLatest: true,
+    highlights: [
+      'La APK se conecta al nuevo servidor. Instala la actualización sobre la versión anterior sin desinstalarla. Es posible que tengas que iniciar sesión de nuevo.',
+      'El modo DJ reutiliza audio reciente y reduce las descargas de análisis al abrir una lista.',
+    ],
+  },
   {
     version: '2.1',
     date: '20 de diciembre, 2026',
     title: 'Spotifree 2.1 · Sonido estéreo y pausa al desconectar',
-    isLatest: true,
     highlights: [
       'Spotifree elige el audio AAC de mayor calidad disponible entre los formatos compatibles que recibe al buscar la canción.',
       'Los mashups conservan el estéreo de las grabaciones y equilibran las dos canciones durante la mezcla.',

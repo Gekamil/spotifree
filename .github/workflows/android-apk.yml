@@ -52,6 +52,34 @@ jobs:
       - name: Build the web app
         run: npm run build
 
+      - name: Choose a verified HTTPS origin for recovery build 2.1.1
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const version = JSON.parse(fs.readFileSync('package.json','utf8')).version;
+          if (version === '2.1.1') {
+            async function ready(origin) {
+              try {
+                const r=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(90000)});
+                const body=await r.json();
+                return r.ok && body.ready && /^2\.1\./.test(body.version);
+              } catch { return false; }
+            }
+            const primary='https://www.spotifree.es';
+            const backup='https://spotifree-pxtl.onrender.com';
+            if (!await ready(primary)) {
+              assert.ok(await ready(backup),'Neither Spotifree origin is ready');
+              for (const file of ['capacitor.config.ts','dist/offline.html']) {
+                const original=fs.readFileSync(file,'utf8');
+                assert.ok(original.includes(primary));
+                fs.writeFileSync(file,original.replaceAll(primary,backup));
+              }
+              console.log('Using verified recovery origin',backup);
+            } else console.log('Using verified custom domain',primary);
+          }
+          JS
+
       - name: Create the Android project
         run: |
           npx cap add android
@@ -104,6 +132,32 @@ jobs:
           "$BT/apksigner" verify Spotifree.apk
           ls -la Spotifree.apk
 
+      - name: Check Android update compatibility and live origin
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          curl -fsSL --retry 3 -o previous.apk https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk
+          for apk in previous.apk Spotifree.apk; do
+            "$BT/apksigner" verify --print-certs "$apk" | grep 'Signer #1 certificate SHA-256 digest:' > "$apk.cert"
+            "$BT/aapt" dump badging "$apk" > "$apk.meta"
+            grep -q "^package: name='com.spotifree.music'" "$apk.meta"
+          done
+          cmp previous.apk.cert Spotifree.apk.cert
+          old=$(sed -n "s/^package: .*versionCode='\\([0-9]*\\)'.*/\\1/p" previous.apk.meta)
+          new=$(sed -n "s/^package: .*versionCode='\\([0-9]*\\)'.*/\\1/p" Spotifree.apk.meta)
+          test "$new" -gt "$old"
+          echo "Matching signing certificate, versionCode $old -> $new"
+          unzip -p Spotifree.apk assets/capacitor.config.json > built-config.json
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const origin = JSON.parse(fs.readFileSync('built-config.json','utf8')).server.url;
+          assert.equal(new URL(origin).protocol,'https:');
+          const response = await fetch(origin+'/health',{signal:AbortSignal.timeout(105000), redirect:'error'});
+          assert.ok(response.ok && (await response.json()).ready);
+          console.log('APK origin verified',origin);
+          JS
+
       - name: Publish as "android-latest"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,7 +166,7 @@ jobs:
         # install page compares it with the copy on the website to know whether they are the same app.
         run: |
           NATIVE=$(git log -1 --format=%H -- native 'scripts/setup-android-*.mjs' capacitor.config.ts package.json package-lock.json public/offline.html public/icon-mobile-512.png public/app-icons .github/workflows/android-apk.yml)
-          NOTES="APK compilado automáticamente desde ${GITHUB_SHA::7}. Descárgalo desde https://spotifreeweb.vercel.app/instalar
+          NOTES="APK compilado automáticamente desde ${GITHUB_SHA::7}. Descárgalo desde https://www.spotifree.es/instalar
 
           native: ${NATIVE}"
 
@@ -172,13 +226,4 @@ jobs:
           fi
           cp Spotifree.apk "Spotifree-$VERSION.apk"
           gh release create "$TAG" "Spotifree-$VERSION.apk" --title "Spotifree $VERSION" --target "$GITHUB_SHA" --latest=false \
-            --notes "APK de la versión $VERSION, compilado desde ${GITHUB_SHA::7}. La última versión está siempre en https://spotifreeweb.vercel.app/instalar"
-
-      # Optional: republish the website so spotifreeweb.vercel.app/Spotifree.apk is the new APK
-      # right away (Vercel → Settings → Git → Deploy Hooks, saved as the VERCEL_DEPLOY_HOOK secret).
-      # Without it, the site's copy updates with the next web deploy and the page uses GitHub meanwhile.
-      - name: Refresh the website's copy
-        env:
-          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
-        run: |
-          if [ -n "$HOOK" ]; then curl -fsS -X POST "$HOOK" >/dev/null && echo "Vercel redeploy requested"; else echo "No VERCEL_DEPLOY_HOOK secret"; fi
+            --notes "APK de la versión $VERSION, compilado desde ${GITHUB_SHA::7}. La última versión está siempre en https://www.spotifree.es/instalar"

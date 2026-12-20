@@ -479,13 +479,13 @@ const activityIntents = `            ${ACT_START}
                 <data android:scheme="spotify" />
             </intent-filter>
 
-            <!-- 3. Web App Links: spotifreeweb.vercel.app (verified App Links) -->
+            <!-- 3. Web App Links: www.spotifree.es (verified App Links) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="spotifreeweb.vercel.app" />
-                <data android:scheme="http" android:host="spotifreeweb.vercel.app" />
+                <data android:scheme="https" android:host="www.spotifree.es" />
+                <data android:scheme="http" android:host="www.spotifree.es" />
             </intent-filter>
 
             <!-- 4. Open Spotify web links in Spotifree: open.spotify.com -->

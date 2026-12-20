@@ -12,7 +12,7 @@ import type { Track, Playlist } from '../types/spotify';
  * 1. Google Assistant / Gemini / Android AI: "Pon música en Spotifree", "Reproduce Bad Bunny en Spotifree"
  * 2. Spotify URLs: https://open.spotify.com/track/..., playlist/..., album/..., artist/...
  * 3. Spotify URIs: spotify:track:..., spotify:playlist:..., spotify:album:..., spotify:artist:...
- * 4. Spotifree custom scheme & web links: spotifree://play?q=..., https://spotifreeweb.vercel.app/?play=...
+ * 4. Spotifree custom scheme & web links: spotifree://play?q=..., https://www.spotifree.es/?play=...
  */
 
 let isHandlingLink = false;
@@ -95,7 +95,7 @@ export async function handleDeepLink(rawInput: string): Promise<boolean> {
       }
     }
 
-    // 3. Web URL: open.spotify.com or spotifreeweb.vercel.app
+    // 3. Web URL: open.spotify.com or www.spotifree.es
     let parsedUrl: URL | null = null;
     try {
       parsedUrl = new URL(trimmed);

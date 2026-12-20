@@ -66,7 +66,7 @@ export const ApkUpdateBanner: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            window.open('https://spotifreeweb.vercel.app/instalar.html', '_blank');
+            window.open('https://www.spotifree.es/instalar.html', '_blank');
             close();
           }}
           className="px-3.5 py-2 rounded-full bg-white text-black text-[13px] font-bold active:scale-95 transition-transform shrink-0 cursor-pointer"

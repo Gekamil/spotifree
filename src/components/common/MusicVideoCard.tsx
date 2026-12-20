@@ -35,7 +35,7 @@ export const MusicVideoCard: React.FC<MusicVideoCardProps> = ({
       ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
       : fallbackCover || '';
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://spotifreeweb.vercel.app';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.spotifree.es';
 
   const handleToggleFullscreen = (e: React.MouseEvent) => {
     e.stopPropagation();

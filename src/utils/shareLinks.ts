@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 
-export const PUBLIC_SPOTIFREE_ORIGIN = 'https://spotifreeweb.vercel.app';
+export const PUBLIC_SPOTIFREE_ORIGIN = 'https://www.spotifree.es';
 
 /**
  * Resolves a shareable public HTTP(S) origin so links copied from web, desktop PWA,
