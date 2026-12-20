@@ -1751,7 +1751,17 @@ export default async function handler(req, res) {
     if (!q) return res.status(400).json({ error: 'Missing query' });
     try {
       const list = await collectCandidates(q, title, artist, new Set(), dur);
-      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+      if (!list.some(c=>c.match) && title && artist) {
+        const stem=title.replace(/\s*[(\[]\s*(?:feat\.?|ft\.?|with\b|official\b|remaster(?:ed)?\b)[^\])]*[\])]/gi,' ')
+          .replace(/\s+-\s+(?:(?:19|20)\d\d\s+)?remaster(?:ed)?(?:\s+\d{4})?$/i,'').trim();
+        if(stem){
+          const extra=await collectCandidates(artist+' '+stem+' audio',stem,artist,new Set(),dur).catch(()=>[]);
+          const seen=new Set(extra.filter(c=>c.match).map(c=>c.videoId));
+          const combined=[...extra.filter(c=>c.match),...list.filter(c=>!seen.has(c.videoId))];
+          list.splice(0,list.length,...combined);
+        }
+      }
+      res.setHeader('Cache-Control',list.some(c=>c.match)?'public, max-age=3600, s-maxage=86400':'no-store');
       return res.status(200).json({ candidates: list.slice(0, 12) });
     } catch (err) {
       return res.status(500).json({ error: err.message, candidates: [] });

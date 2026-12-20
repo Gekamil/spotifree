@@ -84,7 +84,7 @@ import { findDeviceMatch } from '../../utils/nativeLocalMusic';
 import { EMPTY_PLAYLIST_COVER, getAutoPlaylistCover, useAutoCovers } from '../../utils/playlistCover';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { djTransitionService } from '../../services/djTransitionService';
-import { selectedMashup, getMixTrackInfo, getDJSessionSeed, alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { getDJSessionSeed, alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { audioEngine } from '../../services/audioEngine';
 import { AIDJView } from '../dj/AIDJView';
@@ -1419,6 +1419,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   }, [cleanId]);
 
   // Automix / Transiciones inteligentes (Modo DJ)
+  const [mixStatus,setMixStatus]=useState('Buscando tonos…');
   const orderedSession = React.useRef<string>("");
   React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
   useEffect(() => {
@@ -1476,28 +1477,23 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         await new Promise(resolve=>setTimeout(resolve,350));
         if(!valid()) return;
         const attempted=new Set<string>();
+        let running=false;
         const scan=async()=>{
-          for(let i=0;i+1<source.length && valid();i++){
-            const a=source[i],b=source[i+1];
-            if(audioEngine.readyTrack(a.id,b.id)){i++;continue;}
-            if(source[i+2] && audioEngine.readyTrack(b.id,source[i+2].id)) continue;
-            const key=a.id+'~'+b.id;
-            const free=()=>{
-              const player=usePlayerStore.getState();
-              return valid() && !(player.currentContextId===playlist.id && player.currentTrack &&
-                [a.id,b.id].includes(player.currentTrack.id));
-            };
-            if(!free() || attempted.has(key) || djTransitionService.getSavedTransitionConfig(a.id,b.id) ||
-               !selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed)) continue;
-            attempted.add(key);
-            await audioEngine.preparePlaylistAudio(a,b,free);
-            if(audioEngine.readyTrack(a.id,b.id)) i++;
-          }
+          if(running||!valid())return;
+          running=true;
+          try { await audioEngine.fillDJRows(source,playlist.id,valid,attempted,setMixStatus); }
+          finally {running=false;}
         };
-        await scan();
-        if(!valid()) return;
-        await prepareDJAnalyses(source,stop.signal,()=>audioEngine.djNetworkBusy());
-        if(valid()) await scan();
+        const timer=setInterval(()=>{if(valid()) void scan();else clearInterval(timer);},4500);
+        stop.signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+        try {
+          await scan();
+          if(!valid()) return;
+          await prepareDJAnalyses(source,stop.signal,()=>audioEngine.djNetworkBusy());
+          await catalog;
+          if(valid()) await scan();
+          if(valid()&&!attempted.size&&!audioEngine.djRows(source).length)setMixStatus('Sin tonos coincidentes');
+        } finally {clearInterval(timer);}
       }).catch(()=>{});
       void fetchAudioFeaturesBatch(source).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
@@ -1833,14 +1829,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     );
   }
 
-  const joined:{position:number;duration:number;audio:Track}[]=[];
-  if(isAutomixActive){
-    for(let i=0;i+1<displayTracks.length;i++){
-      const audio=audioEngine.readyTrack(displayTracks[i].id,displayTracks[i+1].id);
-      if(audio){joined.push({position:i,duration:audio.duration_ms,audio});i++;}
-    }
-  }
-
+  const joined=isAutomixActive?audioEngine.djRows(displayTracks):[];
   return (
     <div
       ref={containerRef}
@@ -2172,6 +2161,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               className={isAutomixActive ? 'text-[#1ed760]' : 'text-white/70 hover:text-white'}
             />
           </button>
+            {isAutomixActive && <span role="status" className="text-[11px] leading-tight text-[#b3b3b3] max-w-[78px]">{joined.length ? joined.length+' mashup'+(joined.length===1?'':'s') : mixStatus}</span>}
 
           {/* 5. Shuffle button (dos flechitas) */}
           <button
@@ -2477,8 +2467,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           <>
             {(isArtist && !showAllArtistTracks && !showRemixesOnly ? displayTracks.slice(0, 5) : displayTracks).map((track, idx) => {
               const mix = joined.find(r => r.position === idx);
-              const hidden = joined.some(r => r.position + 1 === idx);
-              const partner = mix ? displayTracks[idx + 1] : undefined;
+              const hidden = joined.some(r => r.other === idx);
+              const partner = mix ? displayTracks[mix.other] : undefined;
               const rowTitle = partner ? (mix && mix.duration<90000?'Mashup corto · ':'Mashup · ') + track.name + ' × ' + partner.name : track.name;
               const playRow = () => handleTrackClick(mix?.audio ?? track);
               const isThisPlaying = isPlaying && currentTrack?.id === (mix?.audio.id ?? track.id);

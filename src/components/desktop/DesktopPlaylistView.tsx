@@ -41,7 +41,7 @@ import {
 import { downloadTrackEverywhere, removeTrackDownload } from '../../utils/downloadTrack';
 import { preloadCatalog, restoreDJAnalyses, bpmLabel, cleanTrackId, fetchAudioFeaturesBatch, resolveClientSideRealFeature, TRACK_ANALYSIS_EVENT, type AudioFeature } from '../../utils/audioFeatures';
 import { djTransitionService } from '../../services/djTransitionService';
-import { selectedMashup, getMixTrackInfo, getDJSessionSeed, alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
+import { getDJSessionSeed, alternateDJPair, orderMeasuredDJTracks, registerDJPlaylist, buildDJSetOrder, getSessionFlavour, mixStyleName, mixStyleOf, SET_STRATEGY_LABELS, startNewDJSession } from '../../services/djMixPlanner';
 import { prepareDJAnalyses } from '../../services/trackAnalysisService';
 import { TransitionEditorModal } from '../modals/TransitionEditorModal';
 import { AIDJView } from '../dj/AIDJView';
@@ -600,6 +600,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const sharedMembers = useSharedMembers(sharedCode);
 
   // DJ Mode and Transitions State (Desktop)
+  const [mixStatus,setMixStatus]=useState('Buscando tonos…');
   const orderedSession = React.useRef<string>("");
   React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
   const [isAutomixActive, setIsAutomixActive] = useState<boolean>(() => {
@@ -666,28 +667,23 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         await new Promise(resolve=>setTimeout(resolve,350));
         if(!valid()) return;
         const attempted=new Set<string>();
+        let running=false;
         const scan=async()=>{
-          for(let i=0;i+1<source.length && valid();i++){
-            const a=source[i],b=source[i+1];
-            if(audioEngine.readyTrack(a.id,b.id)){i++;continue;}
-            if(source[i+2] && audioEngine.readyTrack(b.id,source[i+2].id)) continue;
-            const key=a.id+'~'+b.id;
-            const free=()=>{
-              const player=usePlayerStore.getState();
-              return valid() && !(player.currentContextId===playlist.id && player.currentTrack &&
-                [a.id,b.id].includes(player.currentTrack.id));
-            };
-            if(!free() || attempted.has(key) || djTransitionService.getSavedTransitionConfig(a.id,b.id) ||
-               !selectedMashup(getMixTrackInfo(a),getMixTrackInfo(b),seed)) continue;
-            attempted.add(key);
-            await audioEngine.preparePlaylistAudio(a,b,free);
-            if(audioEngine.readyTrack(a.id,b.id)) i++;
-          }
+          if(running||!valid())return;
+          running=true;
+          try { await audioEngine.fillDJRows(source,playlist.id,valid,attempted,setMixStatus); }
+          finally {running=false;}
         };
-        await scan();
-        if(!valid()) return;
-        await prepareDJAnalyses(source,stop.signal,()=>audioEngine.djNetworkBusy());
-        if(valid()) await scan();
+        const timer=setInterval(()=>{if(valid()) void scan();else clearInterval(timer);},4500);
+        stop.signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+        try {
+          await scan();
+          if(!valid()) return;
+          await prepareDJAnalyses(source,stop.signal,()=>audioEngine.djNetworkBusy());
+          await catalog;
+          if(valid()) await scan();
+          if(valid()&&!attempted.size&&!audioEngine.djRows(source).length)setMixStatus('Sin tonos coincidentes');
+        } finally {clearInterval(timer);}
       }).catch(()=>{});
       void fetchAudioFeaturesBatch(source).then(feats => {
         if (!cancelled) setAudioFeatures(prev=>({...prev,...feats}));
@@ -2211,14 +2207,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     );
   }
 
-  const joined:{position:number;duration:number;audio:Track}[]=[];
-  if(isAutomixActive){
-    for(let i=0;i+1<tracks.length;i++){
-      const audio=audioEngine.readyTrack(tracks[i].id,tracks[i+1].id);
-      if(audio){joined.push({position:i,duration:audio.duration_ms,audio});i++;}
-    }
-  }
-
+  const joined=isAutomixActive?audioEngine.djRows(tracks):[];
   return (
     <div ref={containerRef} className="select-none min-h-full pb-20 relative bg-[#121212]">
       {!hasBanner && (
@@ -2638,6 +2627,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 className={isAutomixActive ? 'text-[#1ed760]' : 'text-[#b3b3b3]'}
               />
             </button>
+            {isAutomixActive && <span role="status" className="text-[11px] leading-tight text-[#b3b3b3] max-w-[78px]">{joined.length ? joined.length+' mashup'+(joined.length===1?'':'s') : mixStatus}</span>}
 
             {/* Add to Library / Checkmark toggle button (+ / check) */}
             {!isLikedPlaylist && !isFolder && !isArtist && (
@@ -3068,8 +3058,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           <div className="space-y-0.5">
             {(isArtist && !showAllArtistTracks && !showRemixesOnly && !filterQuery.trim() ? tracks.slice(0, 5) : tracks).map((track, index) => {
               const mix = joined.find(r => r.position === index);
-              const hidden = joined.some(r => r.position + 1 === index);
-              const partner = mix ? tracks[index + 1] : undefined;
+              const hidden = joined.some(r => r.other === index);
+              const partner = mix ? tracks[mix.other] : undefined;
               const rowTitle = partner ? (mix && mix.duration<90000?'Mashup corto · ':'Mashup · ') + track.name + ' × ' + partner.name : track.name;
               const playRow = () => handleTrackClick(mix?.audio ?? track);
               const isThisTrackPlaying = isPlaying && currentTrack?.id === (mix?.audio.id ?? track.id);
@@ -3133,7 +3123,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                             <PlayNativeIcon size={14} className="text-white ml-0.5" />
                           </button>
                           <span className="group-hover:hidden font-['SpotifyMixUI'] tabular-nums text-xs">
-                            {index + 1 - joined.filter(r => r.position < index).length}
+                            {index + 1 - joined.filter(r => r.other < index).length}
                           </span>
                         </>
                       )}

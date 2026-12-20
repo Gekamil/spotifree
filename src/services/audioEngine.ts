@@ -321,22 +321,78 @@ class AudioEngine {
     return this.readyAudio.get('local-dj-'+a+'~'+b)?.track;
   }
 
-  public djQueue(list:Track[],enabled:boolean) {
-    if (!enabled) return list;
-    const queue:Track[]=[];
-    for(let i=0;i<list.length;i++){
-      const item=list[i], next=list[i+1];
-      const mix=next && this.readyTrack(item.id,next.id);
-      if(mix){ queue.push(mix); i++; }
-      else queue.push(item);
+  public djRows(list:Track[]) {
+    const positions=new Map(list.map((t,i)=>[t.id,i]));
+    const used=new Set<number>();
+    const rows:{position:number;other:number;duration:number;audio:Track}[]=[];
+    for(const {track} of this.readyAudio.values()){
+      const [a,b]=(track as Track & {djSources:Track[]}).djSources;
+      const i=positions.get(a.id), j=positions.get(b.id);
+      if(i==null||j==null||used.has(i)||used.has(j)) continue;
+      used.add(i);used.add(j);
+      rows.push({position:Math.min(i,j),other:Math.max(i,j),duration:track.duration_ms,audio:track});
     }
-    return queue;
+    return rows;
   }
 
-  public async preparePlaylistAudio(a:Track,b:Track,valid:()=>boolean) {
+  public djQueue(list:Track[],enabled:boolean) {
+    if(!enabled)return list;
+    const rows=this.djRows(list);
+    return list.flatMap((t,i)=>rows.some(r=>r.other===i)?[]:[rows.find(r=>r.position===i)?.audio??t]);
+  }
+
+  public async fillDJRows(list:Track[],context:string,valid:()=>boolean,attempted:Set<string>,notify:(s:string)=>void){
+    const target=Math.min(6,Math.max(1,Math.round(list.length/10)));
+    const taken=new Set<number>();
+    const mark=()=>{const rows=this.djRows(list);for(const r of rows){taken.add(r.position);taken.add(r.other);}return rows.length;};
+    if(mark()>=target)return;
+    const player=usePlayerStore.getState();
+    const groups=new Map<string,number[]>();
+    const info=list.map(t=>getMixTrackInfo(t));
+    for(let i=0;i<list.length;i++){
+      const tone=info[i].camelot;
+      if(!tone||!/^([1-9]|1[0-2])[AB]$/i.test(tone)||taken.has(i)||
+        (player.currentContextId===context&&player.currentTrack?.id===list[i].id)||
+        (i>0&&djTransitionService.getSavedTransitionConfig(list[i-1].id,list[i].id))||
+        (i+1<list.length&&djTransitionService.getSavedTransitionConfig(list[i].id,list[i+1].id)))continue;
+      if(!groups.has(tone))groups.set(tone,[]);
+      groups.get(tone)!.push(i);
+    }
+    const pairs:{i:number;j:number;cost:number}[]=[];
+    for(const indices of groups.values()) indices.forEach((i,k)=>{
+      for(const j of indices.slice(k+1,k+10)){
+        if(list[i].id===list[j].id)continue;
+        pairs.push({i,j,cost:Math.abs(info[i].tempo-info[j].tempo)+0.1*i+0.02*(j-i)});
+      }
+    });
+    for(const {i,j} of pairs.sort((a,b)=>a.cost-b.cost)){
+      if(!valid()||mark()>=target||attempted.size>=target+6)break;
+      const a=list[i],b=list[j],key=a.id+'~'+b.id;
+      if(taken.has(i)||taken.has(j)||attempted.has(key))continue;
+      const free=()=>{const state=usePlayerStore.getState();return valid() && !(state.currentContextId===context && state.currentTrack && [a.id,b.id].includes(state.currentTrack.id));};
+      if(!free())continue;
+      attempted.add(key);
+      notify('Preparando mashup…');
+      await this.preparePlaylistAudio(a,b,free,new Set(list.map(t=>t.id)));
+    }
+    if(valid())notify(mark()?'':attempted.size?'Audio no disponible':'Buscando tonos…');
+  }
+
+  public async preparePlaylistAudio(a:Track,b:Track,valid:()=>boolean,keep:Set<string>) {
     while(this.preparingAudio && valid()) await new Promise(resolve=>setTimeout(resolve,300));
     if(this.preparingAudio || this.renderingPair || this.isAuditioning || !valid() ||
-       this.readyTrack(a.id,b.id) || this.readyAudio.size>=6) return;
+       this.readyTrack(a.id,b.id)) return;
+    if(this.readyAudio.size>=6){
+      const state=usePlayerStore.getState();
+      for(const [id,entry] of this.readyAudio){
+        if(state.currentTrack?.id===id||state.queue.some(t=>t.id===id)||
+          (entry.track as Track & {djSources:Track[]}).djSources.every(t=>keep.has(t.id))) continue;
+        URL.revokeObjectURL(entry.url);
+        this.readyAudio.delete(id);
+        break;
+      }
+      if(this.readyAudio.size>=12)return;
+    }
     this.preparingAudio=true;
     try {
       const samples=await this.renderMashup(a,b,()=>valid() && !this.isAuditioning);
@@ -3998,7 +4054,21 @@ class AudioEngine {
   }
 
   /** Uploads of a song ranked by the resolver (songs-only "audio" uploads first). */
-  public async fetchSourceCandidates(track: Track): Promise<SourceCandidate[]> {
+  private candidateJobs=new Map<string,Promise<SourceCandidate[]>>();
+  public fetchSourceCandidates(track:Track):Promise<SourceCandidate[]> {
+    const key=JSON.stringify([track.id,track.name,track.artists?.[0]?.name,track.duration_ms]);
+    const old=this.candidateJobs.get(key);
+    if(old) return old;
+    const job=this.lookupSourceCandidates(track);
+    this.candidateJobs.set(key,job);
+    void job.then(rows=>{
+      const remove=()=>{if(this.candidateJobs.get(key)===job)this.candidateJobs.delete(key);};
+      if(rows.length) setTimeout(remove,120000); else remove();
+    },()=>this.candidateJobs.delete(key));
+    return job;
+  }
+
+  private async lookupSourceCandidates(track: Track): Promise<SourceCandidate[]> {
     const artist = track.artists?.[0]?.name || '';
     const params = new URLSearchParams();
     params.set('q', `${track.name} ${artist}`.trim());
@@ -5350,13 +5420,13 @@ class AudioEngine {
     const verified =
       getVerifiedVideoId(cleanQuery, trackTitle, trackArtist) ||
       getVerifiedVideoId(parsedMeta.query, parsedMeta.title, parsedMeta.artist);
-    if (verified) {
+    if (verified && !this.failedVideoIds.has(verified)) {
       persistVideoId(cleanQuery, verified);
       return verified;
     }
 
     const cached = VIDEO_ID_CACHE.get(cleanQuery) || VIDEO_ID_CACHE.get(parsedMeta.query);
-    if (cached) return cached;
+    if (cached && !this.failedVideoIds.has(cached)) return cached;
 
     let resolvedId: string | null = null;
 
@@ -5843,7 +5913,17 @@ class AudioEngine {
       }
 
       // 1. Resolve videoId instantly via unified cache & resolver with accurate track metadata
-      let videoId = scNativeOverrideId || (await this.resolveVideoId(query, trackId, tTitle, tArtist, tDur));
+      // Keep direct IDs, manual choices and native sources authoritative.
+      const native= /^(?:yt-|rec-ytm?-|sc-|local-)/i.test(AudioEngine.cleanId(trackId));
+      const manual=getSourceOverride(trackId);
+      const ranked=curTrk?.id===trackId && !native && !manual && !scNativeOverrideId
+        ? this.fetchSourceCandidates(curTrk).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId)
+        : undefined;
+      const previous=this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
+      const preferred=ranked && await Promise.race([ranked,new Promise<undefined>(r=>setTimeout(()=>r(undefined),1800))]);
+      let videoId=scNativeOverrideId || preferred || await previous;
+      if(videoId && this.failedVideoIds.has(videoId)) videoId=null;
+      if(!videoId && ranked) videoId=await ranked || null;
       if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) {
         return;
       }
