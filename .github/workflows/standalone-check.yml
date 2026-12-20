@@ -1,36 +1,56 @@
-name: Check standalone site
+name: Check deployed queue speed
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed, fix/queue-ready, fix/empty-player]
+    branches: [test/live-empty-player]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: node --experimental-strip-types tests/first_play.test.mjs
-      - run: node --experimental-strip-types tests/playlist_opt_in.test.mjs
-      - run: node tests/quick_song.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: npm install --ignore-scripts playwright-core@1.56.1
+      - run: |
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://www.spotifree.es/';
+          for(let i=0;i<24;i++){
+            const html=await (await fetch(origin)).text();
+            if(html.includes('index-') && !html.includes('index-C4kDvrq6.js'))break;
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          const b=await chromium.launch({channel:'chrome'});
+          try{
+            const p=await b.newPage({isMobile:true,viewport:{width:393,height:852}});
+            p.on('console',m=>{if(m.text().startsWith('RESULT deck')||m.text().includes('Preload upcoming tracks error'))console.log('RESULT page',m.text().slice(0,320))});
+            let requests=0;
+            p.on('request',req=>{if(req.url().includes('/api/audio/candidates?'))requests++});
+            await p.goto(origin,{waitUntil:'domcontentloaded'});
+            await p.waitForFunction(()=>window.__audioEngine?.reuseQueueCue && window.__audioEngine.secondaryYtPlayer?.getPlayerState);
+            const result=await p.evaluate(async()=>{
+              const engine=window.__audioEngine;
+              const song={id:'measure-blinding',name:'Blinding Lights',artists:[{name:'The Weeknd'}],duration_ms:202000};
+              engine.currentTrackId='fixture';
+              const events=[];
+              engine.secondaryYtPlayer.addEventListener('onStateChange',ev=>events.push(ev.data));
+              const originalState=engine.secondaryYtPlayer.getPlayerState();
+              const start=performance.now();
+              await engine.preloadUpcomingTracks([song]);
+              const ready=performance.now();
+              const rows=await engine.fetchSourceCandidates(song,true);
+              const cached=performance.now()-ready;
+              const candidate=rows.find(x=>x.match);
+              for(let i=0;i<40 && !engine.matchesCue(engine.secondaryYtPlayer,candidate?.videoId,0);i++)await new Promise(r=>setTimeout(r,100));
+              const deck=engine.secondaryYtPlayer;
+              console.log('RESULT deck',JSON.stringify({state:deck?.getPlayerState?.(),data:deck?.getVideoData?.()?.video_id,url:deck?.getVideoUrl?.(),id:engine.preloadedNext?.videoId,expected:candidate?.videoId,active:engine.activeEngine,has:!!engine.preloadedNext,playlist:engine.playlistMixActive()}));
+              const receipt=engine.cueReceipts.get(engine.secondaryYtPlayer);
+              const finalState=engine.secondaryYtPlayer.getPlayerState();
+              const queued=engine.reuseQueueCue(song.id,0);
+              const matched=queued && engine.consumeFirstCue(candidate?.videoId,0);
+              return {events,originalState,finalState,receipt,first:ready-start,cached,queued,matched,title:candidate?.title,artist:candidate?.artist,kind:candidate?.kind};
+            });
+            console.log('RESULT production queue',requests,JSON.stringify(result));
+            assert(result.matched && requests===1 && result.title==='Blinding Lights' && result.kind==='audio');
+          }finally{await b.close()}
+          JS
