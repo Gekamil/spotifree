@@ -52,34 +52,6 @@ jobs:
       - name: Build the web app
         run: npm run build
 
-      - name: Choose a verified HTTPS origin for recovery build 2.1.1
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          import assert from 'node:assert/strict';
-          const version = JSON.parse(fs.readFileSync('package.json','utf8')).version;
-          if (version === '2.1.1') {
-            async function ready(origin) {
-              try {
-                const r=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(90000)});
-                const body=await r.json();
-                return r.ok && body.ready && /^2\.1\./.test(body.version);
-              } catch { return false; }
-            }
-            const primary='https://www.spotifree.es';
-            const backup='https://spotifree-pxtl.onrender.com';
-            if (!await ready(primary)) {
-              assert.ok(await ready(backup),'Neither Spotifree origin is ready');
-              for (const file of ['capacitor.config.ts','dist/offline.html']) {
-                const original=fs.readFileSync(file,'utf8');
-                assert.ok(original.includes(primary));
-                fs.writeFileSync(file,original.replaceAll(primary,backup));
-              }
-              console.log('Using verified recovery origin',backup);
-            } else console.log('Using verified custom domain',primary);
-          }
-          JS
-
       - name: Create the Android project
         run: |
           npx cap add android
@@ -152,7 +124,9 @@ jobs:
           import fs from 'node:fs';
           import assert from 'node:assert/strict';
           const origin = JSON.parse(fs.readFileSync('built-config.json','utf8')).server.url;
-          assert.equal(new URL(origin).protocol,'https:');
+          assert.equal(origin,'https://www.spotifree.es');
+          const offline=fs.readFileSync('android/app/src/main/assets/public/offline.html','utf8');
+          assert.ok(offline.includes(origin+'/'));
           const response = await fetch(origin+'/health',{signal:AbortSignal.timeout(105000), redirect:'error'});
           assert.ok(response.ok && (await response.json()).ready);
           console.log('APK origin verified',origin);

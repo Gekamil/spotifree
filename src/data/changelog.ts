@@ -11,14 +11,23 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.1.1';
+export const APP_VERSION = '2.1.2';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.1.2',
+    date: '20 de diciembre, 2026',
+    title: 'Spotifree 2.1.2 · Dominio propio en Android',
+    isLatest: true,
+    highlights: [
+      'La app y los enlaces compartidos usan www.spotifree.es. Instala la APK sobre tu versión actual sin desinstalarla.',
+      'Si vienes de otra dirección, puede que tengas que iniciar sesión de nuevo para recuperar las listas sincronizadas.',
+    ],
+  },
   {
     version: '2.1.1',
     date: '20 de diciembre, 2026',
     title: 'Spotifree 2.1.1 · Actualización de Android',
-    isLatest: true,
     highlights: [
       'La APK se conecta al nuevo servidor. Instala la actualización sobre la versión anterior sin desinstalarla. Es posible que tengas que iniciar sesión de nuevo.',
       'El modo DJ reutiliza audio reciente y reduce las descargas de análisis al abrir una lista.',
