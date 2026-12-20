@@ -1,29 +1,46 @@
-name: Check standalone site
+name: Check deployed sound controls
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics]
+    branches: [test/live-audio-dynamics]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
+      - run: npm install --ignore-scripts playwright-core@1.56.1
       - run: |
-          npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts playwright-core@1.56.1
-          NODE_PATH="$RUNNER_TEMP/audio/node_modules" CHECK_WEB_AUDIO=1 node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://www.spotifree.es/';
+          for(let i=0;i<24;i++){
+            const html=await (await fetch(origin)).text();
+            if (!html.includes('index-CkE9Pimr.js') && html.includes('/assets/')) break;
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          const browser=await chromium.launch({channel:'chrome'});
+          try{
+            const page=await browser.newPage({isMobile:true,viewport:{width:393,height:852}});
+            const response=await page.goto(origin,{waitUntil:'domcontentloaded'});
+            console.log('RESULT site',response.status(),page.url());
+            await page.waitForFunction(()=>window.__audioEngine && typeof window.__audioEngine.fadeMusicTo==='function');
+            const result=await page.evaluate(async()=>{
+              const engine=window.__audioEngine;
+              const start=engine.getEffectiveVolume();
+              engine.setDuckedVolume(.32,0);
+              const reduced=engine.getEffectiveVolume();
+              engine.restoreDuckedVolume(0);
+              const end=engine.getEffectiveVolume();
+              const voice=await fetch('/api/tts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({voice:'dalia',text:'Hola, empezamos con tu música.',style:'dj',lang:'es',timings:'1'})});
+              const bytes=Uint8Array.from(atob((await voice.json()).audio),x=>x.charCodeAt(0));
+              const ctx=new OfflineAudioContext(2,48000,48000);
+              const buf=await ctx.decodeAudioData(bytes.buffer);
+              return {start,reduced,end,seconds:buf.duration};
+            });
+            console.log('RESULT live',JSON.stringify(result));
+            assert.equal(result.start,result.end);
+            assert(Math.abs(result.start*.32-result.reduced)<1e-5 && result.seconds>0);
+          }finally{await browser.close()}
+          JS
