@@ -1,3 +1,4 @@
+import { AudioCacheSettings } from './AudioCacheSettings';
 import { subscribeMashups, setMashupsEnabled, mashupsEnabled } from '../../utils/mashupSettings';
 import React, { useState } from 'react';
 import { getRecentAtEnd, getShuffleAlgorithm, setRecentAtEnd, setShuffleAlgorithm, type ShuffleAlgorithm } from '../../utils/shuffleOrder';
@@ -143,6 +144,7 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
           </button>
         </div>
 
+        <AudioCacheSettings />
         {/* Obtener mashups */}
         <div className="flex items-center justify-between py-3 border-b border-white/5">
           <div className="space-y-0.5 max-w-md">
@@ -456,6 +458,7 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
         </button>
       </div>
 
+      <AudioCacheSettings />
       <div className="rounded-xl bg-[#181818] px-4 py-3.5 flex items-center justify-between gap-4">
         <div className="min-w-0">
           <p className="text-[15px] font-bold text-white">Obtener mashups</p>

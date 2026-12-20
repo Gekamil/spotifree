@@ -1256,7 +1256,23 @@ async function resolveBestAudioStreamSource({
   return { audioInfo: null, videoId };
 }
 
-function sendBufferedAudioResponse({ req, res, buf, totalLen, startOffset, audioInfo, videoId, action, rawFilename, isRange }) {
+// Only allow device reuse of explicitly public, fresh and identifiable media.
+function deviceLifetime(upstream, start, length, total) {
+  if (!upstream) return 0;
+  const h = upstream.headers;
+  const policy = h.get('cache-control') || '';
+  if (!/\bpublic\b/i.test(policy) || /no-store|no-cache|private/i.test(policy) ||
+      h.has('set-cookie') || /cookie|authorization|\*/i.test(h.get('vary') || '') ||
+      h.has('content-encoding')) return 0;
+  if (upstream.status === 206 && h.get('content-range') !==
+      `bytes ${start}-${start + length - 1}/${total}`) return 0;
+  const ttl = Number(policy.match(/(?:^|,)\s*max-age=(\d+)/i)?.[1]);
+  const age = Math.max(Number(h.get('age') || 0),
+    Math.ceil((Date.now() - (Date.parse(h.get('date')) || Date.now())) / 1000));
+  return Math.min(86400, ttl - age);
+}
+
+function sendBufferedAudioResponse({ upstream, req, res, buf, totalLen, startOffset, audioInfo, videoId, action, rawFilename, isRange }) {
   const outExt = audioInfo.ext || mimeToExt(audioInfo.mime);
   const finalName = normalizeDownloadFilename(rawFilename, outExt);
   const isPartial = Boolean(isRange) || (totalLen > 0 && buf.length < totalLen);
@@ -1274,7 +1290,14 @@ function sendBufferedAudioResponse({ req, res, buf, totalLen, startOffset, audio
   if (audioInfo.directCors && audioInfo.url && !String(audioInfo.url).startsWith('sc-hls:')) {
     res.setHeader('X-Direct-Audio-Url', audioInfo.url);
   }
-  res.setHeader('Cache-Control', 'no-store');
+  const lifetime = action === 'stream' && audioInfo.source !== 'preview' &&
+    !req.headers.authorization && deviceLifetime(upstream, startOffset, buf.length, totalLen);
+  const validator = upstream?.headers.get('etag') || '';
+  if (lifetime > 0 && (!isPartial || buf.length === totalLen || /^"[^"]+"$/.test(validator))) {
+    res.setHeader('Cache-Control', 'private, max-age=' + lifetime);
+    res.setHeader('X-Device-Cache', '1');
+    if (validator) res.setHeader('X-Device-Version', validator);
+  } else res.setHeader('Cache-Control', 'no-store');
   if (isPartial) {
     res.setHeader('Content-Range', `bytes ${startOffset}-${startOffset + buf.length - 1}/${totalLen}`);
   }
@@ -1707,6 +1730,7 @@ export default async function handler(req, res) {
               }
 
               return sendBufferedAudioResponse({
+                upstream,
                 req,
                 res,
                 buf,

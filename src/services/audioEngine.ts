@@ -1,3 +1,4 @@
+import { playbackMetrics } from './playbackMetrics';
 import { choosePlayback, rememberPlayable, savedPlayback } from './playbackLookup';
 import { mashupsEnabled, subscribeMashups } from '../utils/mashupSettings';
 /**
@@ -3183,6 +3184,7 @@ class AudioEngine {
         this.silenceYtDeck(this.ytPlayers[playerIndex], true);
         return;
       }
+      playbackMetrics.finish(this.playSequenceId,'youtube');
       this.consecutiveEndedCount = 0;
       this.consecutiveFailedTracks = 0;
       this.isTransitioning = false;
@@ -3778,6 +3780,7 @@ class AudioEngine {
 
       audioEl.addEventListener('playing', () => {
         if (this.activeEngine === 'html5' && this.activeAudioIndex === idx) {
+          if (!this.isExplicitlyPaused) playbackMetrics.finish(this.playSequenceId, audioEl.currentSrc.startsWith('blob:') ? 'blob' : 'html5');
           this.stuckRecoveryAttempts = 0;
           this.html5StuckAttempts = 0;
           this.consecutiveFailedTracks = 0;
@@ -5695,6 +5698,7 @@ class AudioEngine {
     djTransitionService.clearPlaylistDecks();
     this.playSequenceId++;
     const currentSeq = this.playSequenceId;
+    playbackMetrics.begin(currentSeq);
     this.lastTrackStartTime = Date.now();
     this.lastPreloadAttempt = 0;
     if (this.djStandby?.forId !== trackId) this.djStandby = null;
@@ -6148,6 +6152,7 @@ class AudioEngine {
   }
 
   private async resolveAndPlayAlternate(originalQuery: string, failedId?: string, djStartup = false) {
+    playbackMetrics.retry(this.playSequenceId);
     if (failedId) {
       this.failedVideoIds.add(failedId);
       const playing=usePlayerStore.getState().currentTrack;
@@ -6253,7 +6258,8 @@ class AudioEngine {
         } catch {}
 
         this.isTransitioning = false;
-        this.consecutiveFailedTracks += 1;
+        playbackMetrics.failed(this.playSequenceId);
+      this.consecutiveFailedTracks += 1;
         if (this.consecutiveFailedTracks < 3 && !this.isExplicitlyPaused) {
           console.warn('[AudioEngine] Alternate resolve exhausted or failed, advancing to next song');
           try {

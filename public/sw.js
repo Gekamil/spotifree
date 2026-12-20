@@ -1,3 +1,4 @@
+importScripts('/audio-cache.js');
 /**
  * Spotifree Service Worker
  * Purpose: Keep the PWA alive in the background so audio continues playing
@@ -108,6 +109,13 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
   const path = new URL(req.url).pathname;
+  if (path === '/api/audio/stream' && new URL(req.url).origin === self.location.origin &&
+      !req.headers.has('authorization') && !req.headers.has('if-range') && req.cache !== 'no-store') {
+    const work = deviceAudio(event);
+    event.respondWith(work.then(result => result.response));
+    event.waitUntil(work.then(result => result.background).catch(() => {}));
+    return;
+  }
   // The phone's own files (APK, "Archivos locales") and media byte ranges go straight through
   if (path.startsWith('/_capacitor_') || req.headers.has('range')) return;
   if (req.mode === 'navigate') {
