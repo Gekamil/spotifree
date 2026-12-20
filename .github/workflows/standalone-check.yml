@@ -1,35 +1,54 @@
-name: Check standalone site
+name: Test public song sources and mashup opt-in
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality]
+    branches: [test/live-stereo-opt-in]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: node --experimental-strip-types tests/first_play.test.mjs
-      - run: node --experimental-strip-types tests/playlist_opt_in.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: npm install --ignore-scripts playwright-core@1.56.1
+      - run: |
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://www.spotifree.es/';
+          for(let i=0;i<24;i++){
+            const html=await (await fetch(origin)).text();
+            if(html.includes('index-') && !html.includes('index-AYuZsk7S.js'))break;
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          const b=await chromium.launch({channel:'chrome'});
+          try{
+            const p=await b.newPage({isMobile:true,viewport:{width:393,height:852}});
+            await p.goto(origin,{waitUntil:'domcontentloaded'});
+            await p.waitForFunction(()=>window.__audioEngine);
+            const results=await p.evaluate(async()=>{
+              const engine=window.__audioEngine;
+              const tracks=[{name:'Blinding Lights',id:'check-a',artists:[{name:'The Weeknd'}],duration_ms:200000},{name:'DESPECHÁ',id:'check-b',artists:[{name:'ROSALÍA'}],duration_ms:157000}];
+              const statuses=[];
+              let calls=0;
+              const off=async()=>engine.fillDJRows(tracks,'demo',()=>{calls++;return false},new Set(),s=>statuses.push(s));
+              localStorage.setItem('spotifree_playlist_mashups','false');
+              await off();
+              const disabled=calls;
+              localStorage.setItem('spotifree_playlist_mashups','true');
+              await off();
+              localStorage.setItem('spotifree_playlist_mashups','false');
+              await off();
+              const choices=[];
+              for(const track of tracks){
+                const rows=await engine.fetchSourceCandidates(track);
+                const first=rows.find(x=>x.match);
+                choices.push([first?.title,first?.artist,first?.kind,first?.durationSec]);
+              }
+              return {disabled,calls,statuses,choices,opus:engine.buildStreamUrl(tracks[0],'test').includes('opus=1')};
+            });
+            console.log('RESULT production',JSON.stringify(results));
+            assert.equal(results.disabled,0);
+            assert.equal(results.calls,1);
+            assert(results.choices.every(x=>x[0]));
+          }finally{await b.close()}
+          JS
