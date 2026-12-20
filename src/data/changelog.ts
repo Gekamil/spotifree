@@ -11,14 +11,26 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.1',
+    date: '20 de diciembre, 2026',
+    title: 'Spotifree 2.1 · Sonido estéreo y pausa al desconectar',
+    isLatest: true,
+    highlights: [
+      'Spotifree elige el audio AAC de mayor calidad disponible entre los formatos compatibles que recibe al buscar la canción.',
+      'Los mashups conservan el estéreo de las grabaciones y equilibran las dos canciones durante la mezcla.',
+      'El modo DJ busca parejas del mismo tono aunque estén separadas en la lista y muestra la mezcla cuando el audio está listo.',
+      'Al desconectar el coche o los auriculares, la música se queda en pausa cuando el dispositivo avisa del cambio de salida.',
+      'La búsqueda de audio da prioridad al primer resultado válido y respeta las fuentes que has elegido a mano.',
+    ],
+  },
   {
     version: '2.0',
     date: '18 de diciembre, 2026',
     title: 'Spotifree 2.0 · Mashups en playlists',
-    isLatest: true,
     highlights: [
       'Activa Obtener mashups en las opciones avanzadas y el modo DJ en una playlist en orden. Las parejas compatibles aparecen juntas con sus dos portadas.',
       'Prueba Mashup corto en el editor para combinar el final de una canción con la entrada de la siguiente.',

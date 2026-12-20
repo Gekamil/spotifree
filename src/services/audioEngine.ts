@@ -1,4 +1,4 @@
-import { mashupsEnabled, mashupWav } from '../utils/mashupSettings';
+import { mashupsEnabled } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
  * Pure full-track audio playback with zero 30-second clips and automatic ad skipping.
@@ -396,12 +396,12 @@ class AudioEngine {
     this.preparingAudio=true;
     try {
       const samples=await this.renderMashup(a,b,()=>valid() && !this.isAuditioning);
-      if(!samples || !valid() || samples.length<44100 || !samples.some(x=>Math.abs(x)>0.002)) return;
+      if(!samples || !valid() || samples.length<44100) return;
       const id='local-dj-'+a.id+'~'+b.id;
       const duration=Math.round(samples.length*1000/44100);
       const track={...a,id,uri:'spotify:track:'+id,name:a.name+' × '+b.name,
         artists:[...a.artists,...b.artists],duration_ms:duration,djSources:[a,b]};
-      const blob=mashupWav(samples);
+      const blob=samples.blob;
       const test=new OfflineAudioContext(1,1,44100);
       const decoded=await test.decodeAudioData(await blob.arrayBuffer());
       if(!valid() || decoded.duration<1) return;
@@ -2351,7 +2351,7 @@ class AudioEngine {
         return;
       }
       const duration = Math.round(output.length*1000/44100);
-      this.preparedMix = {key, blob:mashupWav(output), end:b, duration};
+      this.preparedMix = {key, blob:output.blob, end:b, duration};
       this.updateRows([...this.mixRows.filter(r => r.active), {first:a.id,second:b.id,duration,
         context:usePlayerStore.getState().currentContextId,active:false}]);
     }).catch(() => { /* Keep the preloaded original on failure. */ })
@@ -2393,12 +2393,7 @@ class AudioEngine {
             if(data.byteLength>60000 && data.byteLength<=24*1024*1024){
               const clip=await decoder.decodeAudioData(data);
               if(valid() && clip.duration>=15){
-                const samples=clip.getChannelData(0).slice();
-                if(clip.numberOfChannels>1){
-                  const right=clip.getChannelData(1);
-                  for(let j=0;j<samples.length;j++) samples[j]=(samples[j]+right[j])/2;
-                }
-                return samples;
+                return clip;
               }
             }
           }
@@ -2421,20 +2416,22 @@ class AudioEngine {
         }
       }
       if (!decoded || !valid()) return null;
-      const mono = decoded.getChannelData(0).slice();
-      if (decoded.numberOfChannels > 1) {
-        const right = decoded.getChannelData(1);
-        for (let i = 0; i < mono.length; i++) mono[i] = (mono[i] + right[i]) / 2;
-      }
-      return mono;
+      return decoded;
     };
-    const [first,second]=await Promise.all([read(a),read(b)]);
-    if (!first || !second || !valid()) return undefined;
+    const [audioA,audioB]=await Promise.all([read(a),read(b)]);
+    if (!audioA || !audioB || !valid()) return undefined;
+    const first = audioA.getChannelData(0).slice(), second = audioB.getChannelData(0).slice();
+    const rightA = audioA.numberOfChannels > 1 ? audioA.getChannelData(1).slice() : undefined;
+    const rightB = audioB.numberOfChannels > 1 ? audioB.getChannelData(1).slice() : undefined;
+    const transfer = [first.buffer,second.buffer];
+    if (rightA) transfer.push(rightA.buffer);
+    if (rightB) transfer.push(rightB.buffer);
+    type RenderedMix = { length: number; blob: Blob };
     const worker = new Worker(new URL('../workers/audioAnalysis.worker.ts', import.meta.url), { type: 'module' });
     onReady?.();
     this.mashupWorker = worker;
-    const output = await new Promise<Float32Array | undefined>((resolve) => {
-      const finish = (samples?: Float32Array) => {
+    const output = await new Promise<RenderedMix | undefined>((resolve) => {
+      const finish = (samples?: RenderedMix) => {
         clearTimeout(timeout);
         worker.terminate();
         if (this.mashupWorker === worker) {
@@ -2445,9 +2442,9 @@ class AudioEngine {
       };
       const timeout = window.setTimeout(() => finish(), 60000);
       this.cancelMashup = () => finish();
-      worker.onmessage = event => finish(event.data?.output);
+      worker.onmessage = event => finish(event.data ?? undefined);
       worker.onerror = () => finish();
-      worker.postMessage({ type: 'mashup', first, second, tempoA:getMixTrackInfo(a).tempo, tempoB:getMixTrackInfo(b).tempo, auto:this.preparingAudio, tags:[a.name,b.name].join(' ') }, [first.buffer, second.buffer]);
+      worker.postMessage({ type: 'mashup', first, second, rightA, rightB, tempoA:getMixTrackInfo(a).tempo, tempoB:getMixTrackInfo(b).tempo, auto:this.preparingAudio, tags:[a.name,b.name].join(' ') }, transfer);
     });
     if (!output || !valid()) return undefined;
     return output;
@@ -2461,8 +2458,8 @@ class AudioEngine {
     await context.resume();
     const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup());
     if (!output || run !== this.auditionId || !this.canPreviewMashup()) return false;
-    const buffer = context.createBuffer(1, output.length, 44100);
-    buffer.getChannelData(0).set(output);
+    const buffer = await context.decodeAudioData(await output.blob.arrayBuffer());
+    if (run !== this.auditionId || !this.canPreviewMashup()) return false;
     const source = context.createBufferSource();
     this.mashupSource = source;
     source.buffer = buffer;

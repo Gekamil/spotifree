@@ -60,7 +60,7 @@ function combinations(beds: Phrase[], leads: Phrase[]) {
   return options.sort((a,b) => b.score - a.score);
 }
 
-export function composeMashup(first: Float32Array, second: Float32Array, sampleRate = 22050) {
+export function composeMashup(first: Float32Array, second: Float32Array, sampleRate = 22050, sideA?: Float32Array, sideB?: Float32Array) {
   if (first.length < 45 * sampleRate || second.length < 45 * sampleRate) return null;
   if (first.length === second.length && first.every((v,i) => v === second[i])) return null;
   const a = describeTrack(first,sampleRate);
@@ -91,18 +91,22 @@ export function composeMashup(first: Float32Array, second: Float32Array, sampleR
   }
   if (used.size < 6) return null;
   const output = new Float32Array(phraseLength * sections.length);
+  const sides = [sideA,sideB];
+  const right = sideA || sideB ? new Float32Array(output.length) : undefined;
   for (const [index, section] of sections.entries()) {
     const d = section.deck;
     const mixed = layer(audio[d],audio[1-d],Math.round(section.bed.start*sampleRate),
       Math.round(section.lead.start*sampleRate),bpm/tracks[d].bpm,bpm/tracks[1-d].bpm,
-      phraseLength,sampleRate,bpm<100);
+      phraseLength,sampleRate,bpm<100,sides[d],sides[1-d],right?.subarray(index*phraseLength,(index+1)*phraseLength));
     if (!mixed) return null;
     const edge = Math.round(sampleRate*.006);
     for(let i=0;i<phraseLength;i++){
-      output[index*phraseLength+i] = mixed[i]*Math.min(1,i/edge,(phraseLength-1-i)/edge);
+      const fade = Math.min(1,i/edge,(phraseLength-1-i)/edge);
+      output[index*phraseLength+i] = mixed[i]*fade;
+      if (right) right[index*phraseLength+i] *= fade;
     }
   }
-  if (!master(output,sampleRate)) return null;
-  return { output, bpm, sections: sections.map(s => [s.deck,s.bed.start,s.lead.start]) };
+  if (!master(output,sampleRate,right)) return null;
+  return { output, right, bpm, sections: sections.map(s => [s.deck,s.bed.start,s.lead.start]) };
 }
 

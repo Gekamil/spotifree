@@ -698,9 +698,15 @@ function pickBestAudioFormat(formats = [], preferCompact = false) {
   const enriched = audios.map((f) => {
     const mime = (f.mime_type || f.mimeType || f.type || 'audio/mp4').split(';')[0].trim();
     const clen = parseNum(f.content_length ?? f.contentLength ?? f.clen);
-    const bitrate = parseNum(f.bitrate);
     const itag = String(f.itag || '');
-    return { url: f.url, mime, clen, bitrate, itag, ext: mimeToExt(mime) };
+    const bitrate = parseNum(f.averageBitrate ?? f.average_bitrate) || parseNum(f.bitrate)
+      || (itag === '141' ? 256000 : itag === '140' ? 128000 : 0);
+    const channels = parseNum(f.audioChannels ?? f.audio_channels ?? f.channels);
+    const codec = String(f.mime_type || f.mimeType || f.type || '') + ' ' + (f.codecs || f.codec || '');
+    const compatible = mime === 'audio/mp4' && channels <= 2 &&
+      !/ec-3|ac-3|opus|dts|iamf|ac-4/i.test(codec) &&
+      (itag === '140' || itag === '141' || /mp4a\.40\.2\b/i.test(codec));
+    return { url: f.url, mime, clen, bitrate, itag, compatible, channels, ext: mimeToExt(mime) };
   });
 
   if (preferCompact) {
@@ -709,7 +715,11 @@ function pickBestAudioFormat(formats = [], preferCompact = false) {
     if (underCap.length > 0) return underCap[0];
   }
 
-  // Standard priority: M4A 128kbps AAC (itag 140) -> higher/other M4A -> WebM Opus -> compact fallback
+  // No extra probes or stream changes. Keep the existing download and DJ size budgets.
+  const best = enriched.filter(f => f.compatible && f.channels !== 1 &&
+    (!f.clen || f.clen <= 16 * 1024 * 1024))
+    .sort((a,b) => b.bitrate - a.bitrate)[0];
+  if (best && !preferCompact) return best;
   const itag140 = enriched.find((f) => f.itag === '140');
   if (itag140) return itag140;
   const m4aBest = enriched.filter((f) => f.mime.includes('mp4')).sort((a, b) => b.bitrate - a.bitrate)[0];

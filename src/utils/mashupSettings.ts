@@ -8,8 +8,9 @@ export function mashupsEnabled() {
   }
 }
 
-export function mashupWav(samples: Float32Array) {
-  const size = samples.length * 2;
+export function mashupWav(samples: Float32Array, right?: Float32Array) {
+  const stride = right ? 4 : 2;
+  const size = samples.length * stride;
   const bytes = new ArrayBuffer(size + 44);
   const view = new DataView(bytes);
   const label = (offset: number, value: string) => {
@@ -20,13 +21,17 @@ export function mashupWav(samples: Float32Array) {
   label(8, 'WAVEfmt ');
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
+  view.setUint16(22, stride / 2, true);
   view.setUint32(24, 44100, true);
-  view.setUint32(28, 88200, true);
-  view.setUint16(32, 2, true);
+  view.setUint32(28, 44100 * stride, true);
+  view.setUint16(32, stride, true);
   view.setUint16(34, 16, true);
   label(36, 'data');
   view.setUint32(40, size, true);
-  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i*2, Math.round(Math.max(-1,Math.min(1,samples[i]))*32767), true);
+  const pcm = (x: number) => Math.round(Math.max(-1,Math.min(1,x))*32767);
+  for (let i=0; i<samples.length; i++) {
+    view.setInt16(44 + i*stride, pcm(samples[i]), true);
+    if (right) view.setInt16(46 + i*stride, pcm(right[i]), true);
+  }
   return new Blob([bytes], {type:'audio/wav'});
 }
