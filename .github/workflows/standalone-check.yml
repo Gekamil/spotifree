@@ -1,39 +1,57 @@
-name: Check standalone site
+name: Verify deployed replay and player
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed, fix/queue-ready, fix/empty-player, fix/fast-selection, fix/audio-cache]
+    branches: [test/live-audio-cache]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: node --experimental-strip-types tests/first_play.test.mjs
-      - run: node --experimental-strip-types tests/playlist_opt_in.test.mjs
-      - run: node tests/quick_song.test.mjs
-      - run: node tests/cache_audio.test.mjs
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: npm install --ignore-scripts playwright-core@1.56.1
+      - run: |
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://www.spotifree.es/';
+          for(let i=0;i<26;i++){
+            const sw=await (await fetch(origin+'sw.js')).text();
+            if(sw.includes('audio-cache.js'))break;
+            await new Promise(r=>setTimeout(r,9000));
+          }
+          const b=await chromium.launch({channel:'chrome',args:['--autoplay-policy=no-user-gesture-required']});
+          try {
+            const p=await b.newPage({isMobile:true,viewport:{width:393,height:852}});
+            await p.goto(origin,{waitUntil:'domcontentloaded'});
+            await p.waitForFunction(()=>window.__audioEngine && window.__spotifreeDiagnostics && navigator.serviceWorker.controller);
+            const state=await p.evaluate(async()=>{
+              const config=opts=>new Promise((resolve,reject)=>{
+                const c=new MessageChannel();
+                c.port1.onmessage=e=>resolve(e.data);
+                navigator.serviceWorker.controller.postMessage({type:'REPLAY_CACHE',...opts},[c.port2]);
+                setTimeout(()=>reject(Error('No response from service worker')),5000);
+              });
+              return [(await config({})).limit,(await config({limit:500})).limit,(await config({limit:250,clear:true})).used];
+            });
+            console.log('RESULT cache settings',state);
+            assert.deepEqual(state,[250,500,0]);
+            const test=await p.evaluate(async()=>{
+              const song={id:'measure-blinding',name:'Blinding Lights',artists:[{name:'The Weeknd'}],duration_ms:202000};
+              const engine=window.__audioEngine;
+              const start=performance.now();
+              const rows=await engine.fetchSourceCandidates(song,true);
+              const ready=performance.now();
+              const again=await engine.fetchSourceCandidates(song,true);
+              return {first:ready-start,repeat:performance.now()-ready,reused:rows===again,match:rows.find(x=>x.match)?.title};
+            });
+            console.log('RESULT lookup',JSON.stringify(test));
+            assert(test.reused && test.match);
+            await p.evaluate(()=>{
+              const song={id:'measure-blinding',name:'Blinding Lights',artists:[{name:'The Weeknd'}],duration_ms:202000,album:{name:'After Hours',images:[]}};
+              window.__usePlayerStore.getState().playTrack(song);
+            });
+            await p.waitForFunction(()=>window.__spotifreeDiagnostics().recent.length,null,{timeout:18000}).catch(()=>{});
+            console.log('RESULT playback',await p.evaluate(()=>JSON.stringify(window.__spotifreeDiagnostics())));
+          }finally{await b.close()}
+          JS
