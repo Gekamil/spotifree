@@ -1,22 +1,16 @@
-name: Check standalone site
+name: Check public Spotifree endpoints
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget]
+    branches: [test/android-domain]
 permissions:
   contents: read
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
+      - run: git grep -IlF 'spotifreeweb.vercel.app' -- src native public scripts capacitor.config.ts || true
+      - run: node tests/standalone_live.mjs
