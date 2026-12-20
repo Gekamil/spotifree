@@ -1,26 +1,49 @@
-name: Check standalone site
+name: Check DJ start time
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed]
+    branches: [test/dj-start-speed]
 permissions:
   contents: read
 jobs:
-  smoke:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: |
+          node --input-type=module <<'JS'
+          import {stripTypeScriptTypes} from 'node:module';
+          import {execFileSync} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const songs=Array.from({length:20},(_,i)=>({track:{name:'Track '+i,id:'song-'+i,artists:[{name:'Artist '+i}]},liked:true,plays:20-i,lastPlayedAt:Date.now(),recentRank:i}));
+          for(const rev of ['HEAD~2','HEAD']){
+            let count=0;
+            const source=execFileSync('git',['show',rev+':src/services/djSegments.ts'],{encoding:'utf8'}).replace(/^import .*$/gm,'').replace(/^export /gm,'');
+            const build=new Function('songs','fetch',stripTypeScriptTypes(source)+`
+              collectUserLibrary=()=>songs;
+              const useStatsStore={getState:()=>({getTopArtists:()=>[]})};
+              const useLanguageStore={getState:()=>({language:'es'})};
+              const filterMusicTracksOnly=x=>x,getVideoIdFromCache=()=>'',isTrackIgnoredOrDisliked=()=>false;
+              const searchSpotify=async()=>{await fetch();return {tracks:{items:[]}}};
+              return buildSegmentedDJSet;`)(songs,async (url,opts)=>{
+                count++;
+                await new Promise((resolve,reject)=>{
+                  const timer=setTimeout(resolve,1500);
+                  opts?.signal?.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('timeout'))});
+                });
+                return {ok:true,json:async()=>({tracks:[],success:true})}
+              });
+            const start=Date.now();
+            const result=await build();
+            console.log('RESULT DJ',rev,Date.now()-start,'ms,',count,'calls,',result.tracks.length,'tracks');
+            if(rev==='HEAD') {
+              assert(count<=2 && result.tracks.length>=3);
+              assert.equal(new Set(result.tracks.map(t=>t.id)).size,result.tracks.length);
+            }
+          }
+          JS
