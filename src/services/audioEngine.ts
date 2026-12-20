@@ -574,6 +574,7 @@ class AudioEngine {
     try { p.setVolume?.(0); } catch {}
     try { p.mute?.(); } catch {}
     try {
+      if (hardStop) this.cueReceipts.delete(p);
       if (hardStop && typeof p.stopVideo === 'function') p.stopVideo();
       else if (typeof p.pauseVideo === 'function') p.pauseVideo();
     } catch {}
@@ -1314,8 +1315,7 @@ class AudioEngine {
           try {
             secPlayer.setVolume?.(0);
             secPlayer.mute?.();
-            if (secPlayer.getPlayerState?.()!==5 || secPlayer.getVideoData?.()?.video_id!==videoId1)
-              secPlayer.cueVideoById({ videoId: videoId1, startSeconds: 0 });
+            if (!this.matchesCue(secPlayer,videoId1,0)) this.cueSong(secPlayer,videoId1,0);
           } catch {}
         }
 
@@ -3122,6 +3122,12 @@ class AudioEngine {
       return;
     }
     const code = typeof event === 'number' ? event : (event?.data ?? event);
+    const deck = this.ytPlayers[playerIndex];
+    const pending = deck && this.cueReceipts.get(deck);
+    if (pending) {
+      if (code === 5) pending.ready = true;
+      else if (pending.ready || code === 1 || code === 3) this.cueReceipts.delete(deck);
+    }
     // 1: PLAYING, 2: PAUSED, 0: ENDED, 3: BUFFERING, -1: UNSTARTED
     if (playerIndex !== this.activeYtIndex) {
       // Secondary player state change during crossfade or karaoke dual-deck
@@ -5553,6 +5559,26 @@ class AudioEngine {
   }
 
   private warmSequence = 0;
+  // Some embeds report CUED before publishing video_id. Only trust an acknowledged
+  // command on an idle player with no competing cue. Reported IDs always win.
+  private cueReceipts = new WeakMap<object,{id:string;seconds:number;ready:boolean}>();
+  private cueSong(player:any,id:string,seconds:number) {
+    const state=player.getPlayerState?.();
+    const previous=this.cueReceipts.get(player);
+    if (previous?.id===id && previous.seconds===seconds && !previous.ready && state===5) return;
+    this.cueReceipts.delete(player);
+    if ((state===-1 || state===0) && !previous) this.cueReceipts.set(player,{id,seconds,ready:false});
+    try { player.cueVideoById({videoId:id,startSeconds:seconds}); }
+    catch (error) { this.cueReceipts.delete(player); throw error; }
+  }
+
+  private matchesCue(player:any,id:string,seconds:number) {
+    if (player?.getPlayerState?.()!==5) return false;
+    const reported=player.getVideoData?.()?.video_id;
+    if (reported) return reported===id;
+    const receipt=this.cueReceipts.get(player);
+    return !!receipt?.ready && receipt.id===id && receipt.seconds===seconds;
+  }
   private firstCue: {player:any; videoId:string; seconds:number} | null = null;
 
   // Share the ranked request with Play. No speculative track downloads or queue fan-out.
@@ -5591,7 +5617,7 @@ class AudioEngine {
       const seconds = now.currentTrack ? Math.floor((now.progressMs || 0)/1000) : 0;
       const cue=this.firstCue;
       if (cue && cue.player===p && cue.videoId===id && cue.seconds===seconds) return;
-      p.cueVideoById({videoId:id,startSeconds:seconds});
+      this.cueSong(p,id,seconds);
       this.firstCue = {player:p,videoId:id,seconds};
     };
     void prepare().catch(()=>{ /* Play still has all its normal fallbacks. */ });
@@ -5604,7 +5630,7 @@ class AudioEngine {
         this.playlistMixActive() || this.activeEngine!=='youtube') return false;
     const player=this.secondaryYtPlayer;
     try {
-      if (player?.getPlayerState?.()!==5 || player.getVideoData?.()?.video_id!==next.videoId) return false;
+      if (!this.matchesCue(player,next.videoId,seconds)) return false;
       this.activeYtIndex=this.activeYtIndex===0?1:0;
       this.firstCue={player,videoId:next.videoId,seconds};
       return true;
@@ -5616,7 +5642,7 @@ class AudioEngine {
     this.firstCue=null;
     try {
       return !!cue && cue.player===this.ytPlayer && cue.videoId===videoId && cue.seconds===seconds &&
-        cue.player.getPlayerState?.()===5 && cue.player.getVideoData?.()?.video_id===videoId;
+        this.matchesCue(cue.player,videoId,seconds);
     } catch { return false; }
   }
 
