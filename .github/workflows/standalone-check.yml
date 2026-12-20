@@ -1,26 +1,39 @@
-name: Check standalone site
+name: Verify current public site
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed]
+    branches: [test/check-live-3f4efd8]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 4
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: |
+          node --input-type=module <<'JS'
+          const urls=['https://www.spotifree.es','https://spotifree.es','https://spotifree-pxtl.onrender.com'];
+          const get=(url,options={})=>fetch(url,{signal:AbortSignal.timeout(60000),...options});
+          await Promise.all(urls.map(async origin=>{
+            try{
+              const r=await get(origin);
+              const html=await r.text();
+              const scripts=[...html.matchAll(/(?:src|href)="([^"]+\.js)"/g)].map(m=>new URL(m[1],r.url));
+              const health=await get(origin+'/health');
+              console.log('RESULT site',origin,r.status,r.url,scripts[0]?.pathname,health.status,(await health.text()).slice(0,65));
+              if(origin!==urls[0])return;
+              const voice=await get(origin+'/api/tts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({voice:'dalia',text:'Hola, empezamos con tu música.',style:'dj',lang:'es',timings:'1'})});
+              const v=await voice.json();
+              console.log('RESULT DJ',voice.status,Buffer.from(v.audio||'','base64').length,v.words?.length);
+              const sources=await Promise.all(scripts.map(async url=>(await get(url)).text()));
+              const bundle=sources.join('');
+              console.log('RESULT new cache',bundle.includes('spotifree.playable.v1'),'speech',bundle.includes('/api/tts'),scripts.length);
+              if(!bundle.includes('spotifree.playable.v1')){
+                const assets=[...new Set(bundle.match(/assets\/[\w.-]+\.js/g)||[])].filter(x=>/audioEngine|playerStore|aiDJ|playbackLookup/i.test(x));
+                for(const asset of assets.slice(0,8)){
+                  const js=await (await get(origin+'/'+asset)).text();
+                  console.log('RESULT chunk',asset,js.includes('spotifree.playable.v1'),js.includes('/api/tts'));
+                }
+              }
+            }catch(err){console.log('RESULT error',origin,err.message,err.cause?.code);process.exitCode=1}
+          }));
+          JS
