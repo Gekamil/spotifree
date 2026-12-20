@@ -1,25 +1,27 @@
-name: Check standalone site
+name: Check DJ speech
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror]
+    branches: [test/dj-speech-check]
 permissions:
   contents: read
 jobs:
-  smoke:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: git grep -nE 'startDJSession\(|prefetchQuickVibeVoices\(|speakFirst:|/api/tts|/api/groq' -- src | cut -c1-160
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: |
+          node --input-type=module <<'JS'
+          import handler from './api/tts.js';
+          const query={text:'Bienvenido a tu sesión de música.',voice:'alvaro',style:'dj',timings:'1',lang:'es',format:'mp3'};
+          const start=Date.now();
+          setTimeout(()=>process.exit(1),20000);
+          await handler({method:'POST',body:query,query:{}},{setHeader(){},end(data){console.log('Speech result',this.statusCode,Date.now()-start,data.length,typeof data==='string'?data.slice(0,95):'binary');process.exit(this.statusCode===200?0:1)}});
+          JS
