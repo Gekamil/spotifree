@@ -1,0 +1,42 @@
+import {stripTypeScriptTypes} from 'node:module';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {mashupsEnabled,setMashupsEnabled,subscribeMashups} from '../src/utils/mashupSettings.ts';
+
+const flags=new Map();
+globalThis.window=Object.assign(new EventTarget(),{localStorage:{getItem:k=>flags.get(k),setItem:(k,v)=>flags.set(k,v)}});
+let notifications=0,prepared=0,analyses=0;
+const off=subscribeMashups(()=>notifications++);
+const src=readFileSync('src/services/audioEngine.ts','utf8');
+const body=src.slice(src.indexOf('  public djRows('),src.indexOf('  public async preparePlaylistAudio('));
+const engine=new Function('mashupsEnabled','usePlayerStore','getMixTrackInfo','djTransitionService',stripTypeScriptTypes('class E {'+body+'}')+';return new E()')(
+  mashupsEnabled,{getState:()=>({})},()=>{analyses++;return {camelot:'1A',tempo:120}},{getSavedTransitionConfig:()=>null});
+const list=[{id:'one'},{id:'two'}];
+engine.readyAudio=new Map();
+engine.preparePlaylistAudio=async()=>{prepared++};
+const scan=()=>engine.fillDJRows(list,'playlist',()=>true,new Set(),()=>{});
+assert.equal(mashupsEnabled(),false);
+await scan();
+assert.equal(analyses,0);
+setMashupsEnabled(true);
+await scan();
+assert.equal(prepared,1);
+engine.readyAudio.set('mix',{track:{djSources:list,duration_ms:200000}});
+assert.equal(engine.djQueue(list,true).length,1);
+setMashupsEnabled(false);
+await scan();
+assert.equal(analyses,2);
+assert.equal(prepared,1);
+assert.deepEqual(engine.djRows(list),[]);
+assert.equal(engine.djQueue(list,true),list);
+assert.equal(notifications,2);
+off();
+const planner=readFileSync('src/services/djMixPlanner.ts','utf8');
+const planSource=planner.slice(planner.indexOf('export function getSessionPlan'),planner.indexOf('export interface TransitionGains')).replace('export ','');
+let picks=0;
+const plan=new Function('mashupsEnabled','getDJSessionSeed','getMixTrackInfo','planMemo','planPlaylistPair','selectedMashup',stripTypeScriptTypes(planSource)+';return getSessionPlan')(
+  mashupsEnabled,()=>1,t=>t,new Map(),()=>({syncRate:1}),()=>{picks++;return false});
+plan(...list);assert.equal(picks,0);
+setMashupsEnabled(true);plan(...list);assert.equal(picks,1);
+setMashupsEnabled(false);plan(...list);assert.equal(picks,1);
+console.log('RESULT playlist opt-in, cached rows and planner passed');

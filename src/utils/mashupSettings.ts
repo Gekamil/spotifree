@@ -8,6 +8,22 @@ export function mashupsEnabled() {
   }
 }
 
+const changed = 'spotifree:mashups-changed';
+export function setMashupsEnabled(value:boolean) {
+  window.localStorage.setItem(mashupKey,String(value));
+  window.dispatchEvent(new Event(changed));
+}
+
+export function subscribeMashups(fn:()=>void) {
+  const sync=(e:StorageEvent)=>{ if (!e.key || e.key===mashupKey) fn(); };
+  window.addEventListener(changed,fn);
+  window.addEventListener('storage',sync);
+  return ()=>{
+    window.removeEventListener(changed,fn);
+    window.removeEventListener('storage',sync);
+  };
+}
+
 export function mashupWav(samples: Float32Array, right?: Float32Array) {
   const stride = right ? 4 : 2;
   const size = samples.length * stride;

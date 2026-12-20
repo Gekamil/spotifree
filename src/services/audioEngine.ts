@@ -1,5 +1,5 @@
 import { choosePlayback, rememberPlayable, savedPlayback } from './playbackLookup';
-import { mashupsEnabled } from '../utils/mashupSettings';
+import { mashupsEnabled, subscribeMashups } from '../utils/mashupSettings';
 /**
  * Spotifree High-Performance Audio Engine
  * Pure full-track audio playback with zero 30-second clips and automatic ad skipping.
@@ -325,6 +325,7 @@ class AudioEngine {
   }
 
   public djRows(list:Track[]) {
+    if (!mashupsEnabled()) return [];
     const positions=new Map(list.map((t,i)=>[t.id,i]));
     const used=new Set<number>();
     const rows:{position:number;other:number;duration:number;audio:Track}[]=[];
@@ -339,12 +340,13 @@ class AudioEngine {
   }
 
   public djQueue(list:Track[],enabled:boolean) {
-    if(!enabled)return list;
+    if(!enabled || !mashupsEnabled())return list;
     const rows=this.djRows(list);
     return list.flatMap((t,i)=>rows.some(r=>r.other===i)?[]:[rows.find(r=>r.position===i)?.audio??t]);
   }
 
   public async fillDJRows(list:Track[],context:string,valid:()=>boolean,attempted:Set<string>,notify:(s:string)=>void){
+    if (!mashupsEnabled() || !valid()) return;
     const target=Math.min(6,Math.max(1,Math.round(list.length/10)));
     const taken=new Set<number>();
     const mark=()=>{const rows=this.djRows(list);for(const r of rows){taken.add(r.position);taken.add(r.other);}return rows.length;};
@@ -369,19 +371,21 @@ class AudioEngine {
       }
     });
     for(const {i,j} of pairs.sort((a,b)=>a.cost-b.cost)){
-      if(!valid()||mark()>=target||attempted.size>=target+6)break;
+      if(!mashupsEnabled()||!valid()||mark()>=target||attempted.size>=target+6)break;
       const a=list[i],b=list[j],key=a.id+'~'+b.id;
       if(taken.has(i)||taken.has(j)||attempted.has(key))continue;
-      const free=()=>{const state=usePlayerStore.getState();return valid() && !(state.currentContextId===context && state.currentTrack && [a.id,b.id].includes(state.currentTrack.id));};
+      const free=()=>{const state=usePlayerStore.getState();return mashupsEnabled() && valid() && !(state.currentContextId===context && state.currentTrack && [a.id,b.id].includes(state.currentTrack.id));};
       if(!free())continue;
       attempted.add(key);
       notify('Preparando mashup…');
       await this.preparePlaylistAudio(a,b,free,new Set(list.map(t=>t.id)));
     }
-    if(valid())notify(mark()?'':attempted.size?'Audio no disponible':'Buscando tonos…');
+    if(mashupsEnabled()&&valid())notify(mark()?'':attempted.size?'Audio no disponible':'Buscando tonos…');
   }
 
-  public async preparePlaylistAudio(a:Track,b:Track,valid:()=>boolean,keep:Set<string>) {
+  public async preparePlaylistAudio(a:Track,b:Track,stillActive:()=>boolean,keep:Set<string>) {
+    const valid=()=>mashupsEnabled() && stillActive();
+    if (!valid()) return;
     while(this.preparingAudio && valid()) await new Promise(resolve=>setTimeout(resolve,300));
     if(this.preparingAudio || this.renderingPair || this.isAuditioning || !valid() ||
        this.readyTrack(a.id,b.id)) return;
@@ -842,6 +846,9 @@ class AudioEngine {
     if (track?.duration_ms && track.duration_ms > 35000) {
       params.set('duration', String(Math.round(track.duration_ms / 1000)));
     }
+    // Only opt into WebM on devices reporting Opus support. Keep downloads and data saver unchanged.
+    if (!scMatch && !(navigator as any).connection?.saveData &&
+        this.audio?.canPlayType?.('audio/webm; codecs="opus"') === 'probably') params.set('opus','1');
     return `${API_BASE}/api/audio/stream?${params.toString()}`;
   }
 
@@ -2372,7 +2379,9 @@ class AudioEngine {
       });
   }
 
-  private async renderMashup(a: Track, b: Track, valid: () => boolean, onReady?: () => void) {
+  private async renderMashup(a: Track, b: Track, active: () => boolean, onReady?: () => void) {
+    const valid=()=>mashupsEnabled() && active();
+    if (!valid()) return;
     const decoder = new OfflineAudioContext(1, 1, 44100);
     const read = async (track: Track) => {
       if (!valid() || track.duration_ms > 600000) return null;
@@ -2829,6 +2838,14 @@ class AudioEngine {
     }
 
     if (typeof window !== 'undefined') {
+      subscribeMashups(()=>{
+        if (!mashupsEnabled()) {
+          this.cancelMashup?.();
+          this.preparedMix=undefined;
+          this.mixAttempt='';
+          this.updateRows(this.mixRows.filter(row=>row.active));
+        }
+      });
       // Unlock audio context on user gesture for mobile / PWA
       const unlockUserMedia = () => {
         this.unlockAudio();

@@ -1,3 +1,4 @@
+import { mashupsEnabled } from '../utils/mashupSettings.ts';
 /** Playlist ordering, pair analysis and shared playback / audition envelopes. */
 import type { Track } from '../types/spotify';
 import type { DJTransitionConfig, TransitionPreset, VolumeEnvelope, EQFilterMode, DJFXMode } from './djTransitionService.ts';
@@ -723,7 +724,8 @@ export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): P
   const a = getMixTrackInfo(trackA);
   const b = getMixTrackInfo(trackB);
   // Re-plan when better data arrives (estimated → measured)
-  const pair = [playlist, seed, a.id, b.id].join(':');
+  const allowMashups = playlist && mashupsEnabled();
+  const pair = [playlist, allowMashups, seed, a.id, b.id].join(':');
   // A later background pass can refine BPM. Keep an already matched pair on
   // its advertised grid for this session unless the source actually changes.
   const sourceKey = [pair, a.analysis?.recording, b.analysis?.recording].join(':');
@@ -733,7 +735,7 @@ export function getSessionPlan(trackA: Track, trackB: Track, playlist = true): P
   const memo = planMemo.get(key);
   if (memo) return memo;
   const plan = playlist ? planPlaylistPair(a, b, seed) : planTransition(a, b, { seed });
-  if (playlist && selectedMashup(a,b,seed)) {
+  if (allowMashups && selectedMashup(a,b,seed)) {
     const tags = [trackA,trackB].map(t => {
       const meta = t as Track & {genre?: string; genres?: string[]};
       return [t.name,meta.genre,meta.genres,...(t.artists || []).map(x =>

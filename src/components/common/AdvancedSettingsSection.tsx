@@ -1,4 +1,4 @@
-import { mashupKey, mashupsEnabled } from '../../utils/mashupSettings';
+import { subscribeMashups, setMashupsEnabled, mashupsEnabled } from '../../utils/mashupSettings';
 import React, { useState } from 'react';
 import { getRecentAtEnd, getShuffleAlgorithm, setRecentAtEnd, setShuffleAlgorithm, type ShuffleAlgorithm } from '../../utils/shuffleOrder';
 import { useLabsStore, type LyricsDisplayMode } from '../../services/labsService';
@@ -35,7 +35,7 @@ const LYRICS_DISPLAY_OPTIONS: Array<{ id: LyricsDisplayMode; title: string; badg
 /** Settings › Ajustes avanzados: shuffle, labs, playback speed, 3D spatial and taste ratings */
 export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' }> = ({ variant = 'mobile' }) => {
   const [algo, setAlgo] = useState<ShuffleAlgorithm>(() => getShuffleAlgorithm());
-  const [mixes, setMixes] = useState(mashupsEnabled);
+  const mixes = React.useSyncExternalStore(subscribeMashups,mashupsEnabled,()=>false);
   const [recent, setRecent] = useState(() => getRecentAtEnd());
   const desktop = variant === 'desktop';
 
@@ -157,8 +157,7 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
             aria-checked={mixes}
             aria-label="Obtener mashups"
             onClick={() => {
-              localStorage.setItem(mashupKey, String(!mixes));
-              setMixes(!mixes);
+              setMashupsEnabled(!mixes);
             }}
             className={`relative inline-flex h-[24px] w-[42px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${
               mixes ? 'bg-[#1ed760]' : 'bg-[#535353] hover:bg-[#727272]'
@@ -469,8 +468,7 @@ export const AdvancedSettingsSection: React.FC<{ variant?: 'mobile' | 'desktop' 
           role="switch" aria-label="Obtener mashups"
           aria-checked={mixes}
           onClick={() => {
-            localStorage.setItem(mashupKey, String(!mixes));
-            setMixes(!mixes);
+            setMashupsEnabled(!mixes);
           }}
           className={`w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer ${mixes ? 'bg-[#1ed760]' : 'bg-[#535353]'}`}
         >

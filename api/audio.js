@@ -285,6 +285,17 @@ function scoreCandidate(query, expectedTitle, expectedArtist, candTitle, candArt
     }
   }
 
+  // Prefer the requested recording over re-uploads with added effects.
+  // Keep alternative versions available if nothing else matches.
+  const edition = s => s.replace(/\b(official audio|audio oficial|official music video|official video|video oficial|lyrics?|letra)\b/g,' ').replace(/\s+/g,' ').trim();
+  if (expectedTitle && expT && edition(cTitle) === edition(expT)) score += 40;
+  const performer = normalize(candArtist.split(' • ')[0]).replace(/\s+topic$/, '').replace(/\s+/g,' ');
+  if (expA && performer === expA.replace(/\s+/g,' ')) score += 35;
+  const altered = /\b(bass boost(?:ed)?|extra bass|enhanced bass|reverb(?:ed)?|distorted|earrape|[0-9]+d audio|pitch shifted|sped up|slowed|nightcore|mashup|fanmade|bootleg)\b/;
+  if (altered.test(cTitle) && !altered.test(expT)) score -= 200;
+  if (/\b(acoustic|acustic[ao]|unplugged|demo|radio edit|extended mix|instrumental)\b/.test(cTitle) &&
+      !/\b(acoustic|acustic[ao]|unplugged|demo|radio edit|extended mix|instrumental)\b/.test(expT)) score -= 85;
+
   // 6. Exact substring matches
   if (expT && cTitle.includes(expT)) {
     score += 25;
@@ -711,7 +722,7 @@ function mimeToExt(mime = '') {
   return mimeToAudioExt(mime);
 }
 
-function pickBestAudioFormat(formats = [], preferCompact = false) {
+function pickBestAudioFormat(formats = [], preferCompact = false, allowOpus = false) {
   const audios = formats.filter((f) => {
     const mime = f.mime_type || f.mimeType || f.type || '';
     return /^audio\//i.test(mime) && f.url;
@@ -730,19 +741,32 @@ function pickBestAudioFormat(formats = [], preferCompact = false) {
     const bitrate = (rate > 0 && rate < 1000 ? rate*1000 : rate) || estimated
       || (itag === '141' ? 256000 : itag === '140' ? 128000 : 0);
     const channels = parseNum(f.audioChannels ?? f.audio_channels ?? f.channels);
+    const sampleRate = parseNum(f.audioSampleRate ?? f.audio_sample_rate ?? f.sampleRate);
     const codec = String(f.mime_type || f.mimeType || f.type || '') + ' ' + (f.codecs || f.codec || '');
     const alternate = f.audioTrack || f.audio_track;
     const original = alternate?.audioIsDefault ?? alternate?.audio_is_default;
-    const compatible = mime === 'audio/mp4' && channels <= 2 &&
+    const processing = String(f.audioTrack?.displayName || f.audio_track?.display_name || '');
+    const modified = !!(f.isDrc || f.is_drc || f.isAutoDubbed || f.is_auto_dubbed) ||
+      /\b(drc|audio description|descriptive audio|auto.dubbed)\b/i.test(processing);
+    const opus = allowOpus && !preferCompact && mime === 'audio/webm' &&
+      channels === 2 && bitrate >= 96000 && (/\bopus\b/i.test(codec) || itag === '251');
+    const compatible = opus || mime === 'audio/mp4' && channels <= 2 &&
       !/ec-3|ac-3|opus|dts|iamf|ac-4/i.test(codec) &&
       (itag === '140' || itag === '141' || /mp4a\.40\.2\b/i.test(codec) || /^aac(?:[-_ ]?lc)?$/i.test(f.codec || f.codecs || ""));
-    return { url: f.url, mime, clen, bitrate, itag, compatible, channels, original, ext: mimeToExt(mime) };
+    return { url: f.url, mime, clen, bitrate, itag, compatible, channels, original, modified, sampleRate, ext: mimeToExt(mime) };
   });
 
   // Compare only formats already returned, without another network probe.
   const defaults = enriched.filter(f => f.original === true);
   const pool = defaults.some(f => f.compatible) ? defaults : enriched;
-  const byQuality = (a,b) => b.bitrate - a.bitrate || Number(b.channels === 2) - Number(a.channels === 2);
+  // Reject low sample rates when a full-bandwidth alternative exists.
+  // Prefer the original dynamics at the same encoding quality.
+  const narrow = f => f.sampleRate > 0 && f.sampleRate < 32000;
+  const byQuality = (a,b) => Number(narrow(a))-Number(narrow(b)) ||
+    Number(a.original===false)-Number(b.original===false) ||
+    Math.round(b.bitrate/16000)-Math.round(a.bitrate/16000) ||
+    Number(a.modified)-Number(b.modified) || Number(b.channels === 2)-Number(a.channels === 2) ||
+    b.bitrate-a.bitrate;
   if (preferCompact) {
     const compact = pool.filter(f => f.clen > 0 && f.clen <= 3_900_000).sort(byQuality);
     const small = compact.find(f => f.compatible && f.channels !== 1)
@@ -790,7 +814,7 @@ async function getVisitorDataCached() {
   return '';
 }
 
-async function extractViaRawInnertube(videoId, preferCompact = false) {
+async function extractViaRawInnertube(videoId, preferCompact = false, allowOpus = false) {
   const visitorData = await getVisitorDataCached();
   const profiles = [
     {
@@ -881,14 +905,14 @@ async function extractViaRawInnertube(videoId, preferCompact = false) {
         continue;
       }
       const formats = [...(data.streamingData?.adaptiveFormats || []), ...(data.streamingData?.formats || [])];
-      const chosen = pickBestAudioFormat(formats, preferCompact);
+      const chosen = pickBestAudioFormat(formats, preferCompact, allowOpus);
       if (chosen) return { ...chosen, source: prof.name };
     } catch {}
   }
   return null;
 }
 
-async function getInvidiousAudioInfo(videoId, preferCompact = false) {
+async function getInvidiousAudioInfo(videoId, preferCompact = false, allowOpus = false) {
   const instances = await getHealthyInvidiousInstances();
   for (const base of instances.slice(0, 3)) {
     try {
@@ -896,19 +920,19 @@ async function getInvidiousAudioInfo(videoId, preferCompact = false) {
       if (!res.ok) continue;
       const data = await res.json();
       const formats = [...(data.adaptiveFormats || []), ...(data.formatStreams || [])];
-      const chosen = pickBestAudioFormat(formats, preferCompact);
+      const chosen = pickBestAudioFormat(formats, preferCompact, allowOpus);
       if (chosen?.url) return { ...chosen, source: 'invidious' };
     } catch {}
   }
   return null;
 }
 
-async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh = false) {
+async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh = false, allowOpus = false) {
   if (!videoId) return null;
   if (!forceFresh && YT_BOT_BLOCKED_UNTIL > Date.now()) {
     return null;
   }
-  const cacheKey = `${videoId}_${preferCompact ? 'compact' : 'best'}`;
+  const cacheKey = `${videoId}_${preferCompact ? 'compact' : allowOpus ? 'webm-ok' : 'best'}`;
   const cached = !forceFresh ? AUDIO_INFO_CACHE.get(cacheKey) : null;
   if (cached && Date.now() - cached.fetchedAt < 600_000) {
     return cached;
@@ -927,7 +951,7 @@ async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh =
         return null;
       }
       const formats = [...(info.streaming_data?.adaptive_formats || []), ...(info.streaming_data?.formats || [])];
-      const chosen = pickBestAudioFormat(formats, preferCompact);
+      const chosen = pickBestAudioFormat(formats, preferCompact, allowOpus);
       if (chosen) {
         const entry = { ...chosen, source: 'innertube-visionos', fetchedAt: Date.now() };
         AUDIO_INFO_CACHE.set(cacheKey, entry);
@@ -945,7 +969,7 @@ async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh =
   }
 
   // 2. Raw Innertube JSON (VISIONOS -> iOS -> ANDROID_VR)
-  const rawResult = await extractViaRawInnertube(videoId, preferCompact);
+  const rawResult = await extractViaRawInnertube(videoId, preferCompact, allowOpus);
   if (rawResult?.botBlocked) {
     return null;
   }
@@ -962,7 +986,7 @@ async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh =
     if (ytIos) {
       const info = await ytIos.getBasicInfo(videoId, { client: 'IOS' });
       const formats = [...(info.streaming_data?.adaptive_formats || []), ...(info.streaming_data?.formats || [])];
-      const chosen = pickBestAudioFormat(formats, preferCompact);
+      const chosen = pickBestAudioFormat(formats, preferCompact, allowOpus);
       if (chosen) {
         const entry = { ...chosen, source: 'innertube-ios', fetchedAt: Date.now() };
         AUDIO_INFO_CACHE.set(cacheKey, entry);
@@ -981,7 +1005,7 @@ async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh =
     if (ytVr) {
       const info = await ytVr.getBasicInfo(videoId, { client: 'ANDROID_VR' });
       const formats = [...(info.streaming_data?.adaptive_formats || []), ...(info.streaming_data?.formats || [])];
-      const chosen = pickBestAudioFormat(formats, preferCompact);
+      const chosen = pickBestAudioFormat(formats, preferCompact, allowOpus);
       if (chosen) {
         const entry = { ...chosen, source: 'innertube-vr', fetchedAt: Date.now() };
         AUDIO_INFO_CACHE.set(cacheKey, entry);
@@ -994,7 +1018,7 @@ async function extractBestAudioInfo(videoId, preferCompact = false, forceFresh =
   }
 
   // 5. Healthy Invidious fallback
-  const inv = await getInvidiousAudioInfo(videoId, preferCompact);
+  const inv = await getInvidiousAudioInfo(videoId, preferCompact, allowOpus);
   if (inv) {
     const entry = { ...inv, fetchedAt: Date.now() };
     AUDIO_INFO_CACHE.set(cacheKey, entry);
@@ -1119,6 +1143,7 @@ async function resolveBestAudioStreamSource({
   expectedDurationSec = 0,
   explicitId = '',
   preferCompact = false,
+  allowOpus = false,
 }) {
   if (/^mono:\d{10,25}$/.test(explicitId)) {
     const mono = await extractViaMonochrome({ explicitId });
@@ -1151,7 +1176,7 @@ async function resolveBestAudioStreamSource({
     }
 
     if (videoId) {
-      const ytInfo = await extractBestAudioInfo(videoId, preferCompact, false);
+      const ytInfo = await extractBestAudioInfo(videoId, preferCompact, false, allowOpus);
       if (ytInfo?.url) {
         return { audioInfo: ytInfo, videoId };
       }
@@ -1515,6 +1540,7 @@ export default async function handler(req, res) {
     try {
       const clientRangeHeader = req.headers.range;
       const preferCompact = action === 'download' && !clientRangeHeader;
+      const allowOpus = action === 'stream' && req.query?.opus === '1';
       const initialChunkCap = action === 'stream' ? 393_216 : 3_145_728;
       const openTailChunkCap = action === 'stream' ? 1_048_576 : 3_145_728;
 
@@ -1535,7 +1561,7 @@ export default async function handler(req, res) {
           if (monoRefreshed?.url) return monoRefreshed;
         }
         const refreshed = (curVideoId && /^[\w-]{11}$/.test(curVideoId))
-          ? await extractBestAudioInfo(curVideoId, preferCompact, true)
+          ? await extractBestAudioInfo(curVideoId, preferCompact, true, allowOpus)
           : null;
         if (refreshed?.url) return refreshed;
         const { audioInfo: fallbackInfo } = await resolveBestAudioStreamSource({
@@ -1544,7 +1570,7 @@ export default async function handler(req, res) {
           rawArtist,
           expectedDurationSec,
           explicitId: '',
-          preferCompact,
+          preferCompact, allowOpus,
         });
         return fallbackInfo;
       };
@@ -1555,7 +1581,7 @@ export default async function handler(req, res) {
         rawArtist,
         expectedDurationSec,
         explicitId,
-        preferCompact,
+        preferCompact, allowOpus,
       });
 
       // Retry once forcing fresh stream extraction if cached URL fails upstream
@@ -1631,7 +1657,7 @@ export default async function handler(req, res) {
                       rawArtist,
                       expectedDurationSec,
                       explicitId: '',
-                      preferCompact,
+                      preferCompact, allowOpus,
                     });
                     audioInfo = crossFallback || (await refreshOrFallbackAudio(videoId));
                     if (audioInfo?.id) videoId = audioInfo.id;

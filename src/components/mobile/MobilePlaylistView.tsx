@@ -1,3 +1,4 @@
+import { mashupsEnabled, subscribeMashups } from '../../utils/mashupSettings';
 import { PlaylistFusion } from '../PlaylistFusion';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -1419,6 +1420,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   }, [cleanId]);
 
   // Automix / Transiciones inteligentes (Modo DJ)
+  const allowMashups=React.useSyncExternalStore(subscribeMashups,mashupsEnabled,()=>false);
   const [mixStatus,setMixStatus]=useState('Buscando tonos…');
   const orderedSession = React.useRef<string>("");
   React.useSyncExternalStore(audioEngine.subscribeMixRows, audioEngine.getMixRows, audioEngine.getMixRows);
@@ -1465,7 +1467,10 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       if (live) player.syncContextQueue(order,playlist.id,playlist.name);
     };
     const alternate = (event:Event) => updateOrder((event as CustomEvent).detail);
-    window.addEventListener('spotifree-dj-alternate',alternate);
+    if (allowMashups) {
+      setMixStatus('Buscando tonos…');
+      window.addEventListener('spotifree-dj-alternate',alternate);
+    }
     void restoreDJAnalyses(source).catch(()=>{}).then(() => {
       if (cancelled) return;
       const seed=getDJSessionSeed();
@@ -1474,12 +1479,13 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       void Promise.race([catalog,new Promise(resolve=>setTimeout(resolve,1800))]).then(async()=>{
         if(!valid()) return;
         updateOrder();
+        if (!allowMashups || !mashupsEnabled()) return;
         await new Promise(resolve=>setTimeout(resolve,350));
         if(!valid()) return;
         const attempted=new Set<string>();
         let running=false;
         const scan=async()=>{
-          if(running||!valid())return;
+          if(running||!valid()||!mashupsEnabled())return;
           running=true;
           try { await audioEngine.fillDJRows(source,playlist.id,valid,attempted,setMixStatus); }
           finally {running=false;}
@@ -1488,7 +1494,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         stop.signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
         try {
           await scan();
-          if(!valid()) return;
+          if(!valid()||!mashupsEnabled()) return;
           await prepareDJAnalyses(source,stop.signal,()=>audioEngine.djNetworkBusy());
           await catalog;
           if(valid()) await scan();
@@ -1504,7 +1510,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       cancelled = true;
       stop.abort();
     };
-  }, [tracks, isAutomixActive, playlist.id]);
+  }, [tracks, isAutomixActive, playlist.id, allowMashups]);
 
   // Refresh BPM / key badges as soon as a song's real audio analysis arrives
   useEffect(() => {
@@ -1829,7 +1835,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     );
   }
 
-  const joined=isAutomixActive?audioEngine.djRows(displayTracks):[];
+  const joined=isAutomixActive&&allowMashups?audioEngine.djRows(displayTracks):[];
   return (
     <div
       ref={containerRef}
@@ -2161,7 +2167,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               className={isAutomixActive ? 'text-[#1ed760]' : 'text-white/70 hover:text-white'}
             />
           </button>
-            {isAutomixActive && <span role="status" className="text-[11px] leading-tight text-[#b3b3b3] max-w-[78px]">{joined.length ? joined.length+' mashup'+(joined.length===1?'':'s') : mixStatus}</span>}
+            {isAutomixActive && allowMashups && <span role="status" className="text-[11px] leading-tight text-[#b3b3b3] max-w-[78px]">{joined.length ? joined.length+' mashup'+(joined.length===1?'':'s') : mixStatus}</span>}
 
           {/* 5. Shuffle button (dos flechitas) */}
           <button

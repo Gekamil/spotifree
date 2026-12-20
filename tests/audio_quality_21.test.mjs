@@ -48,3 +48,18 @@ const estimated={...lc,audioBitrate:undefined,contentLength:6000000,approxDurati
 assert.equal(pick([base,estimated]).url,'lc');
 assert.equal(pick([base,{...high,contentLength:3000000,audioChannels:6}],true).url,'base');
 assert.equal(pick([{...base,audioTrack:{audioIsDefault:true}},{...high,audioTrack:{audioIsDefault:false}}]).url,'base');
+
+const opus={url:'opus',itag:251,mimeType:'audio/webm; codecs="opus"',audioChannels:2,bitrate:160000,contentLength:4100000};
+assert.equal(pick([base,opus]).url,'base');
+assert.equal(pick([base,opus],false,true).url,'opus');
+assert.equal(pick([high,opus],false,true).url,'high');
+assert.equal(pick([base,opus],true,true).url,'base');
+assert.equal(pick([base,{...opus,audioChannels:1}],false,true).url,'base');
+assert.equal(pick([base,{...high,audioSampleRate:22050}]).url,'base');
+assert.equal(pick([{...base,url:'drc',isDrc:true},base]).url,'base');
+const score=new Function(source.slice(source.indexOf('function scoreCandidate'),source.indexOf('const YTM_SONGS_PARAMS'))+';return scoreCandidate')();
+const rank=(name,expected='Tema')=>score(expected,expected,'Artista',name,'Artista',200,200);
+assert.ok(rank('Tema')>rank('Tema (Bass Boosted)')+85);
+assert.ok(rank('Tema')>rank('Tema (Acoustic)'));
+assert.ok(rank('Tema (Acoustic)','Tema (Acoustic)')>rank('Tema','Tema (Acoustic)'));
+console.log('RESULT formats and original recording preference passed');
