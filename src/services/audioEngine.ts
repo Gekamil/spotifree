@@ -5566,7 +5566,8 @@ class AudioEngine {
       if (!valid() || !p?.cueVideoById || getSourceOverride(track.id) !== manual) return;
       const now = usePlayerStore.getState();
       const seconds = now.currentTrack ? Math.floor((now.progressMs || 0)/1000) : 0;
-      if (this.firstCue?.player===p && this.firstCue.videoId===id && this.firstCue.seconds===seconds) return;
+      const cue=this.firstCue;
+      if (cue && cue.player===p && cue.videoId===id && cue.seconds===seconds) return;
       p.cueVideoById({videoId:id,startSeconds:seconds});
       this.firstCue = {player:p,videoId:id,seconds};
     };
