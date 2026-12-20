@@ -5919,11 +5919,16 @@ class AudioEngine {
       const ranked=curTrk?.id===trackId && !native && !manual && !scNativeOverrideId
         ? this.fetchSourceCandidates(curTrk).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId)
         : undefined;
-      const previous=this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
+      // Resolve in parallel, but do not let an old negative cache block a playable first result.
+      const previous=scNativeOverrideId ? Promise.resolve(scNativeOverrideId) :
+        this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
       const preferred=ranked && await Promise.race([ranked,new Promise<undefined>(r=>setTimeout(()=>r(undefined),1800))]);
       let videoId=scNativeOverrideId || preferred || await previous;
       if(videoId && this.failedVideoIds.has(videoId)) videoId=null;
       if(!videoId && ranked) videoId=await ranked || null;
+      if(preferred && videoId===preferred && this.playSequenceId===currentSeq && this.currentTrackId===trackId){
+        persistVideoId(query,preferred);
+      }
       if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) {
         return;
       }
