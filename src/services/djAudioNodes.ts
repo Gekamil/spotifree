@@ -68,11 +68,11 @@ export function createDJChannelStrip(audioCtx: AudioContext): DJChannelStrip {
   eqHigh.frequency.value = 4000;
   eqHigh.gain.value = 0;
 
-  // 2. Resonant Sweep Filter (neutral highpass at 20Hz, Q=3.0)
+  // 2. Resonant Sweep Filter (match the non-resonant reset state)
   const filterSweep = audioCtx.createBiquadFilter();
   filterSweep.type = 'highpass';
   filterSweep.frequency.value = 20;
-  filterSweep.Q.value = 3.0;
+  filterSweep.Q.value = 0.707;
 
   // 3. Beat-Synchronized Delay Line with Highpass Damped Feedback Loop
   const delayNode = audioCtx.createDelay(5.0);

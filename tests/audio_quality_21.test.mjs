@@ -43,3 +43,8 @@ assert.equal(pick([base,{...lc,codec:'opus'}]).url,'base');
 const alternate=new Function(source.slice(source.indexOf('function alternateTitle'),source.indexOf('function matchWords'))+';return alternateTitle')();
 assert.equal(alternate('Rosalía – Tema (Vídeo Oficial) [Lyrics]','Rosalía'),'Tema');
 assert.equal(alternate('Tema (Live Remix) - 2020 Remaster','Artist'),'Tema (Live Remix)');
+
+const estimated={...lc,audioBitrate:undefined,contentLength:6000000,approxDurationMs:200000};
+assert.equal(pick([base,estimated]).url,'lc');
+assert.equal(pick([base,{...high,contentLength:3000000,audioChannels:6}],true).url,'base');
+assert.equal(pick([{...base,audioTrack:{audioIsDefault:true}},{...high,audioTrack:{audioIsDefault:false}}]).url,'base');

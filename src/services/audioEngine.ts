@@ -455,6 +455,8 @@ class AudioEngine {
   private deckStrips: [DJChannelStrip | null, DJChannelStrip | null] = [null, null];
   private sourceNodes: [MediaElementAudioSourceNode | null, MediaElementAudioSourceNode | null] = [null, null];
   private masterGain: GainNode | null = null;
+  private eqTargets: number[] = [];
+  private karaokeCuts = [0,0,0,0,0,0];
   private filterNodes: BiquadFilterNode[] = [];
   private compressorNode: DynamicsCompressorNode | null = null;
   private spatialPannerNode: StereoPannerNode | null = null;
@@ -3917,6 +3919,8 @@ class AudioEngine {
           if (typeof window !== 'undefined') savedBands = effectiveEqGains();
         } catch {}
 
+        this.eqTargets = [...savedBands];
+        this.updateEqHeadroom(true);
         let lastNode: AudioNode = this.karaokeDspOutput;
         this.filterNodes = this.eqFrequencies.map((freq, idx) => {
           const filter = this.audioContext!.createBiquadFilter();
@@ -3929,7 +3933,7 @@ class AudioEngine {
             filter.Q.value = 1.0;
           }
           filter.frequency.value = freq;
-          filter.gain.value = savedBands[idx] ?? 0;
+          filter.gain.value = (savedBands[idx] ?? 0) + this.karaokeCuts[idx];
 
           lastNode.connect(filter);
           lastNode = filter;
@@ -3939,11 +3943,7 @@ class AudioEngine {
         this.compressorNode = this.audioContext.createDynamicsCompressor();
         const normalizeSaved = typeof window !== 'undefined' ? window.localStorage.getItem('spotifree_normalize_volume') : null;
         const isNorm = normalizeSaved !== 'false';
-        this.compressorNode.threshold.value = isNorm ? -20 : 0;
-        this.compressorNode.ratio.value = isNorm ? 4 : 1;
-        this.compressorNode.knee.value = 12;
-        this.compressorNode.attack.value = 0.01;
-        this.compressorNode.release.value = 0.15;
+        this.configureDynamics(isNorm, true);
         lastNode.connect(this.compressorNode);
 
         // Spatial Audio & Mono Output Bus
@@ -5280,21 +5280,8 @@ class AudioEngine {
         const vocalPresCut = -24 * attenRatio;
         const vocalLowCut = -14 * attenRatio;
 
-        const lowNode = this.filterNodes[1];
-        if (lowNode) {
-          lowNode.gain.cancelScheduledValues(now);
-          lowNode.gain.setTargetAtTime(vocalLowCut, now, 0.02);
-        }
-        const midNode = this.filterNodes[2];
-        if (midNode) {
-          midNode.gain.cancelScheduledValues(now);
-          midNode.gain.setTargetAtTime(vocalMidCut, now, 0.02);
-        }
-        const presNode = this.filterNodes[3];
-        if (presNode) {
-          presNode.gain.cancelScheduledValues(now);
-          presNode.gain.setTargetAtTime(vocalPresCut, now, 0.02);
-        }
+        this.karaokeCuts = [0,vocalLowCut,vocalMidCut,vocalPresCut,0,0];
+        for (let i=1;i<=3;i++) this.setEqualizerBand(i,this.eqTargets[i] ?? 0);
       }
     } catch {}
 
@@ -6604,117 +6591,45 @@ class AudioEngine {
   }
 
   public isAudioDucked: boolean = false;
-  private previousDuckedVolume: number | null = null;
-  private currentFadingVolume: number | null = null;
-  private duckFraction: number = 0.32;
-  private duckFadeInterval: any = null;
+  // Scale the live user volume once, on the deck. Never save a stale slider value.
+  private duckScale = 1;
+  private duckTarget = 1;
+  private duckFadeInterval: ReturnType<typeof setInterval> | null = null;
 
-  public setDuckedVolume(fraction: number = 0.32, fadeDurationMs: number = 750) {
-    if (this.duckFadeInterval !== null) {
-      clearInterval(this.duckFadeInterval);
-      this.duckFadeInterval = null;
-    }
-
-    if (this.previousDuckedVolume === null) {
-      const v = usePlayerStore.getState().volume;
-      this.previousDuckedVolume = v && v > 0.05 ? v : 1.0;
-    }
-
-    this.isAudioDucked = true;
-    // Guaranteed musical floor (>= 0.28) so music never cuts or goes silent
-    this.duckFraction = Math.max(0.28, Math.min(1.0, fraction));
-
-    const base = this.previousDuckedVolume ?? 1.0;
-    const targetVol = Math.max(0.28, base * this.duckFraction);
-    const startVol = this.currentFadingVolume ?? this.getEffectiveVolume();
-
-    if (fadeDurationMs <= 50 || Math.abs(startVol - targetVol) < 0.02) {
-      this.currentFadingVolume = targetVol;
-      this.applyCurrentVolume();
-      return;
-    }
-
-    const steps = 20;
-    const stepTime = Math.max(25, Math.round(fadeDurationMs / steps));
-    let currentStep = 0;
-
-    this.duckFadeInterval = setInterval(() => {
-      currentStep++;
-      const progress = Math.min(1, currentStep / steps);
-      // Smooth cosine easing: glides gently down ("baje poco a poco")
-      const factor = 0.5 * (1 - Math.cos(progress * Math.PI));
-      const curVol = startVol + (targetVol - startVol) * factor;
-      this.currentFadingVolume = curVol;
-      this.applyMasterGainToActiveDecks(curVol);
-      if (this.masterGain && this.audioContext) {
-        try { this.masterGain.gain.setValueAtTime(curVol, this.audioContext.currentTime); } catch {}
-      }
-
-      if (currentStep >= steps) {
-        clearInterval(this.duckFadeInterval);
-        this.duckFadeInterval = null;
-        this.currentFadingVolume = targetVol;
-      }
-    }, stepTime);
+  public setDuckedVolume(fraction = 0.32, fadeDurationMs = 750) {
+    this.fadeMusicTo(Math.min(1, Math.max(0, fraction)), fadeDurationMs);
   }
 
-  public restoreDuckedVolume(fadeDurationMs: number = 1000) {
-    if (this.duckFadeInterval !== null) {
-      clearInterval(this.duckFadeInterval);
-      this.duckFadeInterval = null;
-    }
+  public restoreDuckedVolume(fadeDurationMs = 1000) {
+    this.fadeMusicTo(1, fadeDurationMs);
+  }
 
-    const target = this.previousDuckedVolume ?? usePlayerStore.getState().volume;
-    const startVol = this.getEffectiveVolume();
-
-    if (fadeDurationMs <= 100 || Math.abs(target - startVol) < 0.02) {
-      this.isAudioDucked = false;
-      this.currentFadingVolume = null;
-      this.previousDuckedVolume = null;
-      this.setVolume(target);
-      return;
-    }
-
-    const steps = 20;
-    const stepTime = Math.max(25, Math.round(fadeDurationMs / steps));
-    let currentStep = 0;
-
-    this.duckFadeInterval = setInterval(() => {
-      currentStep++;
-      const progress = Math.min(1, currentStep / steps);
-      // Smooth sinusoidal crescendo curve
-      const factor = Math.sin(progress * Math.PI * 0.5);
-      const curVol = startVol + (target - startVol) * factor;
-      this.currentFadingVolume = curVol;
-      this.applyMasterGainToActiveDecks(curVol);
-      if (this.masterGain && this.audioContext) {
-        try { this.masterGain.gain.setValueAtTime(curVol, this.audioContext.currentTime); } catch {}
-      }
-
-      if (currentStep >= steps) {
-        clearInterval(this.duckFadeInterval);
+  private fadeMusicTo(target: number, duration: number) {
+    if (this.duckTarget === target && (duration > 0 || this.duckScale === target)) return;
+    if (this.duckFadeInterval !== null) clearInterval(this.duckFadeInterval);
+    this.duckFadeInterval = null;
+    this.duckTarget = target;
+    const start = this.duckScale;
+    const started = performance.now();
+    this.isAudioDucked = target < 1 || start < 1;
+    const step = () => {
+      const t = duration <= 0 || start === target ? 1 : Math.min(1,(performance.now()-started)/duration);
+      this.duckScale = start + (target-start)*(1-Math.cos(Math.PI*t))/2;
+      if (t >= 1) {
+        if (this.duckFadeInterval !== null) clearInterval(this.duckFadeInterval);
         this.duckFadeInterval = null;
-        this.currentFadingVolume = null;
-        this.isAudioDucked = false;
-        this.previousDuckedVolume = null;
-        this.setVolume(target);
+        this.duckScale = target;
+        this.isAudioDucked = target < 1;
       }
-    }, stepTime);
+      this.applyCurrentVolume();
+    };
+    if (duration <= 0 || start === target) step();
+    else this.duckFadeInterval = setInterval(step, 25);
   }
 
   public getEffectiveVolume(): number {
-    // Muted or at zero: really silent everywhere (song changes call unMute() on the players and
-    // the DJ ducking kept a 2 % floor, so "zero" still let some sound through)
-    const st = usePlayerStore.getState();
-    if (st.isMuted || st.volume <= 0.001) return 0;
-    if (this.currentFadingVolume !== null) {
-      return this.currentFadingVolume;
-    }
-    if (this.isAudioDucked) {
-      const base = this.previousDuckedVolume ?? usePlayerStore.getState().volume;
-      return Math.max(0.28, base * this.duckFraction);
-    }
-    return usePlayerStore.getState().volume;
+    const {volume,isMuted} = usePlayerStore.getState();
+    return isMuted || volume <= 0.001 ? 0 : volume*this.duckScale;
   }
 
   private applyMasterGainToActiveDecks(rawVol: number) {
@@ -6792,21 +6707,11 @@ class AudioEngine {
   }
 
   private applyCurrentVolume() {
-    const eff = this.getEffectiveVolume();
-    this.applyMasterGainToActiveDecks(eff);
-    if (this.masterGain && this.audioContext) {
-      try { this.masterGain.gain.setValueAtTime(eff, this.audioContext.currentTime); } catch {}
-    }
+    this.applyMasterGainToActiveDecks(this.getEffectiveVolume());
   }
 
   public setVolume(val: number) {
-    if (this.isAudioDucked) {
-      this.previousDuckedVolume = Math.max(0, Math.min(1, val));
-      this.applyCurrentVolume();
-      return;
-    }
-    const clamped = Math.max(0, Math.min(1, val));
-    this.applyMasterGainToActiveDecks(clamped);
+    this.applyMasterGainToActiveDecks(usePlayerStore.getState().isMuted ? 0 : val*this.duckScale);
   }
 
   public setMuted(muted: boolean) {
@@ -6841,7 +6746,27 @@ class AudioEngine {
     this.applyCurrentVolume();
   }
 
+  // Leave headroom for positive EQ, including overlapping bands. Flat stays at unity.
+  private updateEqHeadroom(initial = false) {
+    if (!this.masterGain || !this.audioContext) return;
+    const boost = Math.max(0,...this.eqTargets);
+    const scale = 10 ** (-(boost + Math.min(1.5, boost*0.25))/20);
+    const gain = this.masterGain.gain;
+    if (initial || this.audioContext.state !== 'running') gain.value = scale;
+    else {
+      const t = this.audioContext.currentTime;
+      gain.cancelScheduledValues(t);
+      gain.setTargetAtTime(scale,t,scale < gain.value ? 0.008 : 0.04);
+    }
+  }
+
   public setEqualizerBand(index: number, gainDb: number) {
+    if (!this.filterNodes[index] || !Number.isFinite(gainDb)) return;
+    if (this.eqTargets[index] !== gainDb) {
+      this.eqTargets[index] = gainDb;
+      this.updateEqHeadroom();
+    }
+    gainDb += this.karaokeCuts[index] ?? 0;
     if (this.filterNodes[index]) {
       if (this.audioContext && this.audioContext.state === 'running') {
         const t = this.audioContext.currentTime;
@@ -6874,21 +6799,25 @@ class AudioEngine {
       } catch {}
     }
     this.initAudioContext();
-    if (this.compressorNode && this.audioContext) {
-      try {
-        const t = this.audioContext.currentTime;
-        this.compressorNode.threshold.cancelScheduledValues(t);
-        this.compressorNode.ratio.cancelScheduledValues(t);
-        if (enabled) {
-          this.compressorNode.threshold.setTargetAtTime(-20, t, 0.05);
-          this.compressorNode.ratio.setTargetAtTime(4, t, 0.05);
-          this.compressorNode.knee.setTargetAtTime(12, t, 0.05);
-        } else {
-          this.compressorNode.threshold.setTargetAtTime(0, t, 0.05);
-          this.compressorNode.ratio.setTargetAtTime(1, t, 0.05);
-        }
-      } catch {}
-    }
+    this.configureDynamics(enabled);
+  }
+
+  private configureDynamics(enabled: boolean, initial = false) {
+    const node = this.compressorNode;
+    if (!node || !this.audioContext) return;
+    const t = this.audioContext.currentTime;
+    const set = (p: AudioParam, value: number) => {
+      if (initial) p.value = value;
+      else {
+        p.cancelScheduledValues(t);
+        p.setTargetAtTime(value,t,0.05);
+      }
+    };
+    set(node.threshold,enabled ? -10 : 0);
+    set(node.ratio,enabled ? 1.65 : 1);
+    set(node.knee,enabled ? 8 : 0);
+    set(node.attack,0.012);
+    set(node.release,0.18);
   }
 
   public setAllEqualizerBands(bands: { label: string; value: number }[]) {
@@ -6901,18 +6830,7 @@ class AudioEngine {
         window.localStorage.setItem('spotifree_eq_bands', JSON.stringify(bands.map((b) => b.value)));
       }
     } catch {}
-    const isRunning = this.audioContext && this.audioContext.state === 'running';
-    const t = isRunning ? this.audioContext!.currentTime : 0;
-    bands.forEach((b, idx) => {
-      if (this.filterNodes[idx]) {
-        if (isRunning) {
-          this.filterNodes[idx].gain.cancelScheduledValues(t);
-          this.filterNodes[idx].gain.setTargetAtTime(b.value, t, 0.02);
-        } else {
-          this.filterNodes[idx].gain.value = b.value;
-        }
-      }
-    });
+    bands.forEach((b,idx)=>this.setEqualizerBand(idx,b.value));
   }
 
   public setPlaybackSpeedAndPitch(rate: number, preservesPitch: boolean): void {

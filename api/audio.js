@@ -714,7 +714,7 @@ function mimeToExt(mime = '') {
 function pickBestAudioFormat(formats = [], preferCompact = false) {
   const audios = formats.filter((f) => {
     const mime = f.mime_type || f.mimeType || f.type || '';
-    return mime.startsWith('audio/') && f.url;
+    return /^audio\//i.test(mime) && f.url;
   });
   if (audios.length === 0) return null;
 
@@ -725,26 +725,32 @@ function pickBestAudioFormat(formats = [], preferCompact = false) {
     const clen = parseNum(f.content_length ?? f.contentLength ?? f.clen);
     const itag = String(f.itag || '');
     const rate = parseNum(f.averageBitrate ?? f.average_bitrate) || parseNum(f.bitrate) || parseNum(f.audioBitrate ?? f.audio_bitrate);
-    const bitrate = (rate > 0 && rate < 1000 ? rate*1000 : rate)
+    const durationMs = parseNum(f.approxDurationMs ?? f.approx_duration_ms);
+    const estimated = durationMs > 0 && clen > 0 ? Math.round(8000*clen/durationMs) : 0;
+    const bitrate = (rate > 0 && rate < 1000 ? rate*1000 : rate) || estimated
       || (itag === '141' ? 256000 : itag === '140' ? 128000 : 0);
     const channels = parseNum(f.audioChannels ?? f.audio_channels ?? f.channels);
     const codec = String(f.mime_type || f.mimeType || f.type || '') + ' ' + (f.codecs || f.codec || '');
+    const alternate = f.audioTrack || f.audio_track;
+    const original = alternate?.audioIsDefault ?? alternate?.audio_is_default;
     const compatible = mime === 'audio/mp4' && channels <= 2 &&
       !/ec-3|ac-3|opus|dts|iamf|ac-4/i.test(codec) &&
       (itag === '140' || itag === '141' || /mp4a\.40\.2\b/i.test(codec) || /^aac(?:[-_ ]?lc)?$/i.test(f.codec || f.codecs || ""));
-    return { url: f.url, mime, clen, bitrate, itag, compatible, channels, ext: mimeToExt(mime) };
+    return { url: f.url, mime, clen, bitrate, itag, compatible, channels, original, ext: mimeToExt(mime) };
   });
 
+  // Compare only formats already returned, without another network probe.
+  const defaults = enriched.filter(f => f.original === true);
+  const pool = defaults.some(f => f.compatible) ? defaults : enriched;
+  const byQuality = (a,b) => b.bitrate - a.bitrate || Number(b.channels === 2) - Number(a.channels === 2);
   if (preferCompact) {
-    // Under ~3.9 MB fits inside a single Vercel serverless response even without Range chunking
-    const underCap = enriched.filter((f) => f.clen > 0 && f.clen <= 3_900_000).sort((a, b) => b.bitrate - a.bitrate);
-    if (underCap.length > 0) return underCap[0];
+    const compact = pool.filter(f => f.clen > 0 && f.clen <= 3_900_000).sort(byQuality);
+    const small = compact.find(f => f.compatible && f.channels !== 1)
+      || compact.find(f => f.channels <= 2) || compact[0];
+    if (small) return small;
   }
-
-  // No extra probes or stream changes. Keep the existing download and DJ size budgets.
-  const best = enriched.filter(f => f.compatible && f.channels !== 1 &&
-    (!f.clen || f.clen <= 16 * 1024 * 1024))
-    .sort((a,b) => b.bitrate - a.bitrate)[0];
+  const best = pool.filter(f => f.compatible && f.channels !== 1 &&
+    (!f.clen || f.clen <= 16 * 1024 * 1024)).sort(byQuality)[0];
   if (best && !preferCompact) return best;
   const itag140 = enriched.find((f) => f.itag === '140');
   if (itag140) return itag140;

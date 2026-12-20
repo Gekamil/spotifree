@@ -254,7 +254,7 @@ async function djSpeak(text: string, set: (p: Partial<AIDJState>) => void) {
   } catch (err) {
     console.warn('[AIDJ] djSpeak error:', err);
   } finally {
-    audioEngine.restoreDuckedVolume(1000);
+    if (!aiDJVoiceService.getIsSpeaking()) audioEngine.restoreDuckedVolume(1000);
     set({ visualizerState: usePlayerStore.getState().isPlaying ? 'playing' : 'idle', voiceLevel: 0 });
   }
 }
@@ -1054,7 +1054,7 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
         } finally {
           if (run === introRun) {
             introPending = false;
-            audioEngine.restoreDuckedVolume(1200);
+            if (!aiDJVoiceService.getIsSpeaking()) audioEngine.restoreDuckedVolume(1200);
             set({
               visualizerState: usePlayerStore.getState().isPlaying ? 'playing' : 'idle',
               voiceLevel: 0,
@@ -1684,7 +1684,6 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
     const track1 = finalSet[0];
     if (track1) {
       usePlayerStore.getState().playTrack(track1, finalSet, 'dj-session');
-      audioEngine.setDuckedVolume(0.32, 750);
     }
 
     // 5. Speak the personalized charismatic DJ intro cleanly
@@ -1869,7 +1868,6 @@ export const useAIDJStore = create<AIDJState>((set, get) => ({
     // Switch to next track right now smoothly ducked under the DJ's voice!
     if (nextTrack) {
       usePlayerStore.getState().playTrack(nextTrack, undefined, 'dj-session');
-      audioEngine.setDuckedVolume(0.32, 750);
     }
 
     get().stopVoiceListening();

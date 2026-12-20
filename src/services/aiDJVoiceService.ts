@@ -418,6 +418,11 @@ class AIDJVoiceService {
   /**
    * Duck music audio smoothly when DJ begins speaking ("baje poco a poco" - continuous rich background music)
    */
+  private voiceVolume() {
+    const {volume,isMuted}=usePlayerStore.getState();
+    return isMuted ? 0 : Math.max(0, Math.min(1, volume ?? 1));
+  }
+
   private duckAudio() {
     try {
       // Lower background music volume smoothly to 32% over 750ms so music never cuts or goes silent
@@ -493,7 +498,7 @@ class AIDJVoiceService {
       } catch {}
       audio.src = audioUrl;
       audio.playbackRate = 1.0;
-      audio.volume = 1.0; // Full 100% volume matching music playback
+      audio.volume = this.voiceVolume();
       this.currentAudio = audio;
 
       return new Promise<boolean>((resolve) => {
@@ -501,10 +506,14 @@ class AIDJVoiceService {
         let safetyTimeout: any = null;
         const words = text.split(/\s+/).filter(Boolean);
 
+        const unsubscribe = usePlayerStore.subscribe?.((state,prev)=>{
+          if (state.volume !== prev.volume || state.isMuted !== prev.isMuted) audio.volume = this.voiceVolume();
+        });
         const cleanup = (played=true) => {
           if (isDone) return;
           isDone = true;
           this.cancelVoice = undefined;
+          unsubscribe?.();
           audio.onplaying = audio.onended = audio.onerror = null;
           if (safetyTimeout) {
             clearTimeout(safetyTimeout);
@@ -640,6 +649,7 @@ class AIDJVoiceService {
         utterance.voice = voice;
       }
       utterance.lang = voice ? voice.lang : english ? 'en-US' : 'es-ES';
+      utterance.volume = this.voiceVolume();
       utterance.rate = options.rate || 1.16;
       utterance.pitch = options.pitch || 1.0;
 
@@ -704,7 +714,9 @@ class AIDJVoiceService {
 
       try {
         window.speechSynthesis.cancel();
-        this.duckAudio();
+        utterance.onstart = () => {
+          if (!isDone && run===this.speechRun) this.duckAudio();
+        };
         window.speechSynthesis.speak(utterance);
       } catch (e) {
         console.error('[AIDJVoice] Failed to speak:', e);
