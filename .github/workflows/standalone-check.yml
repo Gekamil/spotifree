@@ -18,9 +18,13 @@ jobs:
       - run: npm ci
       - run: node tests/install_page_english.test.mjs
       - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - run: |
-          npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts playwright-core@1.56.1
-          NODE_PATH="$RUNNER_TEMP/audio/node_modules" CHECK_WEB_AUDIO=1 node --experimental-strip-types tests/audio_dynamics.test.mjs
+      - name: Install browser test dependency
+        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
+      - name: Test DJ volume and audio dynamics in Chrome
+        env:
+          NODE_PATH: ${{ runner.temp }}/audio/node_modules
+          CHECK_WEB_AUDIO: "1"
+        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
       - run: npm run build
       - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
       - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
