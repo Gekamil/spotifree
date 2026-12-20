@@ -39,6 +39,7 @@
   .btn:active { transform: scale(.98); }
   .btn.ghost { background: transparent; color: #fff; box-shadow: inset 0 0 0 1px #7c7c7c; }
   .btn.ghost:hover { box-shadow: inset 0 0 0 1px #fff; background: transparent; }
+  #apk-alt { background: transparent; color: var(--green); border: 1px solid currentColor; font-size: 15px; padding: 0 18px; }
   .meta { margin-top: 12px; font-size: 13px; color: var(--sub); }
   .steps { list-style: none; counter-reset: s; padding: 0; margin: 16px 0 0; }
   .steps li { counter-increment: s; position: relative; padding: 0 0 16px 44px; color: #e6e6e6; line-height: 1.45; font-size: 15px; }
@@ -83,11 +84,11 @@
         <div class="row">
           <a class="btn" id="apk-btn" href="https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk">
             <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><path d="M4.995 8.745a.75.75 0 0 1 1.06 0L7.25 9.939V4a.75.75 0 0 1 1.5 0v5.94l1.195-1.195a.75.75 0 1 1 1.06 1.06L8 12.811l-3.005-3.006a.75.75 0 0 1 0-1.06"/><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13"/></svg>
-            <span data-en='Download APK'>Descargar APK</span>
+            <span data-en='Download APK from GitHub'>Descargar APK de GitHub</span>
           </a>
         </div>
         <p class="meta" id="apk-meta" data-en='Built automatically from the latest version of the app.'>Compilada automáticamente con la última versión de la app.</p>
-        <p class="meta" id="apk-alt-row" hidden data-en='Not downloading? Try the <a id="apk-alt" href="https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk">alternative link</a>.'>¿No baja? Prueba el <a id="apk-alt" href="https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk">enlace alternativo</a>.</p>
+        <div class="row" id="apk-alt-row" data-en='<a class="btn" id="apk-alt" href="/Spotifree.apk" download="Spotifree.apk">Alternative download · Spotifree</a>'><a class="btn" id="apk-alt" href="/Spotifree.apk" download="Spotifree.apk">Descarga alternativa · Spotifree</a></div>
         <ol class="steps">
           <li data-en='Tap <b>Download APK</b> and open the file when it finishes.'>Pulsa <b>Descargar APK</b> y abre el archivo cuando termine.</li>
           <li data-en='If Android warns about an <b>“unknown source”</b>, tap <b>Settings</b> and allow your browser to install apps.'>Si Android avisa de <b>«origen desconocido»</b>, toca <b>Ajustes</b> y permite instalar apps desde tu navegador.</li>
@@ -218,39 +219,14 @@
     if (h === 'android' || h === 'iphone' || h === 'pc') show(h);
   });
 
-  // Where to download the APK from: the copy on this site (/Spotifree.apk, made when the web
-  // is published) when it is the latest one, otherwise GitHub. The other one is the alternative.
-  var GH_APK = 'https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk';
-  function getJson(u) {
-    return fetch(u, { cache: 'no-store' })
-      .then(function (r) { return r.ok && /json/i.test(r.headers.get('content-type') || '') ? r.json() : null; })
-      .catch(function () { return null; });
-  }
-  Promise.all([
-    getJson('/apk.json'),
-    getJson('https://api.github.com/repos/Gekamil/spotifree/releases/tags/android-latest'),
-  ]).then(function (res) {
-    var local = res[0] && res[0].updatedAt && res[0].size ? res[0] : null;
-    var rel = res[1];
-    var a = rel && rel.assets ? rel.assets.filter(function (x) { return /\.apk$/i.test(x.name); })[0] : null;
-    var ghNative = rel && rel.body ? (/native:\s*([0-9a-f]{7,40})/i.exec(rel.body) || [])[1] : null;
-    var gh = a ? { url: a.browser_download_url || GH_APK, updatedAt: a.updated_at || rel.published_at, size: a.size } : null;
-    // GitHub has a different app only after a change to the app itself, until the web is published
-    // again. Both labelled: compare the label; otherwise, the dates.
-    var useLocal = local && (!gh ||
-      (local.native && ghNative ? local.native === ghNative
-        : new Date(local.updatedAt).getTime() >= new Date(gh.updatedAt).getTime() - 60000));
-    var pick = useLocal ? { url: '/Spotifree.apk', updatedAt: local.updatedAt, size: local.size } : gh;
-    if (!pick) return;
-    var d = new Date(pick.updatedAt);
-    document.getElementById('apk-meta').textContent = (en ? 'Version from ' : 'Versión del ') + d.toLocaleDateString(en ? 'en-GB' : 'es-ES', { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ' + (pick.size / 1048576).toFixed(1) + ' MB';
-    document.getElementById('apk-btn').href = pick.url;
-    var alt = useLocal ? (gh ? gh.url : GH_APK) : local ? '/Spotifree.apk' : null;
-    if (alt) {
-      document.getElementById('apk-alt').href = alt;
-      document.getElementById('apk-alt-row').hidden = false;
-    }
-  });
+  // Both links work without JavaScript or a successful metadata lookup.
+  fetch('/apk.json', {cache:'no-store'}).then(function(r) {
+    return r.ok ? r.json() : null;
+  }).then(function(info) {
+    if (!info || !info.size || !info.updatedAt) return;
+    var d = new Date(info.updatedAt);
+    document.getElementById('apk-meta').textContent = (en ? 'Version from ' : 'Versión del ') + d.toLocaleDateString(en ? 'en-GB' : 'es-ES', {day:'numeric', month:'long', year:'numeric'}) + ' · ' + (info.size / 1048576).toFixed(1) + ' MB';
+  }).catch(function(){});
 
   // Desktop install prompt (Chrome / Edge)
   var deferred = null;

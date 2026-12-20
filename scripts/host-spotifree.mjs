@@ -1,3 +1,4 @@
+import { serveApk } from './apk-mirror.mjs';
 // Standalone production server. Only expose dist and the public API handlers.
 // Do not forward traffic to the old catch-all deployment.
 import http from 'node:http';
@@ -64,9 +65,8 @@ async function serve(req,res) {
   }
   if (url.pathname.startsWith('/api/')) return serveApi(req,res,url);
   if (!['GET','HEAD'].includes(req.method)) return res.writeHead(405).end();
-  if (url.pathname==='/Spotifree.apk') return res.writeHead(302,{
-    Location:'https://github.com/Gekamil/spotifree/releases/download/android-latest/Spotifree.apk'
-  }).end();
+  if (url.pathname==='/Spotifree.apk' || url.pathname==='/apk.json')
+    return serveApk(req,res,url.pathname==='/apk.json');
   const requested = ['/instalar','/install'].includes(url.pathname) ? '/instalar.html' : decodeURIComponent(url.pathname);
   const file=path.resolve(root,'.'+requested);
   if (file!==root && !file.startsWith(root+path.sep)) return res.writeHead(404).end();
