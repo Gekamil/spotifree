@@ -1,5 +1,5 @@
 /**
- * Real track analysis: downloads the first ~3 MB of a song's audio (same-origin
+ * Real track analysis: uses a bounded sample of a song's audio (same-origin
  * /api/audio/chunk), decodes it in the browser and measures BPM, beat grid, key and
  * structure in a Web Worker. Results are cached per track (localStorage) and picked up
  * automatically by resolveClientSideRealFeature, the DJ planner, the badges and the editor.
@@ -12,6 +12,7 @@ import type { Track } from '../types/spotify';
 import { analyzeAudio, toAnalysisSignal, type AudioAnalysisResult } from '../utils/audioAnalysis';
 import {
   cleanTrackId,
+  resolveClientSideRealFeature,
   reusableAnalysis,
   getCamelotKey,
   getTrackAnalysis,
@@ -24,6 +25,12 @@ type AnalyzableTrack = Pick<Track, 'id' | 'name' | 'artists' | 'duration_ms'>;
 // Temporary audio for the playlist DJ only. Never persist it in the downloads library.
 const recentAudio = new Map<string, Blob>();
 const pendingAudio = new Map<string, Promise<Blob | null>>();
+
+// A mashup may use an existing recording. Never initiate a download here.
+export function cachedDJRecording(id: string): Blob | undefined {
+  const prefix = cleanTrackId(id) + ':';
+  for (const [key, audio] of recentAudio) if (key.startsWith(prefix)) return audio;
+}
 
 export function readDJStream(track: AnalyzableTrack, videoId?: string | null): Promise<Blob | null> {
   const key = cleanTrackId(track.id) + ':' + (videoId || '');
@@ -113,6 +120,31 @@ async function fetchDJStream(track: AnalyzableTrack, videoId?: string | null): P
     if (offset === total) return new Blob(parts, { type });
   }
   return null;
+}
+
+// Store only the last few compressed excerpts in memory. decodeAudioData
+// detaches the input buffer, so each consumer gets its own Blob.arrayBuffer().
+const snippets = new Map<string, Blob>();
+const snippetJobs = new Map<string, Promise<Blob | null>>();
+export function mashupClip(track: AnalyzableTrack): Promise<Blob | null> {
+  const title = track.name || '', artist = track.artists?.[0]?.name || '';
+  const params = new URLSearchParams({ q:(title+' '+artist).trim(), title, artist });
+  const key = params.toString();
+  const cached = snippets.get(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = snippetJobs.get(key);
+  if (pending) return pending;
+  const job = fetch(API_BASE+'/api/audio/chunk?'+key,{signal:AbortSignal.timeout(14000)})
+    .then(async res=>{
+      if (!res.ok) return null;
+      const clip = await res.blob();
+      if (clip.size <= 60000 || clip.size > 3*1024*1024) return null;
+      if (snippets.size >= 4) snippets.delete(snippets.keys().next().value!);
+      snippets.set(key,clip);
+      return clip;
+    }).catch(()=>null).finally(()=>snippetJobs.delete(key));
+  snippetJobs.set(key,job);
+  return job;
 }
 
 const inflight = new Map<string, Promise<TrackAnalysisData | null>>();
@@ -221,6 +253,7 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
 
   const q = `${track.name || ''} ${track.artists?.[0]?.name || ''}`.trim();
   const params = new URLSearchParams({ q, title: track.name || '', artist: track.artists?.[0]?.name || '' });
+  if (!needEnd) params.set('sample','1');
   if (videoId && /^[\w-]{11}$/.test(videoId)) params.set('id', videoId);
   const url = blob || `${API_BASE}/api/audio/chunk?${params.toString()}`;
 
@@ -347,7 +380,21 @@ async function doAnalyze(track: AnalyzableTrack, id: string, recording: string, 
 
 
 export async function prepareDJAnalyses(tracks: AnalyzableTrack[], signal: AbortSignal, busy: () => boolean = () => false, batch?: () => void) {
-  const missing = tracks.filter(t => !reusableAnalysis(getTrackAnalysis(t.id), 'lookup'));
+  // Only probe a small number of unknown remote tracks. The current and
+  // next decks still analyse their recordings on demand as playback advances.
+  const connection = typeof navigator === 'undefined' ? undefined :
+    (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  let remaining = connection?.saveData ? 0 : 6;
+  const seen = new Set<string>();
+  const missing = tracks.filter(t => {
+    const id = cleanTrackId(t.id);
+    if (!id || seen.has(id) || reusableAnalysis(getTrackAnalysis(id), 'lookup')) return false;
+    seen.add(id);
+    if (isLocalTrackId(id)) return true;
+    if (!remaining || resolveClientSideRealFeature(id,t.name).camelot) return false;
+    remaining--;
+    return true;
+  });
   for (let i=0; i<missing.length && !signal.aborted; i+=2) {
     while (!signal.aborted && busy()) await new Promise(resolve => setTimeout(resolve, 600));
     if (signal.aborted) return;

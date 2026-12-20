@@ -1672,6 +1672,8 @@ export default async function handler(req, res) {
 
   // 1b. CHUNK ACTION: first ~3 MB of the audio, same-origin + CORS, for in-browser analysis
   if (action === 'chunk') {
+    // Lightweight BPM/key probes only. Never truncate playback or downloads.
+    const cap = req.query?.sample === '1' ? 1_048_576 : 3_145_728;
     const id = (req.query?.id || '').trim();
     const q = (req.query?.q || '').trim();
     const title = (req.query?.title || '').trim();
@@ -1700,21 +1702,21 @@ export default async function handler(req, res) {
         ]);
         const audioInfo = resolved?.audioInfo;
         if (audioInfo?.streamBuffer && Buffer.isBuffer(audioInfo.streamBuffer)) {
-          const sliceBuf = audioInfo.streamBuffer.subarray(0, 3_145_728);
+          const sliceBuf = audioInfo.streamBuffer.subarray(0, cap);
           res.setHeader('Content-Type', audioInfo.mime || 'audio/mp4');
           res.setHeader('X-Audio-Source', audioInfo.source || 'full');
           res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800');
           return res.status(200).send(sliceBuf);
         }
         if (audioInfo?.url) {
-          const upstream = await fetchWithTimeout(audioInfo.url, { headers: { Range: 'bytes=0-3145727' } }, 15000).catch(() => null);
+          const upstream = await fetchWithTimeout(audioInfo.url, { headers: { Range: 'bytes=0-' + (cap-1) } }, 15000).catch(() => null);
           if (upstream && (upstream.ok || upstream.status === 206)) {
             const buf = Buffer.from(await upstream.arrayBuffer());
             if (buf.length > 60000) {
               res.setHeader('Content-Type', audioInfo.mime || upstream.headers.get('content-type') || 'audio/mp4');
               res.setHeader('X-Audio-Source', audioInfo.source || 'full');
               res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800');
-              return res.status(200).send(buf);
+              return res.status(200).send(buf.subarray(0,cap));
             }
           }
         }
@@ -1724,7 +1726,7 @@ export default async function handler(req, res) {
         res.setHeader('Content-Type', 'audio/mpeg');
         res.setHeader('X-Audio-Source', 'preview');
         res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800');
-        return res.status(200).send(preview);
+        return res.status(200).send(preview.subarray(0,cap));
       }
       return res.status(404).json({ error: 'Audio stream not found' });
     } catch (err) {

@@ -15,7 +15,7 @@ import { FOLDER_DOWNLOADS_ID, FOLDER_DEVICE_ID } from '../utils/downloadFolders'
 import { djTransitionService, type DJTransitionConfig } from './djTransitionService';
 import { getTrackAnalysis, snapToBarGrid, matchesPlaylistRecording, playlistSourceVideo } from '../utils/audioFeatures';
 import { EQ_CHANGED_EVENT, effectiveEqGains } from '../utils/eqSettings';
-import { analyzeTrackAudio, readDJStream, inspectBufferedBacking } from './trackAnalysisService';
+import { analyzeTrackAudio, readDJStream, inspectBufferedBacking, cachedDJRecording, mashupClip } from './trackAnalysisService';
 import { showGlobalToast } from '../utils/globalToast';
 import { cancelNativeTransitionFx, nativeTransitionFx } from './nativeAudioFx';
 import { sleepTimerHoldsTransition } from './sleepTimer';
@@ -962,7 +962,7 @@ class AudioEngine {
     if (duration - seconds > 30 && this.canMashup()) {
       if (this.preparedMix && this.preparedMix.key === this.mixPair()?.key) return;
     }
-    if (navigator.onLine === false) return;
+    if (navigator.onLine === false || (navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData) return;
     if (Date.now() - this.lastStandbyCheck < 1500) return;
     this.lastStandbyCheck = Date.now();
     const [first, second] = usePlayerStore.getState().getUpcomingTracks(2);
@@ -2384,20 +2384,19 @@ class AudioEngine {
       if (pinned && !local) return null;
       // The analysis endpoint can supply a playable excerpt if the full stream is unavailable.
       if (!local && this.preparingAudio && !pinned) {
-        const title=track.name, artist=track.artists?.[0]?.name||'';
-        const params=new URLSearchParams({title,artist,q:(title+' '+artist).trim()});
+        const buffered = cachedDJRecording(track.id);
+        if (buffered) {
+          const ready = await decode(buffered).catch(()=>null);
+          if (ready) return ready;
+        }
         try {
-          const response=await fetch(API_BASE+'/api/audio/chunk?'+params,{signal:AbortSignal.timeout(14000)});
-          if(response.ok && valid()){
-            const data=await response.arrayBuffer();
-            if(data.byteLength>60000 && data.byteLength<=24*1024*1024){
-              const clip=await decoder.decodeAudioData(data);
-              if(valid() && clip.duration>=15){
-                return clip;
-              }
-            }
+          const excerpt = await mashupClip(track);
+          if (excerpt && valid()) {
+            const clip = await decoder.decodeAudioData(await excerpt.arrayBuffer());
+            if (valid() && clip.duration >= 15) return clip;
           }
         } catch { /* Try the full stream below. */ }
+        if (!valid()) return null;
       }
       const selected = local ? undefined : await this.playlistRecording(track);
       if (!valid()) return null;
