@@ -5,12 +5,14 @@
 
 const MONO_CACHE = new Map();
 const SC_TRACK_CACHE = new Map();
+const SC_PENDING = new Map();
 const SC_HLS_BUFFER_CACHE = new Map();
 const SC_HLS_MAX_ENTRIES = 8;
 
 export function invalidateSoundCloudTrackCache(idKey) {
   if (!idKey) return;
   SC_TRACK_CACHE.delete(idKey);
+  SC_PENDING.delete(idKey);
   SC_HLS_BUFFER_CACHE.delete(idKey);
 }
 
@@ -502,16 +504,25 @@ function selectSoundCloudTranscodings(item) {
     return true;
   };
 
-  const prog = transcodings.find((x) => x?.format?.protocol === 'progressive' && isValidTranscoding(x));
-  if (prog) candidates.push({ transcoding: prog, mode: 'progressive' });
-
-  const hlsMp4 =
-    transcodings.find((x) => x?.format?.protocol === 'hls' && String(x?.preset || '').includes('160k') && String(x?.format?.mime_type || '').includes('mp4') && isValidTranscoding(x)) ||
-    transcodings.find((x) => x?.format?.protocol === 'hls' && String(x?.format?.mime_type || '').includes('mp4') && isValidTranscoding(x));
-  if (hlsMp4) candidates.push({ transcoding: hlsMp4, mode: 'hls-fmp4' });
-
-  const hlsMpeg = transcodings.find((x) => x?.format?.protocol === 'hls' && String(x?.format?.mime_type || '').includes('mpeg') && isValidTranscoding(x));
-  if (hlsMpeg) candidates.push({ transcoding: hlsMpeg, mode: 'hls-mpeg' });
+  // Stay within the same transport and codec. Progressive still starts first.
+  const rate = x => {
+    const n = Number(x.bitrate || x.format?.bitrate);
+    if (n > 0) return n >= 1000 ? n/1000 : n;
+    return Number(String(x.preset || '').match(/(?:^|[_-])(\d{2,3})k/i)?.[1]) || 0;
+  };
+  const full = transcodings.filter(isValidTranscoding);
+  const add = (mode, list) => {
+    if (!list.length) return;
+    const type = list[0].format?.mime_type;
+    const same = list.filter(x => x.format?.mime_type === type);
+    const best = same.reduce((a,b) => rate(b)>rate(a) ? b : a);
+    candidates.push({transcoding:best,mode});
+    if (best !== list[0]) candidates.push({transcoding:list[0],mode});
+  };
+  add('progressive',full.filter(x => x.format?.protocol === 'progressive'));
+  const hls = full.filter(x => x.format?.protocol === 'hls');
+  add('hls-fmp4',hls.filter(x => String(x.format?.mime_type).includes('mp4')));
+  add('hls-mpeg',hls.filter(x => String(x.format?.mime_type).includes('mpeg')));
 
   return candidates;
 }
@@ -673,7 +684,8 @@ async function resolveSoundCloudItemToStream(item, { allowShort = false, forceRe
       directCors: false,
       fetchedAt: Date.now(),
     };
-    SC_TRACK_CACHE.set(idKey, entry);
+    // Keep only one owner of the media bytes so HLS eviction releases memory.
+    SC_TRACK_CACHE.set(idKey, { ...entry, streamBuffer: undefined });
     return entry;
   }
 
@@ -692,14 +704,18 @@ export async function extractViaSoundCloud({ q = '', title = '', artist = '', ex
       if (buf) return { ...cached, streamBuffer: buf };
     }
 
-    try {
-      const item = await fetchSoundCloudJson((cid) => `https://api-v2.soundcloud.com/tracks/${trackNum}?client_id=${cid}`);
-      if (item?.id) {
-        const directEntry = await resolveSoundCloudItemToStream(item, { allowShort: false, forceRefresh, skipPreVerify: true });
-        if (directEntry) return directEntry;
-      }
-    } catch {}
-    return null;
+    // The queue preloader and Play can request the very same segments.
+    if (!forceRefresh && SC_PENDING.has(idKey)) return SC_PENDING.get(idKey);
+    const job = (async () => {
+      try {
+        const item = await fetchSoundCloudJson((cid) => `https://api-v2.soundcloud.com/tracks/${trackNum}?client_id=${cid}`);
+        if (item?.id) return await resolveSoundCloudItemToStream(item, { allowShort:false, forceRefresh, skipPreVerify:true });
+      } catch {}
+      return null;
+    })();
+    SC_PENDING.set(idKey,job);
+    try { return await job; }
+    finally { if (SC_PENDING.get(idKey) === job) SC_PENDING.delete(idKey); }
   }
 
   const searchQ = stripMusicNoise(`${title} ${artist}`.trim() || q);

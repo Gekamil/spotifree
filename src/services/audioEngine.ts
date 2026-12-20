@@ -6854,7 +6854,7 @@ class AudioEngine {
     let margin = boost + Math.min(1.5, boost*0.25);
     // Predict the response of the entire EQ chain at its target gains.
     // Probe only on EQ changes, never per audio frame or on a flat preset.
-    if (boost && this.eqFrequencies?.length && this.audioContext.createBiquadFilter) {
+    if (boost && this.eqFrequencies?.length) {
       try {
         const ctx = this.audioContext;
         if (this.eqProbe?.context !== ctx) this.eqProbe = ctx.createBiquadFilter();
