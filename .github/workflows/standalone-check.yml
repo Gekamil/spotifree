@@ -17,7 +17,7 @@ jobs:
           const origin='https://www.spotifree.es/';
           for(let i=0;i<24;i++){
             const html=await (await fetch(origin)).text();
-            if(html.includes('index-') && !html.includes('index-DXjHTPY9.js'))break;
+            if(html.includes('index-') && !html.includes('index-CCN5ffvY.js'))break;
             await new Promise(r=>setTimeout(r,10000));
           }
           const b=await chromium.launch({channel:'chrome'});
@@ -27,11 +27,13 @@ jobs:
             let requests=0;
             p.on('request',req=>{if(req.url().includes('/api/audio/candidates?'))requests++});
             await p.goto(origin,{waitUntil:'domcontentloaded'});
-            await p.waitForFunction(()=>window.__audioEngine?.reuseQueueCue && window.__audioEngine.secondaryYtPlayer?.getPlayerState);
+            await p.waitForFunction(()=>window.__audioEngine?.primeSelection && window.__audioEngine.secondaryYtPlayer?.getPlayerState);
             const result=await p.evaluate(async()=>{
               const engine=window.__audioEngine;
               const song={id:'measure-blinding',name:'Blinding Lights',artists:[{name:'The Weeknd'}],duration_ms:202000};
               engine.currentTrackId='fixture';
+              const events=[];
+              engine.secondaryYtPlayer.addEventListener('onStateChange',ev=>events.push(ev.data));
               const originalState=engine.secondaryYtPlayer.getPlayerState();
               const start=performance.now();
               await engine.preloadUpcomingTracks([song]);
@@ -39,16 +41,33 @@ jobs:
               const rows=await engine.fetchSourceCandidates(song,true);
               const cached=performance.now()-ready;
               const candidate=rows.find(x=>x.match);
-              for(let i=0;i<40 && engine.secondaryYtPlayer?.getPlayerState?.()!==5;i++)await new Promise(r=>setTimeout(r,100));
+              for(let i=0;i<40 && !engine.matchesCue(engine.secondaryYtPlayer,candidate?.videoId,0);i++)await new Promise(r=>setTimeout(r,100));
               const deck=engine.secondaryYtPlayer;
               console.log('RESULT deck',JSON.stringify({state:deck?.getPlayerState?.(),data:deck?.getVideoData?.()?.video_id,url:deck?.getVideoUrl?.(),id:engine.preloadedNext?.videoId,expected:candidate?.videoId,active:engine.activeEngine,has:!!engine.preloadedNext,playlist:engine.playlistMixActive()}));
               const receipt=engine.cueReceipts.get(engine.secondaryYtPlayer);
               const finalState=engine.secondaryYtPlayer.getPlayerState();
               const queued=engine.reuseQueueCue(song.id,0);
               const matched=queued && engine.consumeFirstCue(candidate?.videoId,0);
-              return {originalState,finalState,receipt,first:ready-start,cached,queued,matched,title:candidate?.title,artist:candidate?.artist,kind:candidate?.kind};
+              return {events,originalState,finalState,receipt,first:ready-start,cached,queued,matched,title:candidate?.title,artist:candidate?.artist,kind:candidate?.kind};
             });
             console.log('RESULT production queue',requests,JSON.stringify(result));
             assert(result.matched && requests===1 && result.title==='Blinding Lights' && result.kind==='audio');
+            const arbitrary=await p.evaluate(async()=>{
+              const engine=window.__audioEngine;
+              const selected={id:'measure-new',name:'DESPECHÁ',artists:[{name:'ROSALÍA'}],duration_ms:157000};
+              const prior=engine.currentTrackId;
+              const start=performance.now();
+              engine.primeSelection(selected);
+              const pending=engine.fetchSourceCandidates(selected,true);
+              const rows=await pending;
+              const elapsed=performance.now()-start;
+              const hit=rows.find(x=>x.match);
+              const cachedStart=performance.now();
+              const cached=engine.fetchSourceCandidates(selected,true);
+              await cached;
+              return {first:elapsed,cached:performance.now()-cachedStart,same:cached===pending,unchanged:prior===engine.currentTrackId,title:hit?.title,artist:hit?.artist};
+            });
+            console.log('RESULT new selection',requests,JSON.stringify(arbitrary));
+            assert(requests===2 && arbitrary.same && arbitrary.unchanged && arbitrary.title);
           }finally{await b.close()}
           JS
