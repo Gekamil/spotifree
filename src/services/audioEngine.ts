@@ -5567,7 +5567,11 @@ class AudioEngine {
     const previous=this.cueReceipts.get(player);
     if (previous?.id===id && previous.seconds===seconds && !previous.ready && state===5) return;
     this.cueReceipts.delete(player);
-    if ((state===-1 || state===0) && !previous) this.cueReceipts.set(player,{id,seconds,ready:false});
+    // An empty embed can start in CUED before a video has been assigned.
+    // Wait for a new event after our command, never accept that initial state.
+    const empty = state===5 && !player.getVideoData?.()?.video_id &&
+      !/[?&]v=|youtu\.be\/|\/embed\/[\w-]{11}/.test(player.getVideoUrl?.() || '');
+    if ((state===-1 || state===0 || empty) && !previous) this.cueReceipts.set(player,{id,seconds,ready:false});
     try { player.cueVideoById({videoId:id,startSeconds:seconds}); }
     catch (error) { this.cueReceipts.delete(player); throw error; }
   }
