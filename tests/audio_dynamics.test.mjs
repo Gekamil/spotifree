@@ -10,7 +10,7 @@ const methods=stripTypeScriptTypes('class AudioTest {'+
   between('  private configureDynamics(', '  public setAllEqualizerBands(')+'}');
 const state={volume:.5,isMuted:false};
 const engine=new Function('usePlayerStore',methods+';return new AudioTest()')({getState:()=>state});
-Object.assign(engine,{activeEngine:'html5',audio:{},ytPlayers:[],karaokeState:{},isKaraokeVocalBlendActive:()=>false,masterGain:{gain:{value:1}},audioContext:{currentTime:0}});
+Object.assign(engine,{activeEngine:'html5',audio:{},audios:[{},{}],ytPlayers:[],karaokeState:{},isKaraokeVocalBlendActive:()=>false,masterGain:{gain:{value:1}},audioContext:{currentTime:0}});
 engine.setDuckedVolume(.32,0);
 assert.equal(engine.audio.volume,.16);
 assert.equal(engine.masterGain.gain.value,1);
