@@ -5991,6 +5991,7 @@ class AudioEngine {
       const native= /^(?:yt-|rec-ytm?-|sc-|local-)/i.test(AudioEngine.cleanId(trackId));
       const manual=getSourceOverride(trackId);
       const resolve=()=>this.resolveVideoId(query,trackId,tTitle,tArtist,tDur).catch(()=>null);
+      const spatialModule = import('./labsService').catch(() => null);
       const automatic=curTrk?.id===trackId && !native && !manual && !scNativeOverrideId;
       let videoId=scNativeOverrideId || (automatic ? await choosePlayback(curTrk!,this.failedVideoIds,
         ()=>this.fetchSourceCandidates(curTrk!,true).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId),
@@ -6009,11 +6010,11 @@ class AudioEngine {
         // If user has Audio Mono or 3D Spatial enabled, route directly to HTML5 stream for real-time DSP
         let wantsDSP = false;
         try {
-          const { getEffectiveSpatialSettings } = await import('./labsService');
-          const spat = getEffectiveSpatialSettings();
-          wantsDSP = spat.mono || spat.spatialEnabled;
+          const spat = (await spatialModule)?.getEffectiveSpatialSettings();
+          wantsDSP = Boolean(spat?.mono || spat?.spatialEnabled);
         } catch {}
 
+        if (this.playSequenceId !== currentSeq || this.currentTrackId !== trackId) return;
         if (wantsDSP) {
           const ok = await this.loadAudioSourceAtPosition(
             `dsp:${videoId}`,
@@ -6259,7 +6260,7 @@ class AudioEngine {
 
         this.isTransitioning = false;
         playbackMetrics.failed(this.playSequenceId);
-      this.consecutiveFailedTracks += 1;
+        this.consecutiveFailedTracks += 1;
         if (this.consecutiveFailedTracks < 3 && !this.isExplicitlyPaused) {
           console.warn('[AudioEngine] Alternate resolve exhausted or failed, advancing to next song');
           try {

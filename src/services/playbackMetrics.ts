@@ -2,7 +2,7 @@
 const recent: Array<{engine:string, ms:number, retries:number}> = [];
 let pending: {sequence:number, start:number, retries:number} | undefined;
 const totals = {hits:0, requests:0, networkBytesDeclared:0, localBytesDeclared:0,
-  failedRequests:0, failedTracks:0, retries:0, source:'', mime:''};
+  failedRequests:0, failedTracks:0, retries:0, source:'', mime:'', estimatedKbps:null as number|null};
 
 export const playbackMetrics = {
   begin(sequence:number) {
@@ -33,6 +33,7 @@ if (typeof window !== 'undefined') {
       totals.hits++;
       totals.localBytesDeclared += data.bytes;
     } else totals.networkBytesDeclared += data.bytes;
+    totals.estimatedKbps = data.estimatedKbps ?? null;
     totals.source = data.source || '';
     totals.mime = data.mime || '';
   });

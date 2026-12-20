@@ -150,11 +150,19 @@ const deviceAudio = (() => {
   async function notify(event,response,hit) {
     const client = event.clientId && await self.clients.get(event.clientId);
     const h = response.headers;
-    client?.postMessage?.({type:'REPLAY_STATS',hit,bytes:Number(h.get('content-length')) || 0,
+    const duration = Number(new URL(event.request.url).searchParams.get('duration'));
+    const total = Number(h.get('X-Total-Length'));
+    const estimatedKbps = duration > 0 && total > 0 ? Math.round(total*8/1000/duration) : null;
+    client?.postMessage?.({type:'REPLAY_STATS',estimatedKbps,hit,bytes:Number(h.get('content-length')) || 0,
       source:h.get('X-Audio-Source'),mime:h.get('Content-Type'),status:response.status});
   }
   return async event => {
     const req = event.request;
+    const url = new URL(req.url);
+    const allowed = ['videoId','trackId','q','title','artist','duration','opus'];
+    if (![...url.searchParams.keys()].every(name => allowed.includes(name))) {
+      return {response:await fetch(req)};
+    }
     const key = req.url;
     // Never block playback on a locked or unavailable database.
     const result = await Promise.race([lookup(key,req.headers.get('range')).catch(() => ({})),

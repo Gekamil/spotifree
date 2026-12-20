@@ -3,11 +3,19 @@ const key = (t:Song) => JSON.stringify([t.id,t.name,t.artists?.[0]?.name,t.durat
 const storageKey = 'spotifree.playable.v1';
 type Entry = [string,string,number];
 
+// Pointer, queue and play often consult the same list within one frame.
+let snapshot: string | null = null;
+let parsed: Entry[] = [];
 function entries(): Entry[] {
   try {
     const now=Date.now();
-    return JSON.parse(localStorage.getItem(storageKey) || '[]').filter((e:Entry)=>
-      Array.isArray(e) && /^[\w-]{11}$/.test(e[1]) && e[2]>now);
+    const raw = localStorage.getItem(storageKey) || '[]';
+    if (snapshot !== raw) {
+      parsed = JSON.parse(raw).filter((e:Entry) =>
+        Array.isArray(e) && /^[\w-]{11}$/.test(e[1]) && Number.isFinite(e[2]));
+      snapshot = raw;
+    }
+    return parsed.filter(e => e[2] > now);
   } catch { return []; }
 }
 

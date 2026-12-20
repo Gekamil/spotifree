@@ -3,6 +3,11 @@ import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)('playwright-core');
+const source = readFileSync('api/audio.js','utf8');
+const lifetime = new Function(source.slice(source.indexOf('function deviceLifetime'),source.indexOf('function sendBufferedAudioResponse'))+';return deviceLifetime')();
+const policy = value => lifetime({status:206,headers:new Headers({'Cache-Control':value,'Content-Range':'bytes 0-3/8'})},0,4,8);
+assert.equal(policy('public, max-age=900'),900);
+for (const rule of ['private, max-age=900','public, no-store, max-age=900','public, no-cache, max-age=900']) assert.equal(policy(rule),0);
 let requests=0;
 const server=createServer((req,res)=>{
   if(['/audio-cache.js','/sw.js'].includes(req.url)){

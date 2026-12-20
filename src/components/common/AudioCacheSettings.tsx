@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type Info = { limit:number, used:number };
 function requestCache(options: {limit?:number, clear?:boolean}): Promise<Info> {
