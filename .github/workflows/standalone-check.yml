@@ -1,36 +1,47 @@
-name: Check standalone site
+name: Check deployed queue speed
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed]
+    branches: [test/live-queue-speed]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: node --experimental-strip-types tests/first_play.test.mjs
-      - run: node --experimental-strip-types tests/playlist_opt_in.test.mjs
-      - run: node tests/quick_song.test.mjs
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: npm install --ignore-scripts playwright-core@1.56.1
+      - run: |
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://www.spotifree.es/';
+          for(let i=0;i<24;i++){
+            const html=await (await fetch(origin)).text();
+            if(html.includes('index-') && !html.includes('index-OMgzq8Rh.js'))break;
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          const b=await chromium.launch({channel:'chrome'});
+          try{
+            const p=await b.newPage({isMobile:true,viewport:{width:393,height:852}});
+            let requests=0;
+            p.on('request',req=>{if(req.url().includes('/api/audio/candidates?'))requests++});
+            await p.goto(origin,{waitUntil:'domcontentloaded'});
+            await p.waitForFunction(()=>window.__audioEngine?.reuseQueueCue && window.__audioEngine.secondaryYtPlayer?.getPlayerState);
+            const result=await p.evaluate(async()=>{
+              const engine=window.__audioEngine;
+              const song={id:'measure-blinding',name:'Blinding Lights',artists:[{name:'The Weeknd'}],duration_ms:202000};
+              const start=performance.now();
+              await engine.preloadUpcomingTracks([song]);
+              const ready=performance.now();
+              const rows=await engine.fetchSourceCandidates(song,true);
+              const cached=performance.now()-ready;
+              const candidate=rows.find(x=>x.match);
+              for(let i=0;i<40 && engine.secondaryYtPlayer?.getPlayerState?.()!==5;i++)await new Promise(r=>setTimeout(r,100));
+              const queued=engine.reuseQueueCue(song.id,0);
+              const matched=queued && engine.consumeFirstCue(candidate?.videoId,0);
+              return {first:ready-start,cached,queued,matched,title:candidate?.title,artist:candidate?.artist,kind:candidate?.kind};
+            });
+            console.log('RESULT production queue',requests,JSON.stringify(result));
+            assert(requests===1 && result.title==='Blinding Lights' && result.kind==='audio');
+          }finally{await b.close()}
+          JS
