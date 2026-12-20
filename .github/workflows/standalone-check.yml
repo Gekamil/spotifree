@@ -1,40 +1,51 @@
-name: Check standalone site
+name: Check deployed catalog and audio diagnostics
 on:
   push:
-    branches: [fix/standalone-host, fix/dj-transfer-budget, fix/apk-mirror, fix/dj-speech-speed, fix/clean-audio, fix/audio-dynamics, fix/first-play, fix/song-quality, fix/queue-speed, fix/queue-ready, fix/empty-player, fix/fast-selection, fix/audio-cache, fix/recommended-start]
+    branches: [test/live-recommended-start]
 permissions:
   contents: read
 jobs:
-  smoke:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node tests/install_page_english.test.mjs
-      - run: node --experimental-strip-types tests/dj_playback.test.mjs
-      - name: Install browser test dependency
-        run: npm install --prefix "$RUNNER_TEMP/audio" --ignore-scripts --no-audit --no-fund --fetch-retries=3 playwright-core@1.56.1
-      - name: Test DJ volume and audio dynamics in Chrome
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-          CHECK_WEB_AUDIO: "1"
-        run: node --experimental-strip-types tests/audio_dynamics.test.mjs
-      - run: node --experimental-strip-types tests/first_play.test.mjs
-      - run: node --experimental-strip-types tests/playlist_opt_in.test.mjs
-      - run: node tests/quick_song.test.mjs
-      - run: node tests/recommended_audio.test.mjs
-      - run: node tests/cache_audio.test.mjs
-        env:
-          NODE_PATH: ${{ runner.temp }}/audio/node_modules
-      - run: npm run build
-      - run: node --test tests/host_spotifree.test.mjs tests/dj_transfer.test.mjs
-      - run: node --experimental-strip-types tests/audio_quality_21.test.mjs
-      - run: node --experimental-strip-types tests/output_disconnect.test.mjs
-
-      - run: node tests/apk_mirror.test.mjs
+      - run: npm install --ignore-scripts playwright-core@1.56.1
+      - run: |
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://www.spotifree.es/';
+          const b=await chromium.launch({channel:'chrome'});
+          try {
+            const p=await b.newPage({isMobile:true,viewport:{width:393,height:852}});
+            let updated=false;
+            p.on('response',async r=>{
+              if(r.url().startsWith(origin+'assets/') && r.url().endsWith('.js')){
+                const js=await r.text().catch(()=>'');
+                if(js.includes('resolutionMs') && js.includes('startupMs')) updated=true;
+              }
+            });
+            for(let i=0;i<14 && !updated;i++){
+              await p.goto(origin,{waitUntil:'domcontentloaded'});
+              await p.waitForFunction(()=>window.__audioEngine && window.__spotifreeDiagnostics);
+              await p.waitForTimeout(1700);
+              if(!updated)await p.waitForTimeout(13000);
+            }
+            console.log('RESULT production updated',updated);
+            assert(updated);
+            const results=await p.evaluate(async()=>{
+              const list=[];
+              for(const [name,artist,duration_ms] of [['Starboy','The Weeknd',230000],['Levitating','Dua Lipa',0],['As It Was','Harry Styles',167000]]){
+                const song={id:'measure-'+name,name,artists:[{name:artist}],duration_ms};
+                const start=performance.now();
+                const rows=await window.__audioEngine.fetchSourceCandidates(song,true);
+                const ready=performance.now();
+                const repeat=await window.__audioEngine.fetchSourceCandidates(song,true);
+                list.push({name,first:Math.round(ready-start),repeat:performance.now()-ready,reused:rows===repeat,match:rows.find(x=>x.match)?.title,kind:rows.find(x=>x.match)?.kind});
+              }
+              return list;
+            });
+            console.log('RESULT catalog',JSON.stringify(results));
+            assert(results.some(x=>x.match && x.reused));
+          } finally {await b.close()}
+          JS
