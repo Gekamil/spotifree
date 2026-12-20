@@ -31,6 +31,9 @@ if (!globalThis.CustomEvent) {
   };
 }
 
+Object.assign(window, { clearTimeout, setTimeout });
+globalThis.Audio ??= class extends EventTarget {};
+globalThis.document ??= new EventTarget();
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const parent = context.parentURL || '';
@@ -46,6 +49,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    if (url.endsWith('.json')) return nextLoad(url, { ...context, importAttributes: { type: 'json' } });
     if ((url.endsWith('.tsx') || url.endsWith('.ts')) && !url.includes('/node_modules/')) {
       const source = fs
         .readFileSync(fileURLToPath(url), 'utf8')
@@ -65,9 +69,11 @@ registerHooks({
 });
 
 const { slimPlaybackSnapshotForCloud } = await import('../src/services/firebase.ts');
-const { shouldApplyRemotePlayback, applyRemotePlayback, capturePlaybackSnapshot } = await import('../src/services/playbackSync.ts');
+const { initPlaybackSync, shouldApplyRemotePlayback, applyRemotePlayback, capturePlaybackSnapshot } = await import('../src/services/playbackSync.ts');
 const { usePlayerStore } = await import('../src/store/usePlayerStore.ts');
 const { normCover, sameTitle } = await import('../src/utils/trackCovers.tsx');
+
+const { judgeSource } = await import('../src/services/audioEngine.ts');
 
 const makeTrack = (id, name, artist = 'Artist', extra = {}) => ({
   id,
@@ -312,11 +318,36 @@ describe('v081: Cross-Device Sync, Car Shuffle Icons & DJ Cover/Audio Reliabilit
     const changelog = fs.readFileSync(path.resolve('src/data/changelog.ts'), 'utf8');
     const aboutSrc = fs.readFileSync(path.resolve('src/components/common/AboutAppSection.tsx'), 'utf8');
 
-    assert.ok(['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.6.1', '1.7.0', '1.7.1'].includes(pkg.version));
-    assert.ok(/export const APP_VERSION = '1\.[0-9]+(\.[0-9]+)?';/.test(changelog));
+    assert.ok(changelog.includes(`export const APP_VERSION = '${pkg.version}'`));
+    assert.ok(/export const APP_VERSION = '[0-9]+\.[0-9]+(\.[0-9]+)?';/.test(changelog));
     assert.ok(changelog.includes("version: '1.0'"));
     assert.ok(aboutSrc.includes('Versiones') && aboutSrc.includes('Créditos'));
     assert.ok(aboutSrc.includes('Jorge Pérez'));
     assert.ok(aboutSrc.includes('https://github.com/Gekamil'));
   });
+});
+
+it('checks artist and title independently even on official channels', () => {
+  const song = makeTrack('a', 'Columbia', 'Quevedo');
+  assert.equal(judgeSource(song, 'Columbia', 'Other - Topic', 186).ok, false);
+  assert.equal(judgeSource(song, 'Otra', 'Quevedo - Topic', 186).ok, false);
+  assert.equal(judgeSource(song, 'Columbia', 'Quevedo - Topic', 186).ok, true);
+});
+
+it('keeps the local paused track when a TV sends a later checkpoint', () => {
+  const close = initPlaybackSync();
+  const now = Date.now;
+  try {
+    const phone = makeTrack('phone', 'Phone song');
+    usePlayerStore.setState({ currentTrack: phone, queue: [phone], isPlaying: false });
+    Date.now = () => now() + 60000;
+    const tv = makeTrack('tv', 'TV song');
+    assert.equal(applyRemotePlayback({
+      deviceId: 'tv', updatedAt: Date.now(), currentTrack: tv, queue: [tv],
+    }), false);
+    assert.equal(usePlayerStore.getState().currentTrack.id, 'phone');
+  } finally {
+    Date.now = now;
+    close();
+  }
 });

@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.1.2';
+export const APP_VERSION = '2.1.3';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.1.3',
+    date: '21 de diciembre, 2026',
+    title: 'Spotifree 2.1.3 · Reproducción y Canvas',
+    isLatest: true,
+    highlights: [
+      'El reproductor conserva tu selección cuando otro dispositivo queda en pausa.',
+      'El audio y Canvas comprueban el título y el artista.',
+      'En Android, las órdenes de pausa y las consultas de listas ya no abren la app cerrada.',
+    ],
+  },
   {
     version: '2.1.2',
     date: '20 de diciembre, 2026',
     title: 'Spotifree 2.1.2 · Dominio propio en Android',
-    isLatest: true,
     highlights: [
       'La app y los enlaces compartidos usan www.spotifree.es. Instala la APK sobre tu versión actual sin desinstalarla.',
       'Si vienes de otra dirección, puede que tengas que iniciar sesión de nuevo para recuperar las listas sincronizadas.',

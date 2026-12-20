@@ -1028,7 +1028,6 @@ export async function fetchTrackCanvas(
   if (!cleanId && !trackName) return null;
   const cacheKey = `${cleanId}_${trackName || ''}_${artistName || ''}`;
   if (CANVAS_LOCAL_CACHE.has(cacheKey)) return CANVAS_LOCAL_CACHE.get(cacheKey) || null;
-  if (cleanId && CANVAS_LOCAL_CACHE.has(cleanId)) return CANVAS_LOCAL_CACHE.get(cleanId) || null;
 
   try {
     const userCookie = typeof window !== 'undefined' ? window.localStorage.getItem('user_spotify_cookie') || '' : '';
@@ -1045,7 +1044,6 @@ export async function fetchTrackCanvas(
       const data = await res.json();
       const url = data?.canvasUrl || null;
       CANVAS_LOCAL_CACHE.set(cacheKey, url);
-      if (cleanId) CANVAS_LOCAL_CACHE.set(cleanId, url);
       return url;
     }
   } catch (err) {
@@ -1053,7 +1051,6 @@ export async function fetchTrackCanvas(
   }
 
   CANVAS_LOCAL_CACHE.set(cacheKey, null);
-  if (cleanId) CANVAS_LOCAL_CACHE.set(cleanId, null);
   return null;
 }
 

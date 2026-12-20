@@ -89,7 +89,7 @@ async function resolveSpotifyTrackId(trackId = '', name = '', artist = '', cooki
     } catch {}
   }
 
-  if (!searchTitle && !searchArtist) return null;
+  if (!searchTitle || !searchArtist) return null;
 
   try {
     const auth = await getWebPlayerAuth(cookie);
@@ -117,8 +117,16 @@ async function resolveSpotifyTrackId(trackId = '', name = '', artist = '', cooki
       if (pfRes.ok) {
         const pfJson = await pfRes.json();
         const items = pfJson.data?.searchV2?.tracksV2?.items || [];
-        if (items.length > 0) {
-          const firstUri = items[0].item?.data?.uri || '';
+        const normalize = value => String(value || '').normalize('NFD')
+          .replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const title = normalize(searchTitle);
+        const artist = normalize(searchArtist);
+        if (!title || !artist) return null;
+        for (const { item } of items) {
+          const track = item?.data;
+          if (normalize(track?.name) !== title) continue;
+          if (!track?.artists?.items?.some(a => normalize(a.profile?.name || a.name) === artist)) continue;
+          const firstUri = track.uri || '';
           const spId = firstUri.replace(/^spotify:track:/i, '').trim();
           if (/^[0-9a-zA-Z]{22}$/.test(spId)) {
             return spId;
@@ -142,7 +150,6 @@ async function handleCanvas(req, res, url) {
 
   const cacheKey = `${rawId}_${trackName}_${artistName}`;
   if (CANVAS_CACHE.has(cacheKey)) return res.status(200).json({ canvasUrl: CANVAS_CACHE.get(cacheKey) });
-  if (rawId && CANVAS_CACHE.has(rawId)) return res.status(200).json({ canvasUrl: CANVAS_CACHE.get(rawId) });
 
   let cleanId = rawId;
 
@@ -153,13 +160,11 @@ async function handleCanvas(req, res, url) {
       cleanId = resolvedSpId;
       if (CANVAS_CACHE.has(cleanId)) {
         const cached = CANVAS_CACHE.get(cleanId);
-        if (rawId) CANVAS_CACHE.set(rawId, cached);
         CANVAS_CACHE.set(cacheKey, cached);
         return res.status(200).json({ canvasUrl: cached });
       }
     } else {
       CANVAS_CACHE.set(cacheKey, null);
-      if (rawId) CANVAS_CACHE.set(rawId, null);
       return res.status(200).json({ canvasUrl: null });
     }
   }
@@ -195,7 +200,6 @@ async function handleCanvas(req, res, url) {
             const canvas = json.data?.trackUnion?.canvas;
             if (canvas?.url) {
               CANVAS_CACHE.set(cleanId, canvas.url);
-              if (rawId) CANVAS_CACHE.set(rawId, canvas.url);
               CANVAS_CACHE.set(cacheKey, canvas.url);
               res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
               return res.status(200).json({ canvasUrl: canvas.url });
@@ -223,7 +227,6 @@ async function handleCanvas(req, res, url) {
           const urlMatch = str.match(/https:\/\/[a-zA-Z0-9.\-_/]+\.mp4/);
           if (urlMatch) {
             CANVAS_CACHE.set(cleanId, urlMatch[0]);
-            if (rawId) CANVAS_CACHE.set(rawId, urlMatch[0]);
             CANVAS_CACHE.set(cacheKey, urlMatch[0]);
             res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
             return res.status(200).json({ canvasUrl: urlMatch[0] });
@@ -234,7 +237,6 @@ async function handleCanvas(req, res, url) {
   } catch {}
 
   CANVAS_CACHE.set(cleanId, null);
-  if (rawId) CANVAS_CACHE.set(rawId, null);
   CANVAS_CACHE.set(cacheKey, null);
   return res.status(200).json({ canvasUrl: null });
 }

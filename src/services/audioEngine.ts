@@ -49,11 +49,11 @@ function getVerifiedVideoId(q: string, title: string = '', artist: string = ''):
     .trim();
 
   // ONLY match Quevedo - La Graciosa if BOTH Quevedo AND Graciosa are in the query
-  if (full.includes('graciosa') && (full.includes('quevedo') || full.includes('elvis crespo') || full.includes('buenas noches'))) {
+  if (full.includes('graciosa') && full.includes('quevedo')) {
     return 'LZPLBSRnxSY';
   }
   // ONLY match Quevedo - Planteamiento Erróneo if BOTH Quevedo AND Planteamiento are in the query
-  if (full.includes('planteamiento') && (full.includes('quevedo') || full.includes('erroneo') || full.includes('buenas noches'))) {
+  if (full.includes('planteamiento') && full.includes('quevedo')) {
     return 'aWewyeC49e8';
   }
   return null;
@@ -67,7 +67,8 @@ if (typeof window !== 'undefined') {
     window.localStorage.removeItem('spotifree_yt_cache');
     // v3: the resolver now prefers audio-only uploads; v2 mappings were often video clips
     window.localStorage.removeItem('spotifree_yt_cache_v2');
-    const saved = window.localStorage.getItem('spotifree_yt_cache_v3');
+    window.localStorage.removeItem('spotifree_yt_cache_v3');
+    const saved = window.localStorage.getItem('spotifree_yt_cache_v4');
     if (saved) {
       const parsed = JSON.parse(saved);
       Object.entries(parsed).forEach(([k, v]) => {
@@ -95,7 +96,7 @@ function persistVideoId(query: string, videoId: string) {
         obj[k] = v;
         if (++count > 500) break;
       }
-      window.localStorage.setItem('spotifree_yt_cache_v3', JSON.stringify(obj));
+      window.localStorage.setItem('spotifree_yt_cache_v4', JSON.stringify(obj));
     } catch {}
   }
 }
@@ -208,7 +209,7 @@ export function setSourceOverride(trackId: string, videoId: string | null, query
 
 // Source the app switched to by itself for a song (the first one didn't match it): used again
 // next time, but not shown as "chosen by hand" (the "Fuente de audio" sheet stays on Automática)
-const AUTO_SOURCE_KEY = 'spotifree_source_auto';
+const AUTO_SOURCE_KEY = 'spotifree_source_auto_v2';
 function readAutoSources(): Record<string, string> {
   try {
     return JSON.parse(window.localStorage.getItem(AUTO_SOURCE_KEY) || '{}') || {};
@@ -242,7 +243,7 @@ function normWords(s: string): string[] {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\(.*?\)|\[.*?\]/g, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !['feat', 'ft', 'the', 'con', 'and', 'los', 'las', 'del', 'remastered', 'version', 'remaster', 'audio', 'video', 'oficial', 'official'].includes(w));
 }
@@ -253,44 +254,31 @@ function compactAlnum(s: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\(.*?\)|\[.*?\]/g, ' ')
-    .replace(/[^a-z0-9]/g, '');
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 /**
  * Is a YouTube video (title, channel, length) really this song?
- * Trusts top-ranked candidate #1 by default and only flags 100%-certain mismatches
- * (unrelated song title+artist, 30s preview clips, or long compilations/live medleys).
  */
 export function judgeSource(track: Track, ytTitle: string, ytAuthor: string, ytDurSec: number): { ok: boolean; reason: string } {
   const combinedYt = `${ytTitle} ${ytAuthor}`;
-  const hay = new Set(normWords(combinedYt));
-  const hayStr = normWords(combinedYt).join(' ');
-  const hayCompact = compactAlnum(combinedYt);
-  const tWords = normWords(track.name || '');
-  const tCompact = compactAlnum(track.name || '');
-  const aWords = (track.artists || []).flatMap((a) => normWords(a.name || ''));
-  const aCompactList = (track.artists || []).map((a) => compactAlnum(a.name || '')).filter((c) => c.length >= 2);
-
-  const titleHit =
-    tWords.length === 0 ||
-    tWords.some((w) => hay.has(w) || hayStr.includes(w)) ||
-    (tCompact.length >= 3 && hayCompact.includes(tCompact));
+  const words = new Set(normWords(ytTitle));
+  const title = normWords(track.name || '');
+  const titleHit = title.length
+    ? title.every(w => words.has(w)) || (compactAlnum(track.name).length >= 4 &&
+        compactAlnum(ytTitle).includes(compactAlnum(track.name)))
+    : compactAlnum(ytTitle).includes(compactAlnum(track.name || ''));
   const isTopicChannel = (ytAuthor || '').toLowerCase().includes('topic');
   const isVevo = (ytAuthor || '').toLowerCase().includes('vevo');
   const isOfficial = isTopicChannel || isVevo || combinedYt.toLowerCase().includes('official') || combinedYt.toLowerCase().includes('oficial');
-  const artistHit =
-    aWords.length === 0 ||
-    aWords.some((w) => hay.has(w) || hayStr.includes(w)) ||
-    aCompactList.some((ac) => hayCompact.includes(ac)) ||
-    isTopicChannel;
-
-  // 100% mismatch: neither title nor artist matched at all
-  if (!titleHit && !artistHit) return { ok: false, reason: 'otra canción' };
-
-  // Title completely absent with at least 2 distinct words, and not an official Topic track
-  if (!titleHit && tWords.length >= 2 && !isTopicChannel) {
-    return { ok: false, reason: 'título distinto' };
-  }
+  const artists = (track.artists || []).map(a => compactAlnum(a.name || '')).filter(Boolean);
+  const credits = combinedYt.replace(/[()[\]]/g, ' ');
+  const artistHit = !artists.length || artists.some(artist =>
+    artist.length >= 4 ? compactAlnum(credits).includes(artist)
+      : credits.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').split(/[^\p{L}\p{N}]+/u).includes(artist) ||
+        compactAlnum(ytAuthor).replace(/(vevo|topic)$/, '') === artist);
+  if (!titleHit) return { ok: false, reason: 'otro titulo' };
+  if (!artistHit) return { ok: false, reason: 'otro artista' };
 
   // Only reject duration when genuinely certain it's a wrong cut (e.g. 30s snippet or 10-min video/loop)
   const spDur = (track.duration_ms || 0) / 1000;
@@ -4174,10 +4162,7 @@ class AudioEngine {
             c.videoId !== this.currentVideoId &&
             judgeSource(track, c.title || '', c.artist || '', c.durationSec || 0).ok
         );
-        target =
-          firstVerified?.videoId ||
-          cands.find((c) => c.match && !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId)?.videoId ||
-          null;
+        target = firstVerified?.videoId || null;
       }
       if (!target) return false;
       if (usePlayerStore.getState().currentTrack?.id !== trackId) return false; // song changed meanwhile
@@ -5383,16 +5368,17 @@ class AudioEngine {
     }
 
     rememberPlayable(track,null);
-    this.verifiedSources.add(key);
+    this.failedVideoIds.add(this.currentVideoId);
     const n = this.autoSwitches.get(track.id) || 0;
-    if (n >= 2) return;
+    if (n >= 2) { this.pause(); return; }
     this.autoSwitches.set(track.id, n + 1);
     const original = this.currentVideoId;
     try { this.ytPlayer?.setVolume?.(0); } catch {}
     console.warn(`[AudioEngine] Source mismatch for "${track.name}": ${verdict.reason} ("${data.title}" by ${data.author}, ${Math.round(effectiveDur)}s)`);
     void this.switchSource(null, { reason: verdict.reason }).catch(()=>false).then((ok) => {
       if (!ok && original===this.currentVideoId && track.id===usePlayerStore.getState().currentTrack?.id) {
-        try { this.ytPlayer?.setVolume?.(usePlayerStore.getState().isMuted ? 0 : Math.round(100*this.getEffectiveVolume())); } catch {}
+        this.pause();
+        showGlobalToast(useLanguageStore.getState().language === 'en' ? 'No matching audio found. Choose another source.' : 'No se pudo verificar el audio. Elige otra fuente.');
       }
       if (ok) {
         showGlobalToast(
@@ -5466,6 +5452,7 @@ class AudioEngine {
     const cached = VIDEO_ID_CACHE.get(cleanQuery) || VIDEO_ID_CACHE.get(parsedMeta.query);
     if (cached && !this.failedVideoIds.has(cached)) return cached;
 
+    let rejectedTrack: Track | undefined;
     let resolvedId: string | null = null;
 
     let definitiveMiss = false;
@@ -5502,6 +5489,7 @@ class AudioEngine {
               };
               const verdict = judgeSource(testTrack, String(data.title || ''), String(data.artist || ''), data.duration || trackDurationSec || 0);
               if (!verdict.ok) {
+                rejectedTrack = testTrack;
                 console.warn(`[AudioEngine] Pre-validation filtered out mismatched source for "${checkTitle}": ${verdict.reason}`);
                 return null;
               }
@@ -5541,6 +5529,7 @@ class AudioEngine {
                   };
                   const verdict = judgeSource(testTrack, String(data.title || ''), String(data.artist || ''), data.duration || trackDurationSec || 0);
                   if (!verdict.ok) {
+                    rejectedTrack = testTrack;
                     console.warn(`[AudioEngine] Pre-validation filtered out mismatched source for "${trackTitle}": ${verdict.reason}`);
                     return null;
                   }
@@ -5556,6 +5545,12 @@ class AudioEngine {
       resolvedId = (await backendPromise) || (await fallbackPromise);
     } catch {}
 
+    if (!resolvedId && rejectedTrack && !isScTrack) {
+      const expected = rejectedTrack;
+      const candidates = await this.fetchSourceCandidates(expected);
+      resolvedId = candidates.find(c => c.match && !this.failedVideoIds.has(c.videoId) &&
+        judgeSource(expected, c.title, c.artist, c.durationSec).ok)?.videoId || null;
+    }
     if (resolvedId) {
       persistVideoId(cleanQuery, resolvedId);
       if (parsedMeta.query && parsedMeta.query !== cleanQuery) {
@@ -6178,7 +6173,8 @@ class AudioEngine {
       // "official video" search, which could bring a different song
       const track = usePlayerStore.getState().currentTrack;
       const candidates = track ? await this.fetchSourceCandidates(track) : [];
-      const pick = candidates.find((c) => !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId && c.match);
+      const pick = candidates.find((c) => !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId && c.match &&
+        track && judgeSource(track, c.title, c.artist, c.durationSec).ok);
       const videoId = pick?.videoId || null;
 
       if (isStale()) return;

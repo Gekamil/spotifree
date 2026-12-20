@@ -689,7 +689,8 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                             || usage == AudioAttributes.USAGE_ASSISTANT
                             || usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
                             || usage == AudioAttributes.USAGE_ALARM;
-                        boolean isSpeech = !djSpeaking && content == AudioAttributes.CONTENT_TYPE_SPEECH;
+                        boolean isSpeech = !djSpeaking && usage != AudioAttributes.USAGE_MEDIA
+                            && content == AudioAttributes.CONTENT_TYPE_SPEECH;
                         if (isVoiceOrCall || isSpeech) {
                             return true;
                         }
@@ -881,10 +882,8 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     }
 
     private void send(String action, JSONObject data) {
-        if (!SpotifreeMediaPlugin.emit(action, data)) {
-            SpotifreeMediaPlugin.setPending(action, data);
-            openApp();
-        }
+        // Only explicit playback requests may launch a closed app.
+        SpotifreeMediaPlugin.emit(action, data);
     }
 
     private void sendOrOpen(String action, JSONObject data) {
@@ -1627,7 +1626,6 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                         main.postDelayed(() -> resolvePending(parentId), 8000);
                         return;
                     }
-                    sendOrOpen("loadPlaylist", obj("id", plId));
                     MediaDescriptionCompat.Builder playNow = new MediaDescriptionCompat.Builder()
                         .setMediaId("pl:" + plId)
                         .setTitle(tr("Reproducir lista", "Play playlist"))

@@ -41,6 +41,7 @@ const BROADCAST_CHANNEL = 'spotifree_playback_sync';
 const TAB_SESSION_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 let cachedDeviceId = '';
+let localControl = false;
 let lastLocalInteractionAt = 0;
 let lastAppliedRemoteAt = 0;
 let lastCloudPushAt = 0;
@@ -57,6 +58,7 @@ export function resetPlaybackSyncCoordinator(): void {
     flushTimer = null;
   }
   cachedAccountSnapshot = null;
+  localControl = false;
   lastLocalInteractionAt = 0;
   lastAppliedRemoteAt = 0;
   lastCloudPushAt = 0;
@@ -311,6 +313,7 @@ export function applyRemotePlayback(remote?: SyncedPlaybackSnapshot | null, forc
   const hasLocalSession = Boolean(ps.currentTrack?.id) || (Array.isArray(ps.queue) && ps.queue.length > 0);
 
   if (!forceOnColdStart) {
+    if (hasLocalSession && localControl) return false;
     if (lastLocalInteractionAt > 0 && Date.now() - lastLocalInteractionAt < 10_000) {
       return false;
     }
@@ -374,9 +377,7 @@ export function applyRemotePlayback(remote?: SyncedPlaybackSnapshot | null, forc
     writeLocalPlaybackSnapshot(remote, uid);
     return true;
   } finally {
-    setTimeout(() => {
-      isApplyingRemote = false;
-    }, 50);
+    isApplyingRemote = false;
   }
 }
 
@@ -524,6 +525,7 @@ export function initPlaybackSync(): () => void {
     prevQueueSig = nextQueueSig;
 
     if (trackChanged || playToggled || shuffleChanged || repeatChanged || contextChanged || queueChanged || userSeek) {
+      localControl = true;
       lastLocalInteractionAt = Date.now();
     }
 
@@ -547,7 +549,8 @@ export function initPlaybackSync(): () => void {
   const onHiddenOrLeave = () => {
     const cur = usePlayerStore.getState();
     if (cur.currentTrack?.id || cur.queue.length > 0 || cur.originalQueue.length > 0) {
-      lastLocalInteractionAt = Date.now();
+      // Hiding an idle TV is not a new playback event.
+      if (!cur.isPlaying && !flushTimer) return;
       flushLocalPlaybackSnapshotSync();
       void flushPlaybackSync(true);
     }
