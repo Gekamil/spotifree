@@ -4,12 +4,11 @@ services:
     runtime: node
     plan: free
     region: frankfurt
-    buildCommand: npm install --include=dev && npm run build
-    startCommand: node server.mjs
+    buildCommand: npm ci --include=dev && npm run build && node --test tests/host_spotifree.test.mjs
+    startCommand: node scripts/host-spotifree.mjs
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
-        value: 22.12.0
+        value: 22.22.0
       - key: NODE_ENV
         value: production
-      - key: SPOTIFY_CLIENT_SECRET
-        sync: false
