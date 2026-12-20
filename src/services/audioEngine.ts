@@ -396,13 +396,13 @@ class AudioEngine {
     this.preparingAudio=true;
     try {
       const samples=await this.renderMashup(a,b,()=>valid() && !this.isAuditioning);
-      if(!samples || !valid() || samples.length<22050 || !samples.some(x=>Math.abs(x)>0.002)) return;
+      if(!samples || !valid() || samples.length<44100 || !samples.some(x=>Math.abs(x)>0.002)) return;
       const id='local-dj-'+a.id+'~'+b.id;
-      const duration=Math.round(samples.length*1000/22050);
+      const duration=Math.round(samples.length*1000/44100);
       const track={...a,id,uri:'spotify:track:'+id,name:a.name+' × '+b.name,
         artists:[...a.artists,...b.artists],duration_ms:duration,djSources:[a,b]};
       const blob=mashupWav(samples);
-      const test=new OfflineAudioContext(1,1,22050);
+      const test=new OfflineAudioContext(1,1,44100);
       const decoded=await test.decodeAudioData(await blob.arrayBuffer());
       if(!valid() || decoded.duration<1) return;
       this.readyAudio.set(id,{url:URL.createObjectURL(blob),track});
@@ -2350,7 +2350,7 @@ class AudioEngine {
         }
         return;
       }
-      const duration = Math.round(output.length*1000/22050);
+      const duration = Math.round(output.length*1000/44100);
       this.preparedMix = {key, blob:mashupWav(output), end:b, duration};
       this.updateRows([...this.mixRows.filter(r => r.active), {first:a.id,second:b.id,duration,
         context:usePlayerStore.getState().currentContextId,active:false}]);
@@ -2366,7 +2366,7 @@ class AudioEngine {
   }
 
   private async renderMashup(a: Track, b: Track, valid: () => boolean, onReady?: () => void) {
-    const decoder = new OfflineAudioContext(1, 1, 22050);
+    const decoder = new OfflineAudioContext(1, 1, 44100);
     const read = async (track: Track) => {
       if (!valid() || track.duration_ms > 600000) return null;
       const queued = this.preloadedNext;
@@ -2411,9 +2411,14 @@ class AudioEngine {
       // A stale recording may decode successfully but be a different cut.
       if (!decoded && valid() && !local && navigator.onLine !== false) {
         const candidates = await this.fetchSourceCandidates(track);
-        const other = candidates.find(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
-          c.durationSec > 0 && Math.abs(c.durationSec - track.duration_ms / 1000) <= 1.5);
-        if (other && valid()) decoded = await decode(await readDJStream(track,other.videoId));
+        const alternatives = candidates.filter(c => c.videoId !== selected && c.match && c.kind === 'audio' &&
+          !this.failedVideoIds.has(c.videoId) && c.durationSec > 0 &&
+          Math.abs(c.durationSec - track.duration_ms / 1000) <= 1.5);
+        for (const other of alternatives.slice(0,3)) {
+          if (!valid() || decoded) break;
+          try { decoded = await decode(await readDJStream(track,other.videoId)); }
+          catch { /* Try the next matching recording. */ }
+        }
       }
       if (!decoded || !valid()) return null;
       const mono = decoded.getChannelData(0).slice();
@@ -2456,7 +2461,7 @@ class AudioEngine {
     await context.resume();
     const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup());
     if (!output || run !== this.auditionId || !this.canPreviewMashup()) return false;
-    const buffer = context.createBuffer(1, output.length, 22050);
+    const buffer = context.createBuffer(1, output.length, 44100);
     buffer.getChannelData(0).set(output);
     const source = context.createBufferSource();
     this.mashupSource = source;

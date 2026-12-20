@@ -1,8 +1,8 @@
 import { analyzeAudio, chromagram, toAnalysisSignal } from './audioAnalysis.ts';
 
-const sampleRate = 22050;
+import { layer, master } from './mashupMix.ts';
 
-function describeTrack(samples: Float32Array) {
+function describeTrack(samples: Float32Array, sampleRate: number) {
   if (samples.some(value => !Number.isFinite(value))) return null;
   const analysis = analyzeAudio([samples], sampleRate, true);
   if (analysis.tempoConfidence < 0.4 || !analysis.head.bpm || !analysis.tail.bpm) return null;
@@ -60,11 +60,11 @@ function combinations(beds: Phrase[], leads: Phrase[]) {
   return options.sort((a,b) => b.score - a.score);
 }
 
-export function composeMashup(first: Float32Array, second: Float32Array) {
+export function composeMashup(first: Float32Array, second: Float32Array, sampleRate = 22050) {
   if (first.length < 45 * sampleRate || second.length < 45 * sampleRate) return null;
   if (first.length === second.length && first.every((v,i) => v === second[i])) return null;
-  const a = describeTrack(first);
-  const b = describeTrack(second);
+  const a = describeTrack(first,sampleRate);
+  const b = describeTrack(second,sampleRate);
   if (!a || !b || Math.abs(a.bpm / b.bpm - 1) > 0.035) return null;
   if (![0,5,7].includes((12 + a.tonic - b.tonic) % 12)) return null;
   const tracks = [a,b];
@@ -92,27 +92,17 @@ export function composeMashup(first: Float32Array, second: Float32Array) {
   if (used.size < 6) return null;
   const output = new Float32Array(phraseLength * sections.length);
   for (const [index, section] of sections.entries()) {
-    for (const role of ['bed','lead'] as const) {
-      const deck = role === 'bed' ? section.deck : 1 - section.deck;
-      const phrase = section[role];
-      const input = audio[deck];
-      const speed = bpm / tracks[deck].bpm;
-      const gain = Math.min(3, (role === 'bed' ? 0.15 : 0.19) / phrase.rms);
-      let low = 0;
-      for (let j = 0; j < phraseLength; j++) {
-        const pos = phrase.start * sampleRate + j * speed;
-        const k = Math.floor(pos);
-        const x = input[k] + ((input[k+1] ?? input[k]) - input[k]) * (pos-k);
-        low += 0.05 * (x-low);
-        const value = role === 'lead' ? x - low * 0.94 : x;
-        const fade = Math.min(1, j / 100, (phraseLength-j) / 210, (index * phraseLength + j) / 3500);
-        output[index * phraseLength + j] += value * gain * fade;
-      }
+    const d = section.deck;
+    const mixed = layer(audio[d],audio[1-d],Math.round(section.bed.start*sampleRate),
+      Math.round(section.lead.start*sampleRate),bpm/tracks[d].bpm,bpm/tracks[1-d].bpm,
+      phraseLength,sampleRate,bpm<100);
+    if (!mixed) return null;
+    const edge = Math.round(sampleRate*.006);
+    for(let i=0;i<phraseLength;i++){
+      output[index*phraseLength+i] = mixed[i]*Math.min(1,i/edge,(phraseLength-1-i)/edge);
     }
   }
-  for (let i = 0; i < output.length; i++) {
-    output[i] = Math.tanh(output[i]) * Math.min(1, (output.length-i) / sampleRate);
-  }
+  if (!master(output,sampleRate)) return null;
   return { output, bpm, sections: sections.map(s => [s.deck,s.bed.start,s.lead.start]) };
 }
 
