@@ -585,6 +585,7 @@ const store = create<PlayerState>((set, get) => ({
       }
     }
     const state = get();
+    if(typeof window!=='undefined' && (window as any).__spotifreeRemoteQueue?.(track)) return;
     const hydratedTrack = hydrateTrackCoverSync(sanitizeTrack(track));
     const cleanCur = (state.currentTrack?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
     const cleanNew = (hydratedTrack?.id || '').replace(/^spotify:track:/i, '').split('?')[0].trim();
@@ -1654,6 +1655,9 @@ const store = create<PlayerState>((set, get) => ({
             updatedLikedTracks = removeCustomLikedSong(trackId, activeUserId, trackObj);
           } else if (trackObj) {
             updatedLikedTracks = saveCustomLikedSong(trackObj, activeUserId);
+            if(window.localStorage.getItem('spotifree_smart_downloads_'+activeUserId)==='true'){
+              void import('../utils/smartDownload').then(m=>m.scheduleFavorite(trackObj,activeUserId)).catch(()=>{});
+            }
           } else {
             updatedLikedTracks = getCustomLikedSongs(activeUserId);
           }

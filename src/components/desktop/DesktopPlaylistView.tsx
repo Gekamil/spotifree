@@ -3659,6 +3659,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         <TransitionEditorModal
           isOpen={!!transitionModalPair}
           onClose={() => setTransitionModalPair(null)}
+          studioTracks={tracks}
           trackA={transitionModalPair.trackA}
           trackB={transitionModalPair.trackB}
           onSaved={() => {}}

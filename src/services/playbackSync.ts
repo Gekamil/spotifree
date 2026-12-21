@@ -231,14 +231,19 @@ export function capturePlaybackSnapshot(overrides?: Partial<SyncedPlaybackSnapsh
     } catch {}
   }
 
-  const safeCurrent = ps.currentTrack?.id ? sanitizeTrack(ps.currentTrack) : null;
+  // A rendered WAV belongs to this tab. Restore playable catalog entries on another device.
+  const sourceTracks=(t:Track)=> t.id.startsWith('local-dj-') ?
+    (t as Track & {djSources?:Track[]}).djSources ?? [] : [t];
+  const restored=ps.currentTrack?.id ? sourceTracks(ps.currentTrack)[0] : null;
+  const safeCurrent=restored ? sanitizeTrack(restored) : null;
+  const transient=ps.currentTrack?.id.startsWith('local-dj-');
   const raw: SyncedPlaybackSnapshot = {
     version: 1,
     updatedAt: overrides?.updatedAt ?? Date.now(),
     deviceId: overrides?.deviceId ?? getPlaybackDeviceId(),
     wasPlaying: overrides?.wasPlaying ?? Boolean(ps.isPlaying),
-    progressMs: Math.max(0, Math.round(Number(ps.progressMs) || 0)),
-    durationMs: Math.max(0, Math.round(Number(ps.durationMs) || safeCurrent?.duration_ms || 0)),
+    progressMs: transient ? 0 : Math.max(0, Math.round(Number(ps.progressMs) || 0)),
+    durationMs: transient ? safeCurrent?.duration_ms ?? 0 : Math.max(0, Math.round(Number(ps.durationMs) || safeCurrent?.duration_ms || 0)),
     currentContextId: ps.currentContextId ?? null,
     currentContextName: ps.currentContextName ?? null,
     shuffleMode: ps.shuffleMode === 'smart' || ps.shuffleMode === 'all' ? ps.shuffleMode : ps.isShuffle ? 'all' : 'off',
@@ -247,8 +252,8 @@ export function capturePlaybackSnapshot(overrides?: Partial<SyncedPlaybackSnapsh
     playedInShuffle: Array.isArray(ps.playedInShuffle) ? [...ps.playedInShuffle] : [],
     preselectedNextTrackId: ps.preselectedNextTrackId ?? null,
     currentTrack: safeCurrent,
-    queue: queueList.map(sanitizeTrack),
-    originalQueue: origList.map(sanitizeTrack),
+    queue: queueList.flatMap(sourceTracks).map(sanitizeTrack),
+    originalQueue: origList.flatMap(sourceTracks).map(sanitizeTrack),
     djState,
   };
 

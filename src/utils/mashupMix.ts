@@ -1,6 +1,6 @@
 // Time-domain overlap-add. Match each new grain to the existing waveform
 // near its beat-grid position instead of transposing either recording.
-function stretch(input: Float32Array, start: number, speed: number, size: number, sr: number, side?: Float32Array, outSide?: Float32Array) {
+export function stretch(input: Float32Array, start: number, speed: number, size: number, sr: number, side?: Float32Array, outSide?: Float32Array) {
   const out = new Float32Array(size);
   if (speed === 1) {
     if (side && outSide) outSide.set(side.subarray(start,start+size));

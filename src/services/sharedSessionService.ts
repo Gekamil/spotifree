@@ -60,6 +60,7 @@ export interface SharedSessionData {
 }
 
 export interface SharedSessionStore {
+  remoteOnly:boolean;
   isInSession: boolean;
   isHost: boolean;
   sessionId: string | null;
@@ -241,6 +242,34 @@ async function initP2PHost(sessionId: string, _hostParticipant: SessionParticipa
   }
 }
 
+export function sendRoomCommand(action:'toggle'|'next'|'previous'|'queue',track?:Track) {
+  const state=useSharedSessionStore.getState();
+  if (!state.isInSession || state.isHost || !hostConnection?.open) return false;
+  if(action==='queue' && (!track || !/^[a-zA-Z0-9]{22}$/.test(track.id))) return false;
+  hostConnection.send({type:'room-control',action,track:track && {
+    id:track.id,name:track.name,artist:track.artists?.[0]?.name,duration:track.duration_ms
+  }});
+  return true;
+}
+
+const roomMembers=new WeakSet<object>();
+const lastCommand=new WeakMap<object,number>();
+function receiveRoomCommand(data:any,conn:object) {
+  if(!roomMembers.has(conn) || Date.now()-(lastCommand.get(conn)??0)<600) return;
+  lastCommand.set(conn,Date.now());
+  const player=usePlayerStore.getState();
+  if(data.action==='toggle') player.togglePlay();
+  if(data.action==='next') player.nextTrack();
+  if(data.action==='previous') player.previousTrack();
+  if(data.action==='queue'){
+    const t=data.track;
+    if(typeof t?.id!=='string'|| !/^[a-zA-Z0-9]{22}$/.test(t.id) ||
+      typeof t.name!=='string'|| typeof t.artist!=='string' || !(t.duration>0 && t.duration<3600000)) return;
+    player.addToQueue({id:t.id,uri:'spotify:track:'+t.id,name:t.name.slice(0,160),duration_ms:Number(t.duration),
+      artists:[{id:'',name:t.artist.slice(0,100)}],album:{id:'',name:'',images:[]}} as Track);
+  }
+}
+
 function handleIncomingP2PAsHost(data: any, senderConn: any) {
   if (!data || !data.type) return;
 
@@ -249,8 +278,10 @@ function handleIncomingP2PAsHost(data: any, senderConn: any) {
 
   const store = useSharedSessionStore.getState();
 
+  if(data.type==='room-control' && store.isHost && store.isInSession) return receiveRoomCommand(data,senderConn);
   // 1. Guest joins session
   if (data.type === 'join' && data.participant) {
+    roomMembers.add(senderConn);
     const guest: SessionParticipant = data.participant;
     const currentList = store.participants.filter((p) => p.id !== guest.id);
     const updatedParticipants = [...currentList, guest];
@@ -493,7 +524,7 @@ function handleIncomingP2PAsGuest(data: any) {
 }
 
 function applySynchronizedPlayback(pb: any) {
-  if (!pb) return;
+  if (!pb || useSharedSessionStore.getState().remoteOnly) return;
   const player = usePlayerStore.getState();
   const myId = useSharedSessionStore.getState().myParticipantId;
 
@@ -551,7 +582,7 @@ function applySynchronizedPlayback(pb: any) {
 }
 
 export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
-  isInSession: false,
+  isInSession: false, remoteOnly:false,
   isHost: false,
   sessionId: null,
   sessionLink: null,
@@ -793,7 +824,7 @@ export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
     }
 
     set({
-      isInSession: false,
+      isInSession: false, remoteOnly:false,
       isHost: false,
       sessionId: null,
       sessionLink: null,
@@ -813,6 +844,7 @@ export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
   },
 
   broadcastPlayback: async (track: Track | null, isPlaying: boolean, progressMs: number) => {
+    if(get().remoteOnly) return;
     const { isInSession, sessionId, myParticipantId } = get();
     if (!isInSession || !sessionId) return;
 
@@ -954,4 +986,14 @@ if (typeof window !== 'undefined') {
 
   window.addEventListener('beforeunload', notifyLeaveOnUnload);
   window.addEventListener('pagehide', notifyLeaveOnUnload);
+}
+
+if(typeof window!=='undefined'){
+  (window as any).__spotifreeRemoteQueue=(track:Track)=>{
+    const state=useSharedSessionStore.getState();
+    if(!state.remoteOnly || !state.isInSession || state.isHost) return false;
+    const sent=sendRoomCommand('queue',track);
+    window.dispatchEvent(new CustomEvent('spotifree:toast',{detail:{message:sent?'Petición enviada a la cola':'Se necesita conexión directa y una canción de Spotify'}}));
+    return true;
+  };
 }

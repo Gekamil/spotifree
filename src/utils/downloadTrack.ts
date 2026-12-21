@@ -1,3 +1,4 @@
+import { audioIssue } from './audioIssues';
 /**
  * "Descargar": one option for both things the app used to offer separately —
  * the song is kept inside the app (plays in airplane mode) and the same audio is saved as a
@@ -20,6 +21,7 @@ export async function downloadTrackEverywhere(track: Track): Promise<boolean> {
   toast(`Descargando «${track.name}»…`);
   const ok = await downloadTrackAudio(track);
   if (!ok) {
+    audioIssue('Descarga incompleta · no se guardó el audio');
     toast(`No se pudo extraer el audio de «${track.name}». Inténtalo de nuevo.`);
     return false;
   }

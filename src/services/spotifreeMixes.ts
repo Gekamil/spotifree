@@ -607,12 +607,14 @@ function installSignalHooks() {
   let curCompleteLogged = false;
   let curTrack: Track | null = null;
   let lastProgress = 0;
+  let previousExcluded=false;
   usePlayerStore.subscribe((s) => {
     const t = s.currentTrack;
     if (t?.id !== curId) {
-      if (curTrack && !curLogged && lastProgress > 0 && lastProgress < 15000 && !isExcludedFromTaste((s as any).currentContextId)) {
+      if (curTrack && !curLogged && lastProgress > 0 && lastProgress < 15000 && !previousExcluded && !curTrack.id.startsWith("local-dj-")) {
         logSignal({ k: 'skip', t: curTrack.name, a: firstArtist(curTrack), id: curTrack.id });
       }
+      previousExcluded=isExcludedFromTaste(s.currentContextId);
       curId = t?.id || null;
       curTrack = t || null;
       curLogged = false;
@@ -620,8 +622,13 @@ function installSignalHooks() {
       lastProgress = 0;
       return;
     }
+    // A repeat that wraps at the end counts as another listen after 30 seconds.
+    if(t && curCompleteLogged && s.isPlaying && lastProgress>=t.duration_ms*.95 && s.progressMs<2000){
+      curLogged=false;
+      curCompleteLogged=false;
+    }
     lastProgress = s.progressMs || 0;
-    const excluded = isExcludedFromTaste((s as any).currentContextId);
+    const excluded = previousExcluded || t?.id.startsWith('local-dj-');
     if (t && !curLogged && lastProgress >= 30000) {
       curLogged = true;
       // "Excluir de tu perfil de gustos": plays from that playlist don't count

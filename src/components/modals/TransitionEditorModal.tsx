@@ -1,3 +1,5 @@
+import { isDeviceMusicAvailable, saveNativePublicMusicFile } from '../../utils/nativeLocalMusic';
+import { defaults } from '../../utils/stemMix';
 import { planShortMashup } from '../../services/djMixPlanner';
 import React, { useState, useEffect, useRef } from 'react';
 import type { Track } from '../../types/spotify';
@@ -166,6 +168,7 @@ function computeTimelineCoordinates(
 export interface TransitionEditorModalProps {
   isOpen: boolean;
   onClose: () => void;
+  studioTracks?:Track[];
   trackA: Track | null;
   trackB: Track | null;
   onSaved?: () => void;
@@ -177,6 +180,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   onClose,
   trackA,
   trackB,
+  studioTracks=[],
   onSaved,
   onSaveConfig,
 }) => {
@@ -247,6 +251,12 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
   const [isCompasesMenuOpen, setIsCompasesMenuOpen] = useState(false);
 
   // Audition playback state
+  const [studioIds,setStudioIds]=useState<string[]>([]);
+  const songA=studioIds[0]?studioTracks.find(t=>t.id===studioIds[0])??trackA:trackA;
+  const songB=studioIds[1]?studioTracks.find(t=>t.id===studioIds[1])??trackB:trackB;
+  const [levels,setLevels]=useState(defaults);
+  const [studioFile,setStudioFile]=useState<File>();
+  useEffect(()=>{setStudioIds([]);setStudioFile(undefined);setLevels(defaults);},[trackA?.id,trackB?.id,isOpen]);
   const [isAuditionLoading, setIsAuditionLoading] = useState(false);
   const [isPlayingAudition, setIsPlayingAudition] = useState(false);
   const [auditionProgress, setAuditionProgress] = useState(0.0);
@@ -509,9 +519,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
       };
 
       try {
+        if(mashup){audioEngine.studioLevels=levels;audioEngine.studioWav=undefined;}
         const playedReal = await audioEngine.startTransitionAudition(
-          trackA,
-          trackB,
+          mashup && songA ? songA : trackA,
+          mashup && songB ? songB : trackB,
           config,
           (progress) => {
             if (run !== auditionRunRef.current) return;
@@ -528,6 +539,10 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
           mashup
         );
 
+        if (mashup && playedReal && run===auditionRunRef.current && audioEngine.studioWav) {
+          setStudioFile(new File([audioEngine.studioWav], songA?.name+(levels.karaoke?' - Karaoke':' x '+songB?.name)+'.wav',{type:'audio/wav'}));
+          audioEngine.studioWav=undefined;
+        }
         // Stopped by hand (or closed) while loading: nothing to report
         if (!playedReal && run === auditionRunRef.current) {
           setIsAuditionLoading(false);
@@ -1196,10 +1211,54 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
             </div>
           </div>
 
-          {audioEngine.canPreviewMashup() && <button type="button" className="text-xs font-semibold text-[#1ed760] hover:underline disabled:opacity-50"
-            disabled={isAuditionLoading || isPlayingAudition} onClick={() => handleToggleAudition(true)}>
-            Escuchar mashup automático
-          </button>}
+          {audioEngine.canPreviewMashup() && <details className="rounded-xl bg-white/5 px-4 py-3 text-sm text-white">
+            <summary className="cursor-pointer font-bold">Estudio de mashups</summary>
+            <p className="my-2 text-xs text-white/65">Separa las pistas en este dispositivo. La primera mezcla descarga el modelo y puede tardar varios minutos.</p>
+            <fieldset disabled={isPlayingAudition || isAuditionLoading} className="space-y-3">
+              <label className="block"><input type="checkbox" className="accent-[#1ed760]" checked={!!levels.karaoke} onChange={e=>{
+                setLevels({...levels,karaoke:e.target.checked,voice:e.target.checked?0:1});setStudioFile(undefined);
+              }}/> Karaoke · Solo canción A</label>
+              {studioTracks.length>1 && <div className="grid grid-cols-2 gap-3">
+                {([0,1] as const).map(index=>
+                  <label hidden={index===1 && levels.karaoke} key={index} className="min-w-0 text-xs">Canción {index?'B':'A'}
+                    <select className="mt-1 block w-full rounded-md bg-[#272727] p-2 text-white" value={studioIds[index] || (index?trackB:trackA).id}
+                      onChange={e=>{const ids=[...studioIds];ids[index]=e.target.value;setStudioIds(ids);setStudioFile(undefined);}}>
+                      {studioTracks.map(t=><option key={t.id} value={t.id}>{t.name} · {t.artists?.[0]?.name}</option>)}
+                    </select>
+                  </label>)}
+              </div>}
+              {!levels.karaoke && <><button type="button" className="text-left text-[#1ed760]" onClick={()=>setLevels({...levels,reverse:!levels.reverse})}>
+                Voz de {levels.reverse?songB?.name:songA?.name} · Base de {levels.reverse?songA?.name:songB?.name} ⇄
+              </button>
+              <label className="block"><input type="checkbox" className="accent-[#1ed760]" checked={levels.alternate}
+                onChange={e=>setLevels({...levels,alternate:e.target.checked})}/> Intercambiar a mitad de la mezcla</label></>}
+              <div className="grid grid-cols-2 gap-3">
+                {([['voice','Voz'],['drums','Batería'],['bass','Bajo'],['other','Acompañamiento']] as const).map(([k,label])=>
+                  <label key={k} className="text-xs">{label} · {Math.round(levels[k]*100)}%
+                    <input type="range" min="0" max="120" className="block w-full accent-[#1ed760]" value={Math.round(levels[k]*100)}
+                      onChange={e=>setLevels({...levels,[k]:Number(e.target.value)/100})}/>
+                  </label>)}
+              </div>
+            </fieldset>
+            <div className="mt-3 flex flex-wrap items-center gap-4">
+              <button type="button" className="rounded-full bg-[#1ed760] px-4 py-2 font-bold text-black" onClick={()=>handleToggleAudition(true)}>
+                {isAuditionLoading?'Cancelar preparación':isPlayingAudition?'Detener':studioFile?'Volver a mezclar':'Crear y escuchar'}
+              </button>
+              {studioFile && <>
+                <button type="button" onClick={async ()=>{
+                  if(isDeviceMusicAvailable()){
+                    const saved=await saveNativePublicMusicFile(studioFile,studioFile.name.replace(/[^a-zA-Z0-9 ._-]/g,'_'),'audio/wav').catch(()=>false);
+                    setToastMessage(saved?'Guardado en Música/Spotifree':'No se pudo guardar el audio');
+                    return;
+                  }
+                  const url=URL.createObjectURL(studioFile);
+                  const link=document.createElement('a'); link.href=url; link.download=studioFile.name; link.click();
+                  setTimeout(()=>URL.revokeObjectURL(url),60000);
+                }}>Guardar WAV</button>
+                {navigator.canShare?.({files:[studioFile]}) && <button type="button" onClick={()=>navigator.share({files:[studioFile]}).catch(()=>{})}>Compartir</button>}
+              </>}
+            </div>
+          </details>}
           {/* Visualizer Canvas Container with High-DPI Support */}
           <div
             ref={containerRef}
@@ -1438,7 +1497,7 @@ export const TransitionEditorModal: React.FC<TransitionEditorModalProps> = ({
                       }
                       applyConfig(plan);
                       dirtyRef.current = true;
-                    }}>Mashup corto</button>
+                    }}>Transición corta</button>
                 )}
                 {STYLE_CHIPS.map((s) => (
                   <button

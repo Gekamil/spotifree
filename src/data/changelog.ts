@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.1.4';
+export const APP_VERSION = '2.2.0';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.2.0',
+    date: '21 de diciembre, 2026',
+    title: 'Spotifree 2.2.0 · Estudio de mashups',
+    isLatest: true,
+    highlights: [
+      'Elige dos canciones de la lista para mezclar la voz de una con la base de otra. Ajusta la batería, el bajo y el acompañamiento o crea un fragmento de karaoke.',
+      'Los fragmentos se procesan en tu dispositivo. Puedes guardarlos en WAV o compartirlos si el sistema lo permite.',
+      'En una sesión compartida, usa el móvil como mando. En Almacenamiento puedes activar la descarga de nuevos favoritos con Wi-Fi.',
+    ],
+  },
   {
     version: '2.1.4',
     date: '21 de diciembre, 2026',
     title: 'Spotifree 2.1.4 · Pausas en Android',
-    isLatest: true,
     highlights: [
       'Se evitan pausas al iniciar la escucha con el micro ya activo o Bluetooth conectado.',
       'La app indica el motivo de las interrupciones de Android y recupera la escucha cuando terminan.',

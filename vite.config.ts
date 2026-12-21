@@ -1751,6 +1751,7 @@ function dynamicSpotifyPlugin(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig({
+  worker: { format: 'es' },
   plugins: [react(), dynamicSpotifyPlugin()],
   server: {
     host: true,

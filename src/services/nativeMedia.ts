@@ -1,3 +1,4 @@
+import { audioIssue } from '../utils/audioIssues';
 import { showGlobalToast } from '../utils/globalToast';
 /**
  * APK only: Android Auto (Spotify-like car app), playback notification, lock screen and
@@ -905,6 +906,7 @@ async function runCommand(c: MediaCommand) {
       break;
     case 'pause':
       if (c.reason === 'output_lost' && engine()?.pauseForOutputLoss) {
+        audioIssue('Se desconectó la salida de audio');
         engine().pauseForOutputLoss();
       } else if (player.isPlaying) player.togglePlay();
       else if (engine()?.wasPlayingBeforeInterruption || engine()?.isSystemInterrupted) {
@@ -992,6 +994,7 @@ async function runCommand(c: MediaCommand) {
           const reason = c.reason === 'recording' ? (en() ? 'Microphone in use' : 'Micr\u00f3fono en uso')
             : c.reason === 'communication' ? (en() ? 'Call mode' : 'Modo de llamada')
             : (en() ? 'Other audio detected' : 'Se ha detectado otro audio');
+          audioIssue(reason);
           showGlobalToast((en() ? 'Android paused playback. ' : 'Pausa de Android. ') + reason, 4500);
         }
         engine()?.pauseForSystemInterruption?.(c.reason || 'external');

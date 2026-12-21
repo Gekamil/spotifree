@@ -3606,6 +3606,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         <TransitionEditorModal
           isOpen={!!transitionModalPair}
           onClose={() => setTransitionModalPair(null)}
+          studioTracks={displayTracks}
           trackA={transitionModalPair.trackA}
           trackB={transitionModalPair.trackB}
           onSaved={() => {

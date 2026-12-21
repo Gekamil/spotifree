@@ -1,3 +1,5 @@
+import { recentIssues } from '../../utils/audioIssues';
+import { getActiveUserId as downloadsUser } from '../../utils/userStorage';
 import { SpotifreeAuthCard } from '../common/SpotifreeAuthCard';
 import { AppIconSelector } from '../common/AppIconSelector';
 import { SpotifyEqualizer } from '../common/SpotifyEqualizer';
@@ -42,6 +44,8 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
   const { openLoginModal, convertPhotosToBanners, setConvertPhotosToBanners } = useUIStore();
   const { language, setLanguage } = useLanguageStore();
   // Spotify-style settings: a home list of categories, each one its own page
+  const smartKey='spotifree_smart_downloads_'+downloadsUser();
+  const [smartDownloads,setSmartDownloads]=useState(()=>localStorage.getItem(smartKey)==='true');
   const [page, setPage] = useState<SettingsPage | null>(null);
   useEffect(() => {
     try {
@@ -137,6 +141,7 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
 
   const handleClearCache = async () => {
     await clearOfflineCache();
+    await window.caches?.delete('spotifree-studio').catch(()=>false);
     const { formatted } = await getStorageUsage();
     setCacheSize(formatted);
     setCacheCleared(true);
@@ -708,7 +713,19 @@ export const MobileSettingsView: React.FC<MobileSettingsViewProps> = ({
         {page === 'recover' && <RecoverPlaylistsSection variant="mobile" />}
 
         {page === 'storage' && (<>
-        {/* Almacenamiento & Caché Real */}
+        <details className="mb-3 rounded-2xl bg-[#181818] p-4 text-sm">
+          <summary className="font-bold">Diagnóstico de audio</summary>
+          {recentIssues().length ? recentIssues().map((entry,i)=><p key={i} className="mt-2 text-xs text-white/70">{entry}</p>)
+            : <p className="mt-2 text-xs">No hay incidencias registradas en esta sesión.</p>}
+        </details>
+        <label className="flex items-center justify-between gap-5 rounded-2xl bg-[#181818] p-4">
+          <span className="text-sm font-bold">Descargar nuevos favoritos
+            <span className="mt-1 block text-xs font-normal text-[#b3b3b3]">Solo en este dispositivo, con Wi-Fi y espacio disponible. No se eliminan canciones al quitar un favorito.</span>
+          </span>
+          <input type="checkbox" className="accent-[#1ed760]" checked={smartDownloads} onChange={e=>{
+            setSmartDownloads(e.target.checked); localStorage.setItem(smartKey,String(e.target.checked));
+          }}/>
+        </label>
         <div className="space-y-3">
           <h3 className="text-xs font-bold text-[#b3b3b3] uppercase tracking-wider">
             Almacenamiento y Caché

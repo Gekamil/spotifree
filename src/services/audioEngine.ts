@@ -1,3 +1,4 @@
+import { audioIssue } from '../utils/audioIssues';
 import { playbackMetrics } from './playbackMetrics';
 import { choosePlayback, rememberPlayable, savedPlayback } from './playbackLookup';
 import { mashupsEnabled, subscribeMashups } from '../utils/mashupSettings';
@@ -336,7 +337,8 @@ class AudioEngine {
 
   public async fillDJRows(list:Track[],context:string,valid:()=>boolean,attempted:Set<string>,notify:(s:string)=>void){
     if (!mashupsEnabled() || !valid()) return;
-    const target=Math.min(6,Math.max(1,Math.round(list.length/10)));
+    if(typeof navigator!=='undefined' && (navigator as any).connection?.saveData) {notify('Ahorro de datos');return;}
+    const target=Math.min(3,Math.max(1,Math.round(list.length/12)));
     const taken=new Set<number>();
     const mark=()=>{const rows=this.djRows(list);for(const r of rows){taken.add(r.position);taken.add(r.other);}return rows.length;};
     if(mark()>=target)return;
@@ -366,14 +368,27 @@ class AudioEngine {
       const free=()=>{const state=usePlayerStore.getState();return mashupsEnabled() && valid() && !(state.currentContextId===context && state.currentTrack && [a.id,b.id].includes(state.currentTrack.id));};
       if(!free())continue;
       attempted.add(key);
-      notify('Preparando mashup…');
+      notify('Separando voces…');
       await this.preparePlaylistAudio(a,b,free,new Set(list.map(t=>t.id)));
+      const live=usePlayerStore.getState();
+      if(!free() || live.currentContextId!==context || live.isShuffle || this.isCrossfading) continue;
+      const mix=this.readyTrack(a.id,b.id);
+      if(!mix) continue;
+      const pos=live.queue.findIndex(t=>t.id===live.currentTrack?.id);
+      const left=live.queue.findIndex(t=>t.id===a.id), right=live.queue.findIndex(t=>t.id===b.id);
+      if(pos<0 || left<=pos || right<=pos || live.queue.some(t=>t.id===mix.id)) continue;
+      if(Math.min(left,right)===pos+1 && live.durationMs-live.progressMs<18000) continue;
+      const queue=live.queue.slice();
+      queue.splice(Math.max(left,right),1);
+      queue[Math.min(left,right)]=mix;
+      usePlayerStore.setState({queue,preselectedNextTrackId:null});
+      if(Math.min(left,right)===pos+1) void this.preloadUpcomingTracks(undefined,true);
     }
     if(mashupsEnabled()&&valid())notify(mark()?'':attempted.size?'Audio no disponible':'Buscando tonos…');
   }
 
   public async preparePlaylistAudio(a:Track,b:Track,stillActive:()=>boolean,keep:Set<string>) {
-    const valid=()=>mashupsEnabled() && stillActive();
+    const valid=()=>mashupsEnabled() && stillActive() && !this.isAuditioning;
     if (!valid()) return;
     while(this.preparingAudio && valid()) await new Promise(resolve=>setTimeout(resolve,300));
     if(this.preparingAudio || this.renderingPair || this.isAuditioning || !valid() ||
@@ -2284,6 +2299,8 @@ class AudioEngine {
     return true;
   }
 
+  public studioLevels?: import('../utils/stemMix').MixLevels;
+  public studioWav?: Blob;
   private mashupWorker?: Worker;
   private cancelMashup?: () => void;
   private mashupSource?: AudioBufferSourceNode;
@@ -2324,7 +2341,7 @@ class AudioEngine {
   private mixUrl?: string;
 
   private mixPair() {
-    if (isDJPlaylist(usePlayerStore.getState().currentContextId) || this.preparingAudio || this.readyAudio.size || this.mixCooldown > 0 || this.activeMixSequence === this.playSequenceId || !this.canMashup() || this.karaokeState.active || this.currentSpeedRate !== 1) return;
+    if (isDJPlaylist(usePlayerStore.getState().currentContextId) || this.isAuditioning || this.preparingAudio || this.readyAudio.size || this.mixCooldown > 0 || this.activeMixSequence === this.playSequenceId || !this.canMashup() || this.karaokeState.active || this.currentSpeedRate !== 1) return;
     const state = usePlayerStore.getState();
     if (state.repeatMode === 'one' || state.isShuffle || !state.currentTrack) return;
     const [a,b] = state.getUpcomingTracks(2);
@@ -2381,7 +2398,7 @@ class AudioEngine {
       if (!valid() || track.duration_ms > 600000) return null;
       const queued = this.preloadedNext;
       const local = queued?.track.id === track.id && !queued.combined && queued.offlineUrl?.startsWith('blob:')
-        ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track);
+        ? queued.offlineUrl : await this.resolveOfflinePlaybackUrl(track,true);
       if (!valid()) return null;
       const decode = async (file: Blob | null) => {
         if (!file || file.size > 24 * 1024 * 1024 || !valid()) return null;
@@ -2393,7 +2410,7 @@ class AudioEngine {
       const pinned = isLocalTrackId(track.id) || !!getSourceOverride(track.id);
       if (pinned && !local) return null;
       // The analysis endpoint can supply a playable excerpt if the full stream is unavailable.
-      if (!local && this.preparingAudio && !pinned) {
+      if (!local && !pinned) {
         const buffered = cachedDJRecording(track.id);
         if (buffered) {
           const ready = await decode(buffered).catch(()=>null);
@@ -2427,11 +2444,12 @@ class AudioEngine {
       if (!decoded || !valid()) return null;
       return decoded;
     };
-    const [audioA,audioB]=await Promise.all([read(a),read(b)]);
-    if (!audioA || !audioB || !valid()) return undefined;
-    const first = audioA.getChannelData(0).slice(), second = audioB.getChannelData(0).slice();
+    const karaoke=this.isAuditioning && this.studioLevels?.karaoke;
+    const [audioA,audioB]=await Promise.all([read(a),karaoke?null:read(b)]);
+    if (!audioA || (!audioB && !karaoke) || !valid()) return undefined;
+    const first = audioA.getChannelData(0).slice(), second = audioB?.getChannelData(0).slice() ?? new Float32Array(0);
     const rightA = audioA.numberOfChannels > 1 ? audioA.getChannelData(1).slice() : undefined;
-    const rightB = audioB.numberOfChannels > 1 ? audioB.getChannelData(1).slice() : undefined;
+    const rightB = audioB && audioB.numberOfChannels > 1 ? audioB.getChannelData(1).slice() : undefined;
     const transfer = [first.buffer,second.buffer];
     if (rightA) transfer.push(rightA.buffer);
     if (rightB) transfer.push(rightB.buffer);
@@ -2442,6 +2460,7 @@ class AudioEngine {
     const output = await new Promise<RenderedMix | undefined>((resolve) => {
       const finish = (samples?: RenderedMix) => {
         clearTimeout(timeout);
+        clearInterval(guard);
         worker.terminate();
         if (this.mashupWorker === worker) {
           this.mashupWorker = undefined;
@@ -2449,24 +2468,26 @@ class AudioEngine {
         }
         resolve(samples);
       };
-      const timeout = window.setTimeout(() => finish(), 60000);
+      const timeout = window.setTimeout(() => {audioIssue('El dispositivo tardó demasiado en separar las pistas');finish();}, 300000);
+      const guard=window.setInterval(()=>{if(!valid()) finish();},1500);
       this.cancelMashup = () => finish();
       worker.onmessage = event => finish(event.data ?? undefined);
-      worker.onerror = () => finish();
-      worker.postMessage({ type: 'mashup', first, second, rightA, rightB, tempoA:getMixTrackInfo(a).tempo, tempoB:getMixTrackInfo(b).tempo, auto:this.preparingAudio, tags:[a.name,b.name].join(' ') }, transfer);
+      worker.onerror = () => {audioIssue('No se pudo iniciar el separador de pistas');finish();};
+      worker.postMessage({ type: 'mashup', levels: this.isAuditioning ? this.studioLevels : undefined, first, second, rightA, rightB, tempoA:getMixTrackInfo(a).tempo, tempoB:getMixTrackInfo(b).tempo, auto:this.preparingAudio, tags:[a.name,b.name].join(' ') }, transfer);
     });
     if (!output || !valid()) return undefined;
     return output;
   }
 
   private async composeAudition(a: Track, b: Track, run: number, progress: (p: number) => void, ended: () => void) {
-    if (AudioEngine.isSameTrack(a, b) || typeof Worker === 'undefined') return false;
+    if ((!this.studioLevels?.karaoke && AudioEngine.isSameTrack(a, b)) || typeof Worker === 'undefined') return false;
     this.initAudioContext();
     const context = this.audioContext;
     if (!context) return false;
     await context.resume();
     const output = await this.renderMashup(a, b, () => run === this.auditionId && this.canPreviewMashup());
     if (!output || run !== this.auditionId || !this.canPreviewMashup()) return false;
+    this.studioWav = output.blob;
     const buffer = await context.decodeAudioData(await output.blob.arrayBuffer());
     if (run !== this.auditionId || !this.canPreviewMashup()) return false;
     const source = context.createBufferSource();
@@ -2502,6 +2523,7 @@ class AudioEngine {
     mashup = false
   ): Promise<boolean> {
     if (mashup && !this.canPreviewMashup()) return false;
+    if(mashup) this.cancelMashup?.();
     this.stopTransitionAudition();
 
     // Remember where the main song was, so it can be put back after the preview
@@ -2752,7 +2774,7 @@ class AudioEngine {
 
   public stopTransitionAudition(): void {
     this.auditionId++;
-    this.cancelMashup?.();
+    if(this.isAuditioning) this.cancelMashup?.();
     if (this.mashupSource) {
       this.mashupSource.onended = null;
       try { this.mashupSource.stop(); } catch {}
@@ -2836,6 +2858,12 @@ class AudioEngine {
         if (!mashupsEnabled()) {
           this.cancelMashup?.();
           this.preparedMix=undefined;
+          const state=usePlayerStore.getState();
+          if(state.queue.some(t=>t.id.startsWith('local-dj-') && t.id!==state.currentTrack?.id)){
+            const queue=state.queue.flatMap(t=>t.id.startsWith('local-dj-') && t.id!==state.currentTrack?.id ?
+              (t as Track & {djSources?:Track[]}).djSources??[t] : [t]);
+            usePlayerStore.setState({queue,preselectedNextTrackId:null});
+          }
           this.mixAttempt='';
           this.updateRows(this.mixRows.filter(row=>row.active));
         }
@@ -5367,6 +5395,7 @@ class AudioEngine {
       return;
     }
 
+    audioIssue('Fuente descartada · '+verdict.reason);
     rememberPlayable(track,null);
     this.failedVideoIds.add(this.currentVideoId);
     const n = this.autoSwitches.get(track.id) || 0;
@@ -6262,6 +6291,7 @@ class AudioEngine {
         } catch {}
 
         this.isTransitioning = false;
+        audioIssue('No se pudo cargar el audio de las fuentes disponibles');
         playbackMetrics.failed(this.playSequenceId);
         this.consecutiveFailedTracks += 1;
         if (this.consecutiveFailedTracks < 3 && !this.isExplicitlyPaused) {

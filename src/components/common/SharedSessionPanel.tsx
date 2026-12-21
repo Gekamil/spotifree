@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { useSharedSessionStore, type SessionParticipant } from '../../services/sharedSessionService';
+import { sendRoomCommand, useSharedSessionStore, type SessionParticipant } from '../../services/sharedSessionService';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { showGlobalToast } from '../../utils/globalToast';
@@ -36,6 +36,7 @@ export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }
     isInSession,
     isHost,
     sessionId,
+    remoteOnly,
     sessionLink,
     hostName,
     participants,
@@ -316,7 +317,28 @@ export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }
         </div>
       </div>
 
-      {/* Guests: whose library they browse */}
+      {!isHost && <div className="space-y-3 rounded-xl bg-white/5 p-4">
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" className="accent-[#1ed760]" checked={remoteOnly} onChange={e=>{
+            const enabled=e.target.checked;
+            useSharedSessionStore.setState({remoteOnly:enabled});
+            const player=usePlayerStore.getState();
+            if(enabled && player.isPlaying) player.togglePlay();
+          }}/> Solo mando · Sonido en {hostName}
+        </label>
+        {remoteOnly && <>
+          <p className="text-xs text-white/70">Toca una canción de Spotify para enviarla a la cola del anfitrión.</p>
+          <div className="flex justify-between text-sm text-[#1ed760]">
+            {(['previous','toggle','next'] as const).map((cmd,i)=>
+              <button type="button" className="py-2" key={cmd} onClick={()=>{
+                if(!sendRoomCommand(cmd)) showGlobalToast('Esperando conexión con el anfitrión');
+              }}>{['Anterior','Play / pausa','Siguiente'][i]}</button>)}
+          </div>
+          {currentTrack && <button className="text-sm text-left" onClick={()=>showGlobalToast(
+            sendRoomCommand('queue',currentTrack)?'Petición enviada':'Necesitas una canción de Spotify y conexión con el anfitrión'
+          )}>Enviar a la cola · {currentTrack.name}</button>}
+        </>}
+      </div>}
       {!isHost && (
         <div>
           <p className="text-[16px] font-bold">Qué ves en tu biblioteca</p>

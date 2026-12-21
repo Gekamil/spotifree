@@ -1,3 +1,4 @@
+import { motionCoversAllowed } from '../../services/motionCover';
 import {MashupArtwork,mixSources} from '../common/MashupArtwork';
 import React, { useState, useEffect, useRef } from 'react';
 import { MotionCover } from '../common/MotionCover';
@@ -601,7 +602,11 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
           : `linear-gradient(180deg, ${extractedModalColor} 0%, rgba(18, 18, 18, 1) 500px, #121212 100%)`,
       }}
     >
-      {/* Canvas Full-Screen Looping Video in Background with smooth crossfade */}
+      {!showCanvas && !canvasUrl && displayCover && isPlaying && motionCoversAllowed() &&
+        localStorage.getItem('spotifree_hide_canvas')!=='true' &&
+        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden motion-reduce:hidden">
+          <img alt="" src={displayCover} className="w-full h-full object-cover opacity-[.14] blur-3xl scale-125 animate-pulse" style={{animationDuration:'12s'}}/>
+        </div>}
       <div className={`absolute inset-0 pointer-events-none z-0 overflow-hidden transition-opacity duration-700 ease-in-out ${
         showCanvas ? 'opacity-100' : 'opacity-0'
       }`}>
