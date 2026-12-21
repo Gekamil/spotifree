@@ -1,3 +1,4 @@
+import { HostLibrary, useViewingHost } from '../common/HostLibrary';
 import React, { useEffect, useState } from 'react';
 import type { Playlist } from '../../types/spotify';
 import { openImportPlaylistDialog } from '../common/ImportPlaylistDialog';
@@ -173,6 +174,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
         return 'Recientes';
     }
   };
+
+  const viewingHost=useViewingHost();
+  if(viewingHost) return <aside className="h-full w-[clamp(240px,24vw,340px)] shrink-0 overflow-y-auto rounded-lg bg-[#121212]"><HostLibrary/></aside>;
 
   // Spotify: "Contraer Tu biblioteca" leaves only the covers; "Ampliar" makes it wide with a grid
   if (libSize === 'collapsed') {

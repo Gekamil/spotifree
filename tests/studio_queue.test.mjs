@@ -23,7 +23,7 @@ test('a late mix only replaces two unplayed songs while there is time to preload
 });
 test('remote controls require a joined guest and queue only validated catalog tracks',()=>{
  const src=readFileSync('src/services/sharedSessionService.ts','utf8');
- const code=src.slice(src.indexOf('const roomMembers='),src.indexOf('function handleIncomingP2PAsHost'));
+ const code=src.slice(src.indexOf('const roomMembers='),src.indexOf('let libraryRequest='));
  const events=[];
  const {roomMembers,receiveRoomCommand}=new Function('usePlayerStore',stripTypeScriptTypes(code)+';return {roomMembers,receiveRoomCommand}')({getState:()=>({togglePlay:()=>events.push('play'),addToQueue:t=>events.push(t)})});
  const conn={};

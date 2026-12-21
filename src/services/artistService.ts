@@ -91,6 +91,7 @@ function mergeTrackMetadata(primary: Track, secondary: Track): Track {
  * 5. Backend Playlist Scraper fast-path (/api/playlist)
  * 6. Local User Library & Playlists
  */
+const artistRefresh = new WeakMap<object,number>();
 export async function fetchArtistTopTracks(artistId: string, artistNameHint?: string): Promise<Track[]> {
   const cleanName = resolveArtistName(artistId, artistNameHint);
   const lowerName = cleanName.toLowerCase();
@@ -99,7 +100,7 @@ export async function fetchArtistTopTracks(artistId: string, artistNameHint?: st
   const cached = useSpotifyDataStore.getState().playlistDetailsCache[artistId];
   if (cached && Array.isArray(cached.tracks?.items) && cached.tracks.items.length > 0) {
     const items = (cached.tracks.items as any[]).map((x) => (x.track ? x.track : x)).filter(Boolean);
-    if (items.length > 0) return items;
+    if (items.length && Date.now()-(artistRefresh.get(cached)??0)<180000) return items;
   }
 
   const rawCandidates: Track[] = [];
@@ -301,7 +302,7 @@ export async function fetchArtistTopTracks(artistId: string, artistNameHint?: st
     const syntheticPlaylist: Playlist = {
       id: artistId,
       name: cleanName,
-      description: 'Artista oficial • Verificado en Spotify',
+      description: 'Artista',
       type: 'artist',
       images: [{ url: artistCover }],
       owner: { display_name: 'Spotify', id: 'spotify' },
@@ -309,7 +310,10 @@ export async function fetchArtistTopTracks(artistId: string, artistNameHint?: st
     } as any;
 
     useSpotifyDataStore.getState().cachePlaylistDetails(syntheticPlaylist);
+    const saved=useSpotifyDataStore.getState().playlistDetailsCache[artistId];
+    if(saved) artistRefresh.set(saved,Date.now());
   }
 
+  if(!finalTracks.length && cached?.tracks?.items?.length) return cached.tracks.items;
   return finalTracks;
 }

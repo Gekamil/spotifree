@@ -369,10 +369,18 @@ async function requestYtmSearch(q, params) {
       const sub = r?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.map((x) => x.text).join('') || '';
       const durText = r?.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text || sub;
       const dm = durText.match(/\b(\d+:\d{2})\b/);
-      out.push({ videoId, type: typeOf(we), title, artist: sub, durationSec: dm ? parseDurationSec(dm[1]) : 0, top: false });
+      const runs = r?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+      const credits = runs.filter(run=>run.navigationEndpoint?.browseEndpoint?.browseId?.startsWith('UC'))
+        .map(run=>({id:'yt-artist-'+run.navigationEndpoint.browseEndpoint.browseId,name:run.text}));
+      const image = r?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.at(-1)?.url;
+      out.push({ videoId, credits, image, type: typeOf(we), title, artist: sub, durationSec: dm ? parseDurationSec(dm[1]) : 0, top: false });
     }
   }
   return out.filter((c) => /^[a-zA-Z0-9_-]{11}$/.test(c.videoId));
+}
+
+export function searchMusicSongs(query) {
+  return ytmSearch(query, YTM_SONGS_PARAMS);
 }
 
 function alternateTitle(title, artist) {

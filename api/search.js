@@ -1,3 +1,5 @@
+import { searchMusicSongs } from './audio.js';
+import { mergeSongs } from './_lib/catalogSongs.js';
 import { toHDImage, searchSpotifyPublicPlaylists, rankPlaylists } from './_lib/extract-session.js';
 import {
   searchSoundCloudCatalog,
@@ -106,6 +108,11 @@ export default async function handler(req, res) {
 
     // Track search uses withoutPlaylist to avoid searching songs called "playlist"
     const trackSearchQuery = withoutPlaylist;
+    // The full pass checks literal names as well as relevance. Do not slow down typeahead.
+    const extraSongs = !isFast && offset===0 && trackSearchQuery.length>=2
+      ? Promise.all([searchMusicSongs(trackSearchQuery).catch(()=>[]),
+          words.length>1 ? searchMusicSongs('"'+trackSearchQuery.replaceAll('"','')+'"').catch(()=>[]) : []])
+      : Promise.resolve([]);
     const isAlreadyRemixQuery = /\b(remix|rmx)\b/i.test(trackSearchQuery);
     const remixSearchQuery = isAlreadyRemixQuery ? trackSearchQuery : `${trackSearchQuery} remix`;
 
@@ -705,7 +712,8 @@ export default async function handler(req, res) {
       }
     }
 
-    const totalTracks = typeof deezerTracksRes.total === 'number' ? deezerTracksRes.total : (combinedTracks.length + offset);
+    mergeSongs(trackSearchQuery,combinedTracks,artists,(await extraSongs).flat());
+    const totalTracks = typeof deezerTracksRes.total === 'number' ? Math.max(deezerTracksRes.total,combinedTracks.length+offset) : (combinedTracks.length + offset);
     const hasMoreTracks = typeof deezerTracksRes.total === 'number'
       ? (offset + combinedTracks.length < deezerTracksRes.total)
       : combinedTracks.length >= limit;

@@ -1,3 +1,4 @@
+import { HostLibrary, useViewingHost } from '../common/HostLibrary';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSpotifyDataStore, buildDynamicShelves, SPOTIFY_DJ_COVER_IMAGE, getDeletedPlaylistIds } from '../../store/useSpotifyDataStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
@@ -85,6 +86,7 @@ function restoredDJView() {
 
 export const MobileLayout: React.FC = () => {
   const [restored] = useState(restoredDJView);
+  const viewingHost=useViewingHost();
   const [mobileTab, setMobileTab] = useState<'home' | 'search' | 'library' | 'playlist' | 'profile' | 'settings' | 'dj' | 'local' | 'recents' | 'stats'>(restored ? 'playlist' : 'home');
   const [scrollOffset, setScrollOffset] = useState(0);
   const [localCount, setLocalCount] = useState(0);
@@ -1196,6 +1198,7 @@ export const MobileLayout: React.FC = () => {
           className={mobileTab === 'library' ? 'px-4 pb-28 space-y-2.5 spf-tab-fade' : 'hidden'}
           style={{ paddingTop: 'calc(10px + var(--sat))' }}
         >
+          {viewingHost ? (mobileTab==='library' && <HostLibrary/>) : <>
             {/* Header */}
             <div className="flex items-center justify-between pt-1 gap-2 flex-nowrap">
               <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -1801,6 +1804,7 @@ export const MobileLayout: React.FC = () => {
                 </div>
               );
             })()}
+          </>}
         </div>
 
         {/* TAB 4: PLAYLIST VIEW */}

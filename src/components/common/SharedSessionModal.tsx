@@ -91,7 +91,10 @@ export const SharedSessionModal: React.FC = () => {
           <CloseNativeIcon size={16} />
         </button>
         <div ref={scrollRef} className="overflow-y-auto px-5 pt-5 pb-[calc(env(safe-area-inset-bottom,0px)+24px)]">
-          <SharedSessionPanel surface={SURFACE} compact />
+          <SharedSessionPanel surface={SURFACE} compact onLibrary={()=>{
+            setModalOpen(false);
+            (window as any).__setMobileTab?.('library');
+          }}/>
         </div>
       </div>
     </div>,

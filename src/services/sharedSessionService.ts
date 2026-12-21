@@ -1,3 +1,4 @@
+import { libraryPage,roomTrack,type RoomPage } from './roomLibrary';
 /**
  * Spotifree Shared Session (Sesión Compartida / Jam Room)
  * Real-time synchronized co-listening, collaborative playlist & music queue,
@@ -68,6 +69,8 @@ export interface SharedSessionStore {
   hostName: string;
   myParticipantId: string;
   participants: SessionParticipant[];
+  sharingLibrary:boolean;
+  hostPage:RoomPage|null;
   libraryViewMode: 'host' | 'my';
   setLibraryViewMode: (mode: 'host' | 'my') => void;
   isModalOpen: boolean;
@@ -270,6 +273,54 @@ function receiveRoomCommand(data:any,conn:object) {
   }
 }
 
+let libraryRequest=0;
+export function requestLibrary(list='',offset=0) {
+  const room=useSharedSessionStore.getState();
+  if(!room.isInSession || room.isHost || room.libraryViewMode!=='host' || !hostConnection?.open) return false;
+  hostConnection.send({type:'read-library',list,offset,request:++libraryRequest});
+  return true;
+}
+
+export function shareRoomLibrary(enabled:boolean) {
+  const room=useSharedSessionStore.getState();
+  if(!room.isHost || !room.isInSession) return;
+  useSharedSessionStore.setState({sharingLibrary:enabled});
+  for(const conn of guestConnections){
+    if(conn.open && roomMembers.has(conn)) conn.send({type:'library-reset'});
+  }
+}
+
+function answerLibrary(data:any,conn:any) {
+  const room=useSharedSessionStore.getState();
+  if(!room.isHost || !room.isInSession || !roomMembers.has(conn) || !guestConnections.includes(conn)) return;
+  const player=usePlayerStore.getState();
+  const index=player.queue.findIndex(t=>t.id===player.currentTrack?.id);
+  const catalog=useSpotifyDataStore.getState();
+  const playlists=catalog.playlists.map(p=>{
+    const details=catalog.playlistDetailsCache?.[p.id];
+    return !p.tracks?.items?.length && details?.tracks?.items?.length ? {...p,tracks:details.tracks} : p;
+  });
+  const queue=player.currentTrack && index<0 ? [player.currentTrack,...player.queue] : player.queue.slice(Math.max(index,0));
+  const page=libraryPage(playlists,queue,
+    room.sharingLibrary,typeof data.list==='string'?data.list.slice(0,160):'',data.offset);
+  conn.send({type:'library-page',page,request:data.request});
+}
+
+function receiveLibrary(data:any) {
+  const room=useSharedSessionStore.getState();
+  if(!room.isInSession || room.isHost || room.libraryViewMode!=='host') return;
+  if(data.type==='library-reset'){
+    useSharedSessionStore.setState({hostPage:null});
+    requestLibrary();
+    return;
+  }
+  const p=data.page;
+  if(data.request!==libraryRequest || !Array.isArray(p?.lists) || !Array.isArray(p.songs) || typeof p.list!=='string') return;
+  const lists=p.lists.slice(0,20).filter((entry:any)=>typeof entry?.id==='string' && typeof entry.name==='string');
+  useSharedSessionStore.setState({hostPage:{list:p.list,lists,songs:p.songs.slice(0,20).flatMap(roomTrack),
+    offset:Number(p.offset)||0,total:Number(p.total)||0,more:!!p.more,shared:!!p.shared}});
+}
+
 function handleIncomingP2PAsHost(data: any, senderConn: any) {
   if (!data || !data.type) return;
 
@@ -278,6 +329,7 @@ function handleIncomingP2PAsHost(data: any, senderConn: any) {
 
   const store = useSharedSessionStore.getState();
 
+  if(data.type==='read-library') return answerLibrary(data,senderConn);
   if(data.type==='room-control' && store.isHost && store.isInSession) return receiveRoomCommand(data,senderConn);
   // 1. Guest joins session
   if (data.type === 'join' && data.participant) {
@@ -390,7 +442,7 @@ async function initP2PGuest(sessionId: string, guestParticipant: SessionParticip
     let retryTimer: any = null;
 
     const tryConnect = () => {
-      if (isConnected || !peerInstance || peerInstance.destroyed) return;
+      if (isConnected || peerInstance!==peer || peer.destroyed) return;
       attempts++;
       console.log(`[SharedSession P2P] Guest connecting to host (${attempts}/6):`, hostPeerId);
 
@@ -421,12 +473,17 @@ async function initP2PGuest(sessionId: string, guestParticipant: SessionParticip
         });
 
         conn.on('data', (data: any) => {
-          handleIncomingP2PAsGuest(data);
+          if(conn===hostConnection) handleIncomingP2PAsGuest(data);
         });
 
         conn.on('close', () => {
           console.log('[SharedSession P2P] Host closed connection');
           isConnected = false;
+          if(conn===hostConnection && peerInstance===peer){
+            useSharedSessionStore.setState({hostPage:null});
+            if(retryTimer) clearTimeout(retryTimer);
+            if(attempts<6) retryTimer=setTimeout(tryConnect,2000);
+          }
         });
 
         conn.on('error', (e: any) => {
@@ -466,8 +523,10 @@ function handleIncomingP2PAsGuest(data: any) {
   // Keep-alive ping
   if (data.type === 'ping') return;
 
+  if(data.type==='library-page'||data.type==='library-reset') return receiveLibrary(data);
   // 1. Initial full state sync
   if (data.type === 'sync') {
+    requestLibrary();
     useSharedSessionStore.setState({
       hostName: data.hostName || 'Anfitrión',
       participants: data.participants || [],
@@ -582,15 +641,18 @@ function applySynchronizedPlayback(pb: any) {
 }
 
 export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
-  isInSession: false, remoteOnly:false,
+  isInSession: false, remoteOnly:false, sharingLibrary:false, hostPage:null,
   isHost: false,
   sessionId: null,
   sessionLink: null,
   hostName: '',
   myParticipantId: typeof window !== 'undefined' ? (window.localStorage.getItem('spotifree_session_pid') || `p_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`) : 'p_default',
   participants: [],
-  libraryViewMode: 'host',
-  setLibraryViewMode: (mode: 'host' | 'my') => set({ libraryViewMode: mode }),
+  libraryViewMode: 'my',
+  setLibraryViewMode: (mode: 'host' | 'my') => {
+    set({libraryViewMode:mode,hostPage:null});
+    if(mode==='host') requestLibrary();
+  },
   isModalOpen: false,
 
   setModalOpen: (open: boolean) => set({ isModalOpen: open }),
@@ -671,7 +733,7 @@ export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
 
     // Activate state immediately
     set({
-      isInSession: true,
+      isInSession: true, libraryViewMode:'my', remoteOnly:false, sharingLibrary:false, hostPage:null,
       isHost: true,
       sessionId,
       sessionLink,
@@ -760,7 +822,7 @@ export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
         const updatedList = [...currentParticipants.filter((p) => p.id !== myParticipantId), guestParticipant];
 
         set({
-          isInSession: true,
+          isInSession: true, libraryViewMode:'my', remoteOnly:false, sharingLibrary:false, hostPage:null,
           isHost: false,
           sessionId: cleanId,
           sessionLink,
@@ -824,7 +886,7 @@ export const useSharedSessionStore = create<SharedSessionStore>((set, get) => ({
     }
 
     set({
-      isInSession: false, remoteOnly:false,
+      isInSession: false, remoteOnly:false, sharingLibrary:false, hostPage:null,
       isHost: false,
       sessionId: null,
       sessionLink: null,

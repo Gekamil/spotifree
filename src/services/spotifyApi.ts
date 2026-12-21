@@ -613,7 +613,10 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
           }
         }
       }
-      if (data.artists?.items?.length && artists.length === 0) artists = data.artists.items;
+      if (data.artists?.items?.length) {
+        const ids = new Set(data.artists.items.map((a: {id:string})=>a.id));
+        artists = [...data.artists.items,...artists.filter(a=>!ids.has(a.id))];
+      }
       if (data.albums?.items?.length && albums.length === 0) albums = data.albums.items;
       if (data.playlists?.items?.length) {
         for (const pl of data.playlists.items) {
@@ -704,16 +707,21 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
   // 3. Try Spotify Official Web API if valid token exists
   try {
     const validToken = await getValidAccessToken();
-    if (validToken) {
+    if (validToken && validToken !== 'session-bridge-active') {
       const res = await fetch(
-        `https://api.spotify.com/v1/search?q=${encodeURIComponent(normalizedQ || cleanQ)}&type=track,artist,album,playlist&limit=12`,
+        `https://api.spotify.com/v1/search?q=${encodeURIComponent(normalizedQ || cleanQ)}&type=track,artist,album,playlist&limit=10&offset=${offset}`,
         { headers: { Authorization: `Bearer ${validToken}` } }
       );
       if (res.ok) {
         const data = await res.json();
         if (data.tracks?.items?.length) {
           for (const item of data.tracks.items) {
-            if (!tracks.some((t) => t.id === item.id)) tracks.push(item);
+            if(!item?.id || !item.name) continue;
+            const index=tracks.findIndex(t=>t.id===item.id ||
+              (t.id.startsWith('yt-') && t.name.toLowerCase()===item.name.toLowerCase() &&
+               t.artists?.[0]?.name?.toLowerCase()===item.artists?.[0]?.name?.toLowerCase()));
+            if(index<0) tracks.push(item);
+            else tracks[index]=item;
           }
         }
         if (data.artists?.items?.length) {

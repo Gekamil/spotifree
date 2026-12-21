@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { sendRoomCommand, useSharedSessionStore, type SessionParticipant } from '../../services/sharedSessionService';
+import { shareRoomLibrary, sendRoomCommand, useSharedSessionStore, type SessionParticipant } from '../../services/sharedSessionService';
 import { useSpotifyDataStore } from '../../store/useSpotifyDataStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { showGlobalToast } from '../../utils/globalToast';
@@ -31,7 +31,7 @@ const Avatar: React.FC<{ name: string; color: string; size?: number; ring?: stri
  * SharedSessionModal) and on the computer (right panel, DesktopRightSidebar).
  * `surface` is the background colour behind it (used for the avatar rings).
  */
-export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }> = ({ surface, compact }) => {
+export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean; onLibrary?:()=>void }> = ({ surface, compact, onLibrary }) => {
   const {
     isInSession,
     isHost,
@@ -41,6 +41,7 @@ export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }
     hostName,
     participants,
     myParticipantId,
+    sharingLibrary,
     libraryViewMode,
     setLibraryViewMode,
     updateMyName,
@@ -216,6 +217,12 @@ export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }
         </p>
       </div>
 
+      {isHost && <label className="flex items-start gap-3 rounded-xl bg-white/5 p-4 text-sm">
+        <input type="checkbox" className="mt-1 accent-[#1ed760]" checked={sharingLibrary} onChange={e=>shareRoomLibrary(e.target.checked)}/>
+        <span>Compartir mis listas
+          <span className="block mt-1 text-xs text-white/65">Permite a los invitados explorar tus listas durante esta sesión. No se comparten archivos locales.</span>
+        </span>
+      </label>}
       {/* What is playing for everyone */}
       {currentTrack && (
         <div className="flex items-center gap-3 rounded-md bg-white/[0.07] p-2 pr-3">
@@ -351,7 +358,10 @@ export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }
             ).map(([mode, label]) => (
               <button
                 key={mode}
-                onClick={() => setLibraryViewMode(mode)}
+                onClick={() => {
+                  setLibraryViewMode(mode);
+                  onLibrary?.();
+                }}
                 className={`h-8 px-3.5 rounded-full text-[13px] font-bold transition-colors ${
                   libraryViewMode === mode ? 'bg-[#1ed760] text-black' : 'bg-white/[0.07] text-white hover:bg-white/[0.12]'
                 }`}
@@ -362,7 +372,7 @@ export const SharedSessionPanel: React.FC<{ surface: string; compact?: boolean }
           </div>
           <p className="mt-2 text-[13px] text-[#b3b3b3] leading-snug">
             {libraryViewMode === 'host'
-              ? 'Ves las playlists y la cola del anfitrión.'
+              ? 'Ves la cola y las listas que comparta el anfitrión.'
               : 'Ves tus playlists. Lo que pongas sonará para todos.'}
           </p>
         </div>
