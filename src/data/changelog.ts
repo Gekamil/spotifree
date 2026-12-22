@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.2.1';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.2.1',
+    date: '22 de diciembre, 2026',
+    title: 'Spotifree 2.2.1 · Fuentes de audio y búsqueda',
+    isLatest: true,
+    highlights: [
+      'El audio sigue sonando cuando los datos de la fuente no coinciden. En Android Auto, pulsa Fuentes de audio y abre la cola para elegir otra versión.',
+      'La búsqueda muestra su progreso mientras llegan los resultados de artistas y canciones.',
+      'Las listas por época, ambiente y género usan su propio repertorio.',
+    ],
+  },
   {
     version: '2.2.0',
     date: '21 de diciembre, 2026',
     title: 'Spotifree 2.2.0 · Estudio de mashups',
-    isLatest: true,
     highlights: [
       'Elige dos canciones de la lista para mezclar la voz de una con la base de otra. Ajusta la batería, el bajo y el acompañamiento o crea un fragmento de karaoke.',
       'Los fragmentos se procesan en tu dispositivo. Puedes guardarlos en WAV o compartirlos si el sistema lo permite.',

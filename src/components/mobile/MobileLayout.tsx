@@ -1,3 +1,4 @@
+import { useHomePlaylists } from '../../services/useHomePlaylists';
 import { HostLibrary, useViewingHost } from '../common/HostLibrary';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSpotifyDataStore, buildDynamicShelves, SPOTIFY_DJ_COVER_IMAGE, getDeletedPlaylistIds } from '../../store/useSpotifyDataStore';
@@ -467,6 +468,7 @@ export const MobileLayout: React.FC = () => {
   };
 
   const { isAuthenticated, isGuest, user, playlists, dynamicShelves, quickAccessCards, featuredMessage, isLoading } = useSpotifyDataStore();
+  const availableShelves = useHomePlaylists(useMemo(()=>dynamicShelves?.length ? dynamicShelves : buildDynamicShelves(user, playlists, featuredMessage),[dynamicShelves,user,playlists,featuredMessage]));
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
   const autoCoverVersion = useAutoCovers((s) => s.version); // playlist collages ready → repaint
@@ -554,7 +556,7 @@ export const MobileLayout: React.FC = () => {
 
     // 1. Base dynamic shelves (New Releases, Spotifree Mixes, Hecho para ti) come FIRST (matching Screenshot 1)
     const base = withSpotifreeShelves(
-      dynamicShelves && dynamicShelves.length > 0 ? dynamicShelves : buildDynamicShelves(user, playlists, featuredMessage),
+      availableShelves,
       sfMixes,
       user?.display_name,
       sfArtists
@@ -606,7 +608,7 @@ export const MobileLayout: React.FC = () => {
 
     // No playlist twice on Home
     return normalizeHomeShelvesTitles(withoutShortcuts(dedupeHomeShelves(list as any) as typeof list));
-  }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, sfMixes, sfArtists, shortcuts, autoCoverVersion, isAuthenticated]);
+  }, [playlists, dynamicShelves, user, featuredMessage, homeFilter, availableShelves, sfMixes, sfArtists, shortcuts, autoCoverVersion, isAuthenticated]);
 
   const { visibleMobileShelves, mobileSpotlightItems } = useMemo(() => {
     const { picks, updatedShelves } = selectDynamicSpotlightPicks(shelves, {

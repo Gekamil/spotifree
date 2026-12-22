@@ -1,3 +1,4 @@
+import { useHomePlaylists } from '../../services/useHomePlaylists';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { PlayNativeIcon, PauseNativeIcon } from '../icons/SpotifyNativeIcons';
 import { usePlayerStore } from '../../store/usePlayerStore';
@@ -163,6 +164,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
     featuredMessage,
     isLoading,
   } = useSpotifyDataStore();
+  const availableShelves = useHomePlaylists(useMemo(()=>dynamicShelves?.length ? dynamicShelves : buildDynamicShelves(user, playlists, featuredMessage),[dynamicShelves,user,playlists,featuredMessage]));
   const sfMixes = useSpotifreeMixes((s) => s.mixes);
   const sfArtists = useSpotifreeMixes((s) => s.suggestedArtists);
   const totalTracksPlayed = useStatsStore((s) => s.totalTracksPlayed);
@@ -299,7 +301,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
     }
     const deletedIds = getDeletedPlaylistIds();
     const base = withSpotifreeShelves(
-      dynamicShelves && dynamicShelves.length > 0 ? dynamicShelves : buildDynamicShelves(user, playlists, featuredMessage),
+      availableShelves,
       sfMixes,
       user?.display_name,
       sfArtists
@@ -315,7 +317,7 @@ export const DesktopHomeView: React.FC<DesktopHomeViewProps> = ({ onSelectPlayli
           cards: shelf.cards.filter((c) => !deletedIds.has(c.id) && !isDJCard(c) && !shortcutIds.has(c.id)),
         }))
     );
-  }, [activeTab, dynamicShelves, user, playlists, featuredMessage, sfMixes, sfArtists, shortcutIds]);
+  }, [activeTab, dynamicShelves, user, playlists, featuredMessage, availableShelves, sfMixes, sfArtists, shortcutIds]);
 
   const handleQuickPlay = async (
     e: React.MouseEvent | undefined,

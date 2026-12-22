@@ -85,6 +85,13 @@ public class SpotifreeMediaPlugin extends Plugin {
 
     /** A command that arrived from the car while the app was closed */
     @PluginMethod
+    public void setSources(PluginCall call) {
+        SpotifreeMediaService service = SpotifreeMediaService.current;
+        if (service != null) service.acceptSources(call.getString("trackId", ""), call.getString("requestId", ""), arr(call,"sources"));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void takePendingCommand(PluginCall call) {
         JSObject ret = new JSObject();
         JSObject next = pendingQueue.poll();

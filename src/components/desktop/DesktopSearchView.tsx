@@ -285,7 +285,6 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
           onQuickResults: (partial) => {
             if (!active || controller.signal.aborted) return;
             applySearchData(partial);
-            setIsSearching(false);
           },
         });
         if (active && !controller.signal.aborted && data) {
@@ -704,6 +703,11 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
             ))}
           </div>
 
+          {isSearching && <div role="status" className="flex items-center gap-2 py-4 text-sm text-neutral-300"><span className="size-4 rounded-full border-2 border-white/20 border-t-green-400 animate-spin"/>Buscando...</div>}
+          {!isSearching && ((searchFilter === 'artistas' && !searchResults.artists.length) ||
+            (searchFilter === 'playlists' && !searchResults.playlists.length) ||
+            (searchFilter === 'canciones' && !searchResults.tracks.length)) &&
+            Object.values(searchResults).some(items=>items.length) && <p role="status" className="py-6 text-neutral-300">Sin resultados en esta categoría.</p>}
           {searchResults.tracks.length > 0 || searchResults.soundcloudTracks.length > 0 || searchResults.artists.length > 0 || searchResults.albums.length > 0 || searchResults.playlists.length > 0 ? (
             <div className="space-y-10">
               {/* TAB: TODO */}
@@ -1258,9 +1262,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                 </div>
               )}
             </div>
-          ) : isSearching ? (
-            <p className="text-[#b3b3b3] text-sm">Buscando en Spotify en tiempo real...</p>
-          ) : hasSearched ? (
+          ) : isSearching ? null : hasSearched ? (
             <div className="py-12 text-center text-[#b3b3b3] space-y-2">
               <h3 className="text-xl font-bold text-white font-['SpotifyMixUITitle']">
                 No se han encontrado resultados para «{searchQuery}»

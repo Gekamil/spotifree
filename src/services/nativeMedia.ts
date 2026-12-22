@@ -36,7 +36,7 @@ import { BROWSE_CATEGORIES, type BrowseCategory } from '../data/browseCategories
 interface MediaCommand {
   action:
     | 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seek'
-    | 'playFromMediaId' | 'playFromSearch' | 'playQueueIndex'
+    | 'loadSources' | 'selectSource' | 'playFromMediaId' | 'playFromSearch' | 'playQueueIndex'
     | 'toggleLike' | 'dislike' | 'toggleDislike' | 'toggleShuffle' | 'cycleRepeat'
     | 'loadPlaylist' | 'loadCategory' | 'search' | 'addToQueue' | 'likeItem'
     | 'openUrl' | 'audioInterruption';
@@ -55,6 +55,7 @@ interface CarItem { id: string; name: string; subtitle?: string; image?: string;
 interface CarTrack { id: string; title: string; artist: string; image?: string; explicit?: boolean; downloaded?: boolean }
 
 interface SpotifreeMediaPlugin {
+  setSources(o:{trackId:string; requestId:string; sources:CarTrack[]}):Promise<void>;
   setLibrary(o: {
     playlists: CarItem[];
     home: { title: string; items: CarItem[] }[];
@@ -946,6 +947,22 @@ async function runCommand(c: MediaCommand) {
       break;
     case 'cycleRepeat':
       player.toggleRepeat();
+      break;
+    case 'loadSources': {
+      const t=player.currentTrack;
+      if (!t || t.id!==c.id || !c.requestId) break;
+      const rows: import('./audioEngine').SourceCandidate[] = await engine()?.fetchSourceCandidates(t).catch(()=>[]) || [];
+      if (usePlayerStore.getState().currentTrack?.id!==t.id) break;
+      const active=engine()?.getActiveVideoInfo()?.videoId;
+      await SpotifreeMedia.setSources({trackId:t.id, requestId:c.requestId,
+        sources: rows.map(r=>({id:r.videoId,title:(r.videoId===active?'▶ ':'')+r.title,
+          artist:[r.artist, Math.floor(r.durationSec/60)+':'+String(Math.floor(r.durationSec%60)).padStart(2,'0')].join(' - ')}))
+      }).catch(()=>{});
+      break;
+    }
+    case 'selectSource':
+      if (c.id && player.currentTrack?.id===c.id && c.mediaId && /^[\w-]{11}$/.test(c.mediaId))
+        await engine()?.switchSource(c.mediaId,{manual:true});
       break;
     case 'playQueueIndex': {
       const upcoming = player.getUpcomingTracks?.(30) || [];

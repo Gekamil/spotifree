@@ -522,6 +522,7 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
 
   let gotBackendResults = false;
   let fullSettled = false;
+  let quickData: any = null;
 
   // 2. Query Backend Search API (/api/spotify/search) — progressive fast pass + full pass in parallel
   const fullSignal = createSearchSignal(isFastOnly ? 3200 : 7500, options?.signal);
@@ -537,13 +538,14 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
     });
 
   if (options?.onQuickResults && offset === 0) {
-    const quickSignal = createSearchSignal(3000, options?.signal);
-    void fetch(`/api/spotify/search?q=${encodeURIComponent(cleanQ)}&fast=1`, {
+    const quickSignal = createSearchSignal(5000, options?.signal);
+    void fetch(`/api/spotify/search?q=${encodeURIComponent(cleanQ)}&fast=1&catalog=1`, {
       signal: quickSignal.signal,
     })
       .then(async (res) => (res.ok ? await res.json() : null))
       .then((qData) => {
         if (!qData || fullSettled || options?.signal?.aborted) return;
+        quickData = qData;
         const quickTracks: Track[] = [...tracks];
         for (const item of qData.tracks?.items || []) {
           if (
@@ -579,7 +581,7 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
 
   let backendData: any = null;
   try {
-    const data = await fullPromise;
+    const data = (await fullPromise) ?? quickData;
     backendData = data;
     if (options?.signal?.aborted) return null;
     if (data) {
@@ -603,6 +605,7 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
       } else if (data.artists?.items?.length || data.albums?.items?.length || data.soundcloudTracks?.items?.length) {
         gotBackendResults = true;
       }
+      if (offset === 0 && data.tracks?.items?.length) options?.onQuickResults?.({...data, tracks:{...data.tracks,items:rankSearchTracks(cleanQ,[...tracks])}});
       const wantsVariantInMain =
         /\b(remix|slowed|sped\s*up|nightcore|leak|unreleased|inedita|inédita|demo|mashup|bootleg|soundcloud)\b/i.test(cleanQ) ||
         tracks.length < 5;
@@ -710,7 +713,7 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
     if (validToken && validToken !== 'session-bridge-active') {
       const res = await fetch(
         `https://api.spotify.com/v1/search?q=${encodeURIComponent(normalizedQ || cleanQ)}&type=track,artist,album,playlist&limit=10&offset=${offset}`,
-        { headers: { Authorization: `Bearer ${validToken}` } }
+        { signal: AbortSignal.timeout(3500), headers: { Authorization: `Bearer ${validToken}` } }
       );
       if (res.ok) {
         const data = await res.json();
@@ -753,10 +756,11 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
   if (!gotBackendResults || tracks.length === 0 || artists.length === 0 || albums.length === 0) {
   try {
     const queryForStore = normalizedQ || cleanQ;
+    const supplemental = {signal: AbortSignal.timeout(3000)};
     const [songsRes, albumsRes, artistsRes] = await Promise.all([
-      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(queryForStore)}&media=music&entity=song&limit=15`),
-      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(queryForStore)}&media=music&entity=album&limit=8`),
-      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(queryForStore)}&media=music&entity=musicArtist&limit=6`),
+      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(queryForStore)}&media=music&entity=song&limit=15`, supplemental),
+      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(queryForStore)}&media=music&entity=album&limit=8`, supplemental),
+      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(queryForStore)}&media=music&entity=musicArtist&limit=6`, supplemental),
     ]);
 
     const songData = songsRes.ok ? await songsRes.json() : { results: [] };
@@ -1014,7 +1018,7 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
     hasMore: hasMoreTracks,
   };
 
-  if (!options?.signal?.aborted && (tracks.length > 0 || artists.length > 0 || albums.length > 0 || playlists.length > 0)) {
+  if (backendData && backendData !== quickData && !options?.signal?.aborted && (tracks.length > 0 || artists.length > 0 || albums.length > 0 || playlists.length > 0)) {
     if (CLIENT_SEARCH_CACHE.size >= 60) {
       const oldestKey = CLIENT_SEARCH_CACHE.keys().next().value;
       if (oldestKey) CLIENT_SEARCH_CACHE.delete(oldestKey);

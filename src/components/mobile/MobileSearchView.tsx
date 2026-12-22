@@ -201,7 +201,6 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
           onQuickResults: (partial) => {
             if (!active || controller.signal.aborted) return;
             applySearchData(partial);
-            setIsSearching(false);
           },
         });
         if (active && !controller.signal.aborted && data) {

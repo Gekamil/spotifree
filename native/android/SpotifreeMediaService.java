@@ -598,7 +598,7 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             @Override public void onSkipToNext() { send("next", null); }
             @Override public void onSkipToPrevious() { send("previous", null); }
             @Override public void onSeekTo(long pos) { send("seek", obj("positionMs", pos)); }
-            @Override public void onSkipToQueueItem(long id) { send("playQueueIndex", obj("index", id)); }
+            @Override public void onSkipToQueueItem(long id) { if (id >= 999) { pickSource(id); return; } if (!showingSources()) send("playQueueIndex", obj("index", id)); }
             @Override public void onSetShuffleMode(int mode) { send(ACT_SHUFFLE, null); }
             @Override public void onSetRepeatMode(int mode) { send(ACT_REPEAT, null); }
             @Override public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
@@ -628,10 +628,15 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
             }
             // "toggleShuffle:on" -> "toggleShuffle" (one id per state, see refresh())
             @Override public void onCustomAction(String action, Bundle extras) {
+                if (action != null && action.startsWith("sources:")) { toggleSources(); return; }
                 int cut = action == null ? -1 : action.indexOf(':');
                 send(cut > 0 ? action.substring(0, cut) : action, null);
             }
             @Override public void onPlayFromMediaId(String mediaId, Bundle extras) {
+                if (mediaId != null && mediaId.startsWith("source:")) {
+                    try { pickSource(Long.parseLong(mediaId.substring(7))); } catch (NumberFormatException ignored) {}
+                    return;
+                }
                 if ("noop".equals(mediaId)) { sendOrOpen("play", null); return; }
                 activeBrowseMediaId = mediaId != null ? mediaId : "";
                 activeBrowseForTrackId = "";
@@ -1107,7 +1112,13 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                 }
             }
         }
+        if (!sourceTrack.isEmpty() && !showingSources()) refreshQueue();
+        if (showingSources()) activeQueueId = MediaSessionCompat.QueueItem.UNKNOWN_ID;
         sb.setActiveQueueItemId(activeQueueId);
+        if (!trackId.isEmpty()) sb.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+            showingSources() ? "sources:close" : "sources:open",
+            showingSources() ? tr("Volver a la cola","Restore queue") : tr("Fuentes de audio en la cola","Audio sources in queue"),
+            showingSources() ? android.R.drawable.ic_menu_revert : android.R.drawable.ic_menu_search).build());
         // Spotify-style buttons on the car's "now playing" screen. Each state has its own action
         // id: Android Auto keeps the icon of an id it already knows, so with a single id the
         // shuffle / repeat / like buttons did not show the phone's state.
@@ -1164,8 +1175,70 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
     }
 
     /** Upcoming songs as the session queue (the car's queue button) */
+    // Android Auto renders the media session queue. Keep the actual playback queue intact.
+    private String sourceTrack = "";
+    private long sourceGeneration;
+    private JSONArray sourceRows;
+    private boolean showingSources() { return !sourceTrack.isEmpty() && sourceTrack.equals(trackId); }
+    private void toggleSources() {
+        if (showingSources()) {
+            sourceTrack = "";
+        } else {
+            sourceTrack = trackId;
+            sourceRows = null;
+            sourceGeneration = android.os.SystemClock.elapsedRealtime();
+            JSONObject data = obj("id", trackId);
+            try { data.put("requestId", String.valueOf(sourceGeneration)); } catch (Exception ignored) {}
+            send("loadSources", data);
+            long request = sourceGeneration;
+            main.postDelayed(() -> {
+                if (showingSources() && request == sourceGeneration && sourceRows == null) {
+                    sourceRows = new JSONArray();
+                    refreshQueue();
+                }
+            }, 10000);
+        }
+        refreshQueue();
+        refresh();
+    }
+    void acceptSources(String song, String request, JSONArray rows) {
+        main.post(() -> {
+            if (!showingSources() || !song.equals(trackId) || !request.equals(String.valueOf(sourceGeneration))) return;
+            sourceRows = rows != null ? rows : new JSONArray();
+            refreshQueue();
+        });
+    }
+    private void pickSource(long key) {
+        if (!showingSources() || sourceRows == null) return;
+        long index = key - sourceGeneration * 1000L;
+        if (index < 0 || index >= sourceRows.length()) return;
+        JSONObject row = sourceRows.optJSONObject((int) index);
+        if (row == null) return;
+        JSONObject data = obj("id", trackId);
+        try { data.put("mediaId", row.optString("id")); } catch (Exception ignored) { return; }
+        send("selectSource", data);
+        toggleSources();
+    }
     void refreshQueue() {
         if (session == null) return;
+        if (showingSources()) {
+            lastAppliedQueueSig = "#sources";
+            List<MediaSessionCompat.QueueItem> list = new ArrayList<>();
+            for (int i=0; sourceRows!=null && i<sourceRows.length(); i++) {
+                JSONObject row = sourceRows.optJSONObject(i);
+                if (row == null) continue;
+                long key = sourceGeneration * 1000L + i;
+                list.add(new MediaSessionCompat.QueueItem(new MediaDescriptionCompat.Builder()
+                    .setMediaId("source:"+key).setTitle(row.optString("title")).setSubtitle(row.optString("artist")).build(),key));
+            }
+            if (list.isEmpty()) list.add(new MediaSessionCompat.QueueItem(new MediaDescriptionCompat.Builder()
+                .setMediaId("source:0").setTitle(sourceRows==null ? tr("Buscando...", "Searching...") : tr("Sin fuentes", "No sources")).build(), 999));
+            session.setQueueTitle(tr("Fuentes de audio","Audio sources"));
+            session.setQueue(list);
+            notifyChildrenChanged("queue");
+            return;
+        }
+        sourceTrack = "";
         JSONArray q = queue;
 
         // Build structural signature of the queue to prevent resetting scroll on non-structural updates
@@ -1599,6 +1672,13 @@ public class SpotifreeMediaService extends MediaBrowserServiceCompat {
                     if (p != null) out.add(playlistItem(p, null));
                 }
                 if (out.isEmpty()) out.add(hint(loggedIn ? tr("Tu biblioteca está vacía", "Your library is empty") : tr("Inicia sesión en Spotifree", "Sign in to Spotifree")));
+            } else if ("queue".equals(parentId) && showingSources()) {
+                for (int i=0; sourceRows!=null && i<sourceRows.length(); i++) {
+                    JSONObject row = sourceRows.optJSONObject(i);
+                    if (row != null) out.add(item("source:"+(sourceGeneration*1000L+i), row.optString("title"),
+                        row.optString("artist"), null, false, null));
+                }
+                if (out.isEmpty()) out.add(hint(sourceRows==null ? tr("Buscando...", "Searching...") : tr("Sin fuentes","No sources")));
             } else if ("queue".equals(parentId)) {
                 JSONArray q = queue;
                 for (int j = 0; q != null && j < q.length() && j < 40; j++) {

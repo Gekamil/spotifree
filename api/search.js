@@ -57,7 +57,8 @@ export default async function handler(req, res) {
   }
 
   const baseCacheKey = `${q.toLowerCase()}:${offset}:${limit}`;
-  const cacheKey = isFast ? `fast:${baseCacheKey}` : baseCacheKey;
+  const catalogPass = isFast && url.searchParams.get('catalog') === '1';
+  const cacheKey = catalogPass ? 'catalog:'+baseCacheKey : isFast ? `fast:${baseCacheKey}` : baseCacheKey;
   const fullCached = searchCache.get(baseCacheKey);
   if (fullCached && Date.now() - fullCached.timestamp < 120000) {
     return res.status(200).json(fullCached.data);
@@ -109,7 +110,7 @@ export default async function handler(req, res) {
     // Track search uses withoutPlaylist to avoid searching songs called "playlist"
     const trackSearchQuery = withoutPlaylist;
     // The full pass checks literal names as well as relevance. Do not slow down typeahead.
-    const extraSongs = !isFast && offset===0 && trackSearchQuery.length>=2
+    const extraSongs = (!isFast || catalogPass) && offset===0 && trackSearchQuery.length>=2
       ? Promise.all([searchMusicSongs(trackSearchQuery).catch(()=>[]),
           words.length>1 ? searchMusicSongs('"'+trackSearchQuery.replaceAll('"','')+'"').catch(()=>[]) : []])
       : Promise.resolve([]);

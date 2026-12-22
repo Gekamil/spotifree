@@ -19,10 +19,8 @@ import { djTransitionService, type DJTransitionConfig } from './djTransitionServ
 import { getTrackAnalysis, snapToBarGrid, matchesPlaylistRecording, playlistSourceVideo } from '../utils/audioFeatures';
 import { EQ_CHANGED_EVENT, effectiveEqGains } from '../utils/eqSettings';
 import { analyzeTrackAudio, readDJStream, inspectBufferedBacking, cachedDJRecording, mashupClip } from './trackAnalysisService';
-import { showGlobalToast } from '../utils/globalToast';
 import { cancelNativeTransitionFx, nativeTransitionFx } from './nativeAudioFx';
 import { sleepTimerHoldsTransition } from './sleepTimer';
-import { useLanguageStore } from '../utils/i18n';
 import { selectedMashup, getMixTrackInfo, getDJSessionSeed, hashString, playlistPreloadDepth, isDJPlaylist, transitionSwapPoint, computeTransitionGains, djFxLevelGain, recordTransitionUsed, transitionFXLayers } from './djMixPlanner';
 import {
   createDJChannelStrip,
@@ -4072,7 +4070,7 @@ class AudioEngine {
 
   /** Songs whose source was already checked (trackId|videoId) and automatic switches per track */
   private verifiedSources = new Set<string>();
-  private autoSwitches = new Map<string, number>();
+
   private switchingSource = false;
 
   /**
@@ -5395,28 +5393,9 @@ class AudioEngine {
       return;
     }
 
-    audioIssue('Fuente descartada · '+verdict.reason);
-    rememberPlayable(track,null);
-    this.failedVideoIds.add(this.currentVideoId);
-    const n = this.autoSwitches.get(track.id) || 0;
-    if (n >= 2) { this.pause(); return; }
-    this.autoSwitches.set(track.id, n + 1);
-    const original = this.currentVideoId;
-    try { this.ytPlayer?.setVolume?.(0); } catch {}
-    console.warn(`[AudioEngine] Source mismatch for "${track.name}": ${verdict.reason} ("${data.title}" by ${data.author}, ${Math.round(effectiveDur)}s)`);
-    void this.switchSource(null, { reason: verdict.reason }).catch(()=>false).then((ok) => {
-      if (!ok && original===this.currentVideoId && track.id===usePlayerStore.getState().currentTrack?.id) {
-        this.pause();
-        showGlobalToast(useLanguageStore.getState().language === 'en' ? 'No matching audio found. Choose another source.' : 'No se pudo verificar el audio. Elige otra fuente.');
-      }
-      if (ok) {
-        showGlobalToast(
-          useLanguageStore.getState().language === 'en'
-            ? 'The audio did not match the song. Switched to another source'
-            : 'El audio no coincidía con la canción. Cambiado a otra fuente'
-        );
-      }
-    });
+    // A playable upload can have incomplete or different metadata. Never interrupt it.
+    this.verifiedSources.add(key);
+    console.debug('[AudioEngine] Uncertain source metadata', verdict.reason);
   }
 
   /** Unified Fast Video ID resolution: Cache -> Robust Server Resolution with smart retries */
@@ -5482,6 +5461,7 @@ class AudioEngine {
     if (cached && !this.failedVideoIds.has(cached)) return cached;
 
     let rejectedTrack: Track | undefined;
+    let provisional: string | null = null;
     let resolvedId: string | null = null;
 
     let definitiveMiss = false;
@@ -5519,6 +5499,7 @@ class AudioEngine {
               const verdict = judgeSource(testTrack, String(data.title || ''), String(data.artist || ''), data.duration || trackDurationSec || 0);
               if (!verdict.ok) {
                 rejectedTrack = testTrack;
+                if (!this.failedVideoIds.has(data.videoId)) provisional ??= data.videoId;
                 console.warn(`[AudioEngine] Pre-validation filtered out mismatched source for "${checkTitle}": ${verdict.reason}`);
                 return null;
               }
@@ -5559,6 +5540,7 @@ class AudioEngine {
                   const verdict = judgeSource(testTrack, String(data.title || ''), String(data.artist || ''), data.duration || trackDurationSec || 0);
                   if (!verdict.ok) {
                     rejectedTrack = testTrack;
+                    if (!this.failedVideoIds.has(data.videoId)) provisional ??= data.videoId;
                     console.warn(`[AudioEngine] Pre-validation filtered out mismatched source for "${trackTitle}": ${verdict.reason}`);
                     return null;
                   }
@@ -5578,7 +5560,8 @@ class AudioEngine {
       const expected = rejectedTrack;
       const candidates = await this.fetchSourceCandidates(expected);
       resolvedId = candidates.find(c => c.match && !this.failedVideoIds.has(c.videoId) &&
-        judgeSource(expected, c.title, c.artist, c.durationSec).ok)?.videoId || null;
+        judgeSource(expected, c.title, c.artist, c.durationSec).ok)?.videoId ||
+        provisional || candidates.find(c => !this.failedVideoIds.has(c.videoId))?.videoId || null;
     }
     if (resolvedId) {
       persistVideoId(cleanQuery, resolvedId);
@@ -6027,6 +6010,10 @@ class AudioEngine {
         ()=>this.fetchSourceCandidates(curTrk!,true).then(rows=>rows.find(c=>c.match && !this.failedVideoIds.has(c.videoId))?.videoId),
         resolve) : await resolve());
       if(videoId && this.failedVideoIds.has(videoId)) videoId=null;
+      if (!videoId && automatic && this.playSequenceId===currentSeq && this.currentTrackId===trackId) {
+        const choices = (await this.fetchSourceCandidates(curTrk!)).filter(c=>!this.failedVideoIds.has(c.videoId));
+        videoId = (choices.find(c=>c.match) ?? choices[0])?.videoId ?? null;
+      }
       if(automatic && videoId && this.playSequenceId===currentSeq && this.currentTrackId===trackId){
         persistVideoId(query,videoId);
       }
@@ -6204,7 +6191,7 @@ class AudioEngine {
       const candidates = track ? await this.fetchSourceCandidates(track) : [];
       const pick = candidates.find((c) => !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId && c.match &&
         track && judgeSource(track, c.title, c.artist, c.durationSec).ok);
-      const videoId = pick?.videoId || null;
+      const videoId = pick?.videoId || candidates.find(c => c.videoId !== this.currentVideoId && !this.failedVideoIds.has(c.videoId))?.videoId || null;
 
       if (isStale()) return;
 

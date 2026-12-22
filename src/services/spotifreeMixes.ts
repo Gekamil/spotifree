@@ -3009,7 +3009,7 @@ function makeMoodCoverSvg(
 function toCuratedCategoryTrack(item: { name: string; artist: string; album: string; duration_ms: number }, prefix: string, idx: number): Track {
   const artistNames = item.artist.split(/\s*[,&]\s*/);
   return {
-    id: `sf-${prefix}-track-${idx + 1}`,
+    id: `sf-${prefix}-track-${hash(trackKey(item.name,item.artist))}`,
     name: item.name,
     artists: artistNames.map((name) => ({ id: `art-${norm(name).replace(/\s+/g, '-')}`, name })),
     album: {
@@ -3558,7 +3558,7 @@ export const TRENDING_PLAYLIST_DEFINITIONS = [
 function toEraTrack(item: { name: string; artist: string; album: string; duration_ms: number }, decade: string, idx: number): Track {
   const artistNames = item.artist.split(/\s*[,&]\s*/);
   return {
-    id: `sf-era-${decade}-track-${idx + 1}`,
+    id: `sf-era-${decade}-track-${hash(trackKey(item.name,item.artist))}`,
     name: item.name,
     artists: artistNames.map((name) => ({ id: `art-${norm(name).replace(/\s+/g, '-')}`, name })),
     album: {
@@ -4098,34 +4098,6 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     return picked;
   };
 
-  // Helper: blend user's own tracks + discovered top/related tracks into ANY Genre, Mood, Era, or Trending playlist
-  const blendUserTracksIntoCategory = (
-    poolItems: Track[],
-    baseArtistsHint: string[],
-    seedKey: string,
-    targetCount = 36
-  ): Track[] => {
-    const artistSet = new Set(baseArtistsHint.map((a) => norm(a.split(/[,&]/)[0])).filter(Boolean));
-    const userCandidates = [
-      ...profile.tracks.map((pt) => pt.track),
-      ...seeds.slice(0, 6).flatMap((s) => (disc.get(norm(s.name))?.top || []).slice(0, 4)),
-      ...seeds.slice(0, 6).flatMap((s) => (disc.get(norm(s.name))?.related || []).flatMap((r) => r.top.slice(0, 2))),
-    ];
-    const directMatches = userCandidates.filter((tr) => {
-      const a = norm(firstArtist(tr));
-      return a && [...artistSet].some((pa) => pa.includes(a) || a.includes(pa));
-    });
-    // Also inject up to 5 top liked/recent songs from the user when direct overlap is low so every mood/genre feels personal
-    const personalFallback = profile.tracks
-      .filter((pt) => pt.score >= 1.5)
-      .slice(0, 12)
-      .map((pt) => pt.track);
-    const chosenUser = shuffle(directMatches, rng(hash(`${seedKey}:ublend`))).slice(0, 10);
-    const extraUser = chosenUser.length < 4 ? shuffle(personalFallback, rng(hash(`${seedKey}:ufallback`))).slice(0, 4) : [];
-    const merged = dedupe([...chosenUser, ...extraUser, ...poolItems], undefined, 4);
-    return interleaveByArtist(merged).slice(0, targetCount);
-  };
-
   // Decade / Era Mixes & Genre Mixes ("Mixes por época" y "Playlists por género")
   for (const def of ERA_PLAYLIST_DEFINITIONS) {
     const isGenre = (def as any).category === 'genre';
@@ -4134,12 +4106,7 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     const seedKey = `${buildUserCoverSeed(def.id)}${saltSuffix}`;
     const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 30);
     const poolItems = selectedPool.map((t, idx) => toEraTrack(t, def.decade, idx));
-    const items = blendUserTracksIntoCategory(
-      poolItems,
-      def.pool.map((p) => p.artist),
-      seedKey,
-      36
-    );
+    const items = interleaveByArtist(dedupe(poolItems));
 
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[eraKey] || CURATED_CATEGORY_PHOTOS[(def as any).key] || '';
     const baseStyle: CoverStyle = (def as any).coverStyle || (
@@ -4196,12 +4163,7 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     const seedKey = `${buildUserCoverSeed(def.id)}${saltSuffix}`;
     const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 30);
     const baseItems = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
-    const items = blendUserTracksIntoCategory(
-      baseItems,
-      def.pool.map((p) => p.artist),
-      seedKey,
-      36
-    );
+    const items = interleaveByArtist(dedupe(baseItems));
     const cleanBadge = def.name.replace(/^Mix\s+/i, '').split('&')[0].trim();
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[def.key] || CURATED_CATEGORY_PHOTOS[cleanBadge.toLowerCase()] || '';
     const baseStyle: CoverStyle = (def as any).coverStyle || (
@@ -4246,12 +4208,7 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     const seedKey = `${buildUserCoverSeed(def.id)}${saltSuffix}`;
     const selectedPool = selectPersonalizedPoolTracks(def.pool, seedKey, 30);
     const baseItems = selectedPool.map((t, idx) => toCuratedCategoryTrack(t, def.key, idx));
-    const items = blendUserTracksIntoCategory(
-      baseItems,
-      def.pool.map((p) => p.artist),
-      seedKey,
-      36
-    );
+    const items = interleaveByArtist(dedupe(baseItems));
     const cleanBadge = def.name.replace(/^Top\s+/i, '').replace(/^Mix\s+/i, '').split(':')[0].trim();
     const curatedPhoto = CURATED_CATEGORY_PHOTOS[def.key] || CURATED_CATEGORY_PHOTOS[cleanBadge.toLowerCase()] || '';
     const baseStyle: CoverStyle = (def as any).coverStyle || (
@@ -4814,7 +4771,7 @@ async function buildMixes(): Promise<{ mixes: SpotifreeMix[]; artists: Suggested
     .sort((a, b) => b.n - a.n || b.fans - a.fans)
     .slice(0, 14)
     .map(({ name, picture }) => ({ name, picture }));
-  return { mixes: out, artists };
+  return { mixes: out.filter(m => m.tracks?.items?.length), artists };
 }
 
 // ---------------------------------------------------------------------------
@@ -4855,7 +4812,7 @@ function publish(mixes: SpotifreeMix[], builtDay: string | null, suggestedArtist
 }
 
 // mixes_v11 upgraded to mixes_v12: deeper behavioral signals, personalized categories, expanded daily engine & recent-track radios
-const storeKey = () => `mixes_v12:${uid()}`;
+const storeKey = () => `mixes_v13:${uid()}`;
 let building: Promise<void> | null = null;
 
 /** Manually bumps today's generation salt and rebuilds all algorithmic mixes immediately */
@@ -4876,6 +4833,7 @@ export function refreshSpotifreeMixes(force = false): Promise<void> {
       // Clean up previous cache versions so updated algorithms & varied covers take effect right away
       try {
         await Promise.all([
+          kvDel(`mixes_v12:${uid()}`),
           kvDel(`mixes_v11:${uid()}`),
           kvDel(`mixes_v10:${uid()}`),
           kvDel(`mixes_v9:${uid()}`),
