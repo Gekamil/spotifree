@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.2.2';
+export const APP_VERSION = '2.2.3';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.2.3',
+    date: '22 de diciembre, 2026',
+    title: 'Spotifree 2.2.3 · Cola, listas y audio',
+    isLatest: true,
+    highlights: [
+      'En modo aleatorio, las canciones que añades a la cola suenan antes que las recomendaciones. El aleatorio inteligente marca los temas sugeridos.',
+      'Las listas de Inicio y del buscador recuperan sus canciones y permiten reintentar la carga si falla el proveedor.',
+      'Si YouTube se interrumpe, el reproductor vuelve a intentar la misma grabación. Tú decides cuándo cambiar de fuente.',
+    ],
+  },
   {
     version: '2.2.2',
     date: '22 de diciembre, 2026',
     title: 'Spotifree 2.2.2 · Cuentas y estabilidad',
-    isLatest: true,
     highlights: [
       'Mejor aislamiento de bibliotecas al cambiar de cuenta y al recuperar listas pendientes de sincronizar.',
       'El DJ cancela las peticiones de voz y descubrimiento que se quedan bloqueadas.',
