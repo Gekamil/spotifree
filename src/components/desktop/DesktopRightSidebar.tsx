@@ -302,6 +302,7 @@ const DesktopQueueSidebarView: React.FC<DesktopQueueSidebarViewProps> = React.me
                       <div className="flex items-center gap-1.5">
                         <p className="font-bold text-white group-hover:text-[#1ed760] truncate text-sm">
                           {item.name}
+                          {item.isSmartRecommendation && <span className="ml-2 text-xs text-[#1ed760]">Recomendada</span>}
                         </p>
                       </div>
                       <p className="text-xs text-[#b3b3b3] truncate mt-0.5">

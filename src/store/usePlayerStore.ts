@@ -491,11 +491,27 @@ const store = create<PlayerState>((set, get) => ({
 
   addToQueue: (tracks: Track | Track[]) => {
     const list = Array.isArray(tracks) ? tracks : [tracks];
-    const cleanList = list.filter((t: any) => !isSmartOrInjectedTrack(t));
-    set((s) => ({
-      queue: deduplicateTracks([...s.queue, ...list]),
-      originalQueue: deduplicateTracks([...s.originalQueue.filter((t: any) => !isSmartOrInjectedTrack(t)), ...cleanList]),
-    }));
+    set((s) => {
+      const originalQueue = deduplicateTracks([
+        ...s.originalQueue.filter(t => !isSmartOrInjectedTrack(t)),
+        ...list.filter(t => !isSmartOrInjectedTrack(t)),
+      ]);
+      if (s.shuffleMode === 'off' && !s.isShuffle) {
+        return { queue: deduplicateTracks([...s.queue, ...list]), originalQueue };
+      }
+      // A manual pick may already be in the history or far down the shuffle.
+      // Move it once, after any pending manual picks, without moving the playing track.
+      const manual = deduplicateTracks(list.filter(t => !matchTrackId(t.id, s.currentTrack?.id)))
+        .map(t => ({...t, queueId: 'manual-' + t.id}));
+      if (!manual.length) return {};
+      const ids = new Set(manual.map(t => queueIdentity(t.id)));
+      const queue = s.queue.filter(t => !ids.has(queueIdentity(t.id)));
+      const current = findTrackIndexInQueue(queue, s.currentTrack);
+      let insert = current + 1;
+      while ((queue[insert] as any)?.queueId?.startsWith('manual-')) insert++;
+      queue.splice(insert, 0, ...manual);
+      return { queue, originalQueue, preselectedNextTrackId: queue[current + 1]?.id ?? null };
+    });
     if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
   },
 
@@ -614,7 +630,7 @@ const store = create<PlayerState>((set, get) => ({
       .map(hydrateTrackCoverSync);
     let activeQueue: Track[];
     if (newQueue) {
-      if (isShuffleActive) {
+      if (isShuffleActive && !isClickFromActiveQueue) {
         const others = shuffleTracks(
           rawOriginal.filter((t) => !matchTrackId(t.id, hydratedTrack.id)),
           lastPlayedAt
@@ -724,7 +740,7 @@ const store = create<PlayerState>((set, get) => ({
     if (state.shuffleMode === 'smart') {
       const curIdx = activeQueue.findIndex((t) => t.id === hydratedTrack.id);
       const upcomingCount = curIdx >= 0 ? activeQueue.length - (curIdx + 1) : activeQueue.length - 1;
-      if (newQueue || upcomingCount < 10) {
+      if (newQueue || upcomingCount < 10 || !activeQueue.slice(curIdx + 1).some(isSmartOrInjectedTrack)) {
         get().populateSmartShuffleRecommendations(activeQueue);
       }
     }
@@ -931,14 +947,6 @@ const store = create<PlayerState>((set, get) => ({
     // for several seconds and further presses were ignored meanwhile.) playTrack stops the deck
     // that was fading in, if any.
     get().playTrack(nextTrackCandidate);
-    if (get().shuffleMode === 'smart') {
-      const q = get().queue;
-      const curIdx = q.findIndex((t) => t.id === nextTrackCandidate.id);
-      const upcomingCount = curIdx >= 0 ? q.length - (curIdx + 1) : 0;
-      if (upcomingCount < 10) {
-        get().populateSmartShuffleRecommendations();
-      }
-    }
   },
 
   triggerAutoplaySimilar: async (track: Track) => {
@@ -1078,6 +1086,7 @@ const store = create<PlayerState>((set, get) => ({
   },
 
   populateSmartShuffleRecommendations: async (baseTracks?: Track[]) => {
+    const version = get().shuffleVersion;
     const startContextId = get().currentContextId;
     if (get().shuffleMode !== 'smart') return;
     try {
@@ -1112,125 +1121,65 @@ const store = create<PlayerState>((set, get) => ({
 
       const fetchLimit = Math.min(25, Math.max(15, neededRecs + 4));
 
-      for (const seedTrack of seeds) {
-        if (!seedTrack) continue;
+      // Publish each provider's results immediately, even if YouTube times out.
+      // Only merge into the live queue, preserving playback, manual additions and reorders.
+      const stillActive = () => get().shuffleMode === 'smart' && get().shuffleVersion === version &&
+        get().currentContextId === startContextId && get().currentTrack?.id === currentTrack.id;
+      const merge = (items: Track[]) => {
+        if (!stillActive()) return;
+        const live = get();
+        const index = findTrackIndexInQueue(live.queue, live.currentTrack);
+        if (index < 0) return;
+        for (const t of live.queue) {
+          existingIds.add(t.id);
+          existingTitles.add((t.name || '').toLowerCase().trim());
+        }
+        const remaining = live.queue.slice(index + 1);
+        const room = neededRecs - remaining.filter(isSmartOrInjectedTrack).length;
+        if (room <= 0) return;
+        for (const item of items) {
+          const title = item?.name?.toLowerCase().trim();
+          if (!title || !item.id || existingIds.has(item.id) || existingTitles.has(title)) continue;
+          if (isNotInterested(item) || isTrackDisliked(item)) continue;
+          existingIds.add(item.id);
+          existingTitles.add(title);
+          recommendedCandidates.push({ ...item, isSmartRecommendation: true, queueId: 'smart-rec-' + item.id } as Track);
+          if (recommendedCandidates.length >= room) break;
+        }
+        if (!recommendedCandidates.length) return;
+        const upcoming = [...remaining];
+        let pos = 0;
+        while ((remaining[pos] as any)?.queueId?.startsWith('manual-')) pos++;
+        if (remaining.length - pos > 4) pos += 2;
+        for (const rec of recommendedCandidates.splice(0)) {
+          upcoming.splice(pos, 0, rec);
+          pos += remaining.length <= 4 ? 2 : 3;
+        }
+        set({queue: [...live.queue.slice(0, index + 1), ...upcoming], preselectedNextTrackId: upcoming[0]?.id || null});
+        if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
+      };
+      const request = async (seed: Track, youtube: boolean) => {
+        const params = new URLSearchParams({ artist: seed.artists?.[0]?.name || '', limit: String(fetchLimit) });
+        if (youtube) params.set('title', seed.name);
+        else {
+          params.set('action', 'recommendations');
+          params.set('artists', seed.artists?.[0]?.name || '');
+          params.set('seedSongs', seed.name + '::' + (seed.artists?.[0]?.name || ''));
+        }
+        const videoId = seed.id.replace(/^yt-/, '');
+        if (youtube && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) params.set('videoId', videoId);
+        const endpoint = youtube ? '/api/audio/recommendations?' : '/api/playlist?';
         try {
-          const isYtId = (id: string) => /^[a-zA-Z0-9_-]{11}$/.test(id);
-          const rawVideoId = isYtId(seedTrack.id || '') ? seedTrack.id : (seedTrack.id || '').startsWith('yt-') ? seedTrack.id.replace(/^yt-/i, '') : '';
-          const title = seedTrack.name || '';
-          const artist = seedTrack.artists?.[0]?.name || '';
-          const res = await fetch(
-            `/api/audio/recommendations?videoId=${encodeURIComponent(rawVideoId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&limit=${fetchLimit}`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data.success && Array.isArray(data.tracks)) {
-              for (const item of data.tracks as Track[]) {
-                if (!item?.id || existingIds.has(item.id)) continue;
-                const cleanTitle = (item.name || '').toLowerCase().trim();
-                if (existingTitles.has(cleanTitle)) continue;
-                if (isNotInterested(item) || isTrackDisliked(item)) continue;
-
-                existingIds.add(item.id);
-                existingTitles.add(cleanTitle);
-                recommendedCandidates.push({
-                  ...item,
-                  isSmartRecommendation: true,
-                  queueId: `smart-rec-${item.id}-${Math.random().toString(36).slice(2, 7)}`,
-                } as any);
-                if (recommendedCandidates.length >= neededRecs + 5) break;
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('[SmartShuffle] YTM bulk recommendations error:', err);
-        }
-        if (recommendedCandidates.length >= neededRecs + 5) break;
+          const res = await fetch(endpoint + params, {signal: AbortSignal.timeout(8500)});
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.tracks)) merge(data.tracks);
+        } catch { /* The other provider can still fill the queue. */ }
+      };
+      await Promise.all([request(currentTrack, true), request(currentTrack, false)]);
+      if (stillActive() && seeds[1] && !get().queue.slice(findTrackIndexInQueue(get().queue, currentTrack)+1).some(isSmartOrInjectedTrack)) {
+        await request(seeds[1], false);
       }
-
-      // Fallback: If YTM returned fewer candidates than needed, fetch related artist tracks
-      if (recommendedCandidates.length < neededRecs) {
-        try {
-          const playlistArtists = Array.from(new Set(cleanTracks.map((t) => t.artists?.[0]?.name).filter(Boolean))).slice(0, 4);
-          for (const artName of playlistArtists) {
-            if (!artName) continue;
-            const discRes = await fetch(`/api/discover?artist=${encodeURIComponent(artName)}`);
-            if (discRes.ok) {
-              const discData = await discRes.json();
-              const relatedTops: Track[] = (discData.related || []).flatMap((r: any) => r.top || []);
-              for (const item of relatedTops) {
-                if (!item?.id || existingIds.has(item.id)) continue;
-                const cleanTitle = (item.name || '').toLowerCase().trim();
-                if (existingTitles.has(cleanTitle)) continue;
-                if (isNotInterested(item) || isTrackDisliked(item)) continue;
-
-                existingIds.add(item.id);
-                existingTitles.add(cleanTitle);
-                recommendedCandidates.push({
-                  ...item,
-                  isSmartRecommendation: true,
-                  queueId: `smart-rec-${item.id}-${Math.random().toString(36).slice(2, 7)}`,
-                } as any);
-                if (recommendedCandidates.length >= neededRecs + 5) break;
-              }
-            }
-            if (recommendedCandidates.length >= neededRecs + 5) break;
-          }
-        } catch {}
-      }
-
-      // 2. Interleave recommendations evenly across the entire queue
-      const upcoming: Track[] = [];
-      let pIdx = 0;
-      let rIdx = 0;
-
-      if (shuffledPlaylistTracks.length <= 4) {
-        // Few playlist tracks (e.g. 1, 2, or 3 songs): interleave recommendations immediately
-        while (pIdx < shuffledPlaylistTracks.length || rIdx < recommendedCandidates.length) {
-          if (rIdx < recommendedCandidates.length && (upcoming.length % 2 === 0 || pIdx >= shuffledPlaylistTracks.length)) {
-            upcoming.push(recommendedCandidates[rIdx++]);
-          } else if (pIdx < shuffledPlaylistTracks.length) {
-            upcoming.push(shuffledPlaylistTracks[pIdx++]);
-          } else if (rIdx < recommendedCandidates.length) {
-            upcoming.push(recommendedCandidates[rIdx++]);
-          }
-        }
-      } else {
-        // Standard playlist with many tracks: 2 playlist tracks, then 1 recommendation
-        while (pIdx < shuffledPlaylistTracks.length || rIdx < recommendedCandidates.length) {
-          if (pIdx < shuffledPlaylistTracks.length) {
-            upcoming.push(shuffledPlaylistTracks[pIdx++]);
-          }
-          if (pIdx < shuffledPlaylistTracks.length) {
-            upcoming.push(shuffledPlaylistTracks[pIdx++]);
-          }
-          if (rIdx < recommendedCandidates.length) {
-            upcoming.push(recommendedCandidates[rIdx++]);
-          }
-          if (pIdx >= shuffledPlaylistTracks.length && upcoming.length < MIN_UPCOMING && rIdx < recommendedCandidates.length) {
-            upcoming.push(recommendedCandidates[rIdx++]);
-          }
-        }
-      }
-
-      // Guarantee at least MIN_UPCOMING upcoming tracks
-      while (upcoming.length < MIN_UPCOMING && rIdx < recommendedCandidates.length) {
-        upcoming.push(recommendedCandidates[rIdx++]);
-      }
-
-      // Attach stable queueId to playlist tracks if not present
-      const finalUpcoming = upcoming.map((t, idx) => ({
-        ...t,
-        queueId: (t as any).queueId || `q-${t.id}-${idx}`,
-      }));
-
-      const finalQueue = currentTrack ? [
-        { ...currentTrack, queueId: (currentTrack as any).queueId || `q-cur-${currentTrack.id}` },
-        ...finalUpcoming,
-      ] : finalUpcoming;
-
-      if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;
-      set({ queue: finalQueue });
     } catch (e) {
       console.warn('[SmartShuffle] Error populating recommendations:', e);
     }

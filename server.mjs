@@ -1330,28 +1330,6 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // If no playlists found from Deezer, provide generic fallback
-      if (playlists.length === 0) {
-        const topCover = combined[0]?.album?.images?.[0]?.url || 'https://i.scdn.co/image/ab67706f00000002acc0778b688c66b07afc5426';
-        const secondCover = combined[1]?.album?.images?.[0]?.url || 'https://i.scdn.co/image/ab67706f000000022072b736ac89da8c376e3fe6';
-        playlists.push(
-          {
-            id: `search-pl-${cleanQ.toLowerCase().replace(/\s+/g, '-')}`,
-            name: `This Is ${cleanQ.charAt(0).toUpperCase() + cleanQ.slice(1)}`,
-            images: [{ url: topCover }],
-            owner: { display_name: 'Spotify' },
-            tracks: { total: 0, items: [] },
-          },
-          {
-            id: `search-mix-${cleanQ.toLowerCase().replace(/\s+/g, '-')}`,
-            name: `Mix de ${cleanQ.charAt(0).toUpperCase() + cleanQ.slice(1)}`,
-            images: [{ url: secondCover }],
-            owner: { display_name: 'Spotify' },
-            tracks: { total: 0, items: [] },
-          }
-        );
-      }
-
       // Extract & enrich official catalog remixes (Requirement R1)
       const remixRegex = /\b(remix|rmx)\b/i;
       const officialRemixes = [];
@@ -1512,7 +1490,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 8. Playlist scrape (/api/playlist and /api/spotify/playlist/:id)
-  if (pathname === '/api/playlist') {
+  if (pathname === '/api/playlist' || /^\/api\/spotify\/playlist\/imported-yt-(?:PL|RD|OLAK5uy_|UU)[a-zA-Z0-9_-]{8,}$/.test(pathname)) {
     const { default: playlistHandler } = await import('./api/playlist.js');
     req.query = Object.fromEntries(reqUrl.searchParams.entries());
     res.status = (code) => { res.statusCode = code; return res; };

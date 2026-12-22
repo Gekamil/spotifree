@@ -48,7 +48,7 @@ export function isCustomLocalPlaylist(
 ): boolean {
   const c = cleanSpotifyPlaylistId(id).toLowerCase();
   if (!c) return false;
-  if (/^imported-sp-/i.test(c)) return false;
+  if (/^imported-(?:sp-|yt-(?:PL|RD|OLAK5uy_|UU)[a-zA-Z0-9_-]{8,}$)/i.test(c)) return false;
   if (
     c === 'liked-songs' ||
     c === 'tracks' ||

@@ -1908,6 +1908,7 @@ export const MobileNowPlayingModal: React.FC<MobileNowPlayingModalProps> = ({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <p className="font-semibold text-sm text-white truncate font-['SpotifyMixUITitle']">{t.name}</p>
+                              {t.isSmartRecommendation && <span className="text-xs text-[#1ed760]">Recomendada</span>}
                             </div>
                             <div className="flex items-center gap-1.5 mt-0.5">
                               {(t as any).explicit && (

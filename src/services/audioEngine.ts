@@ -1,3 +1,4 @@
+import { showGlobalToast } from '../utils/globalToast';
 import { audioIssue } from '../utils/audioIssues';
 import { playbackMetrics } from './playbackMetrics';
 import { choosePlayback, rememberPlayable, savedPlayback } from './playbackLookup';
@@ -839,6 +840,7 @@ class AudioEngine {
     const params = new URLSearchParams();
     if (explicitVideoId) {
       params.set('videoId', explicitVideoId);
+      if (/^[\w-]{11}$/.test(explicitVideoId)) params.set('exact','1');
     } else if (scMatch) {
       params.set('videoId', `sc:${scMatch[1]}`);
     }
@@ -3046,13 +3048,12 @@ class AudioEngine {
                 onStateChange: (event: any) => {
                   this.handleYtStateChange(event, index);
                 },
-                onError: (_event: any) => {
-                  if (index === this.activeYtIndex) {
-                    if (this.currentVideoId) this.failedVideoIds.add(this.currentVideoId);
-                    if (this.currentTrackQuery) {
-                      this.resolveAndPlayAlternate(this.currentTrackQuery, this.currentVideoId || undefined);
-                    }
-                  }
+                onError: (event: any) => {
+                  if (index !== this.activeYtIndex || this.activeEngine !== 'youtube' || !this.currentVideoId) return;
+                  const loaded = event.target?.getVideoData?.()?.video_id;
+                  if (loaded && loaded !== this.currentVideoId) return;
+                  console.warn('[AudioEngine] YouTube error', event.data, this.currentVideoId);
+                  this.retrySameVideo(this.currentVideoId);
                 },
               },
             });
@@ -3100,11 +3101,7 @@ class AudioEngine {
 
       // Real music tracks are never fast-forwarded! If duration > 45s, this is the song.
       if (duration > 45 || (expectedTrackMs > 0 && Math.abs(duration - expectedTrackMs / 1000) < 30)) {
-        const data = typeof this.ytPlayer.getVideoData === 'function' ? this.ytPlayer.getVideoData() : null;
-        if (data && data.video_id && data.video_id !== this.currentVideoId) {
-          // Keep currentVideoId synchronized with YouTube's canonical ID for the track
-          this.currentVideoId = data.video_id;
-        }
+        // Do not adopt a stale iframe ID after seeking or switching tracks.
 
         const { isMuted } = usePlayerStore.getState();
         const inKaraokeVocalSilence = this.isKaraokeVocalBlendActive() && (this.karaokeState.vocalLevel ?? 100) === 0;
@@ -3288,6 +3285,7 @@ class AudioEngine {
       this.checkAndSkipAd();
     } else if (code === 0) {
       this.stopProgressTicker();
+      if (this.videoRetry?.pending) return;
       if (this.isCrossfading) {
         // Complete crossfade cleanly if primary track naturally reached end during transition
         this.finishCrossfade();
@@ -3457,29 +3455,9 @@ class AudioEngine {
           this.ytPlayer.playVideo();
         }
       } catch {}
-    } else if (stuckDurationMs > 10000 && this.stuckRecoveryAttempts === 1) {
-      // Usually an expired stream after a long pause: reload the SAME video at the same second
-      this.stuckRecoveryAttempts = 2;
-      console.warn(`[AudioEngine] Playback still stuck after 10s. Reloading the same video at ${curSec.toFixed(1)}s`);
-      try {
-        if (this.ytPlayer && this.currentVideoId && typeof this.ytPlayer.loadVideoById === 'function') {
-          this.ytPlayer.loadVideoById({ videoId: this.currentVideoId, startSeconds: Math.max(0, curSec) });
-          this.ytPlayer.playVideo();
-        }
-      } catch {}
-    } else if (stuckDurationMs > 20000 && this.stuckRecoveryAttempts === 2) {
-      // Still nothing: another upload of the same song, from the same second
-      this.stuckRecoveryAttempts = 3;
-      console.warn('[AudioEngine] Same video does not play. Switching to another source of the same song');
-      if (this.currentTrackQuery) {
-        this.resolveAndPlayAlternate(this.currentTrackQuery, this.currentVideoId || undefined);
-      }
-    } else if (stuckDurationMs > 28000 && this.stuckRecoveryAttempts >= 3) {
-      // If alternate source is also stuck after 28s, advance cleanly to next track
-      console.warn('[AudioEngine] Playback stalled for >28s across multiple attempts. Advancing to next track...');
-      this.stuckRecoveryAttempts = 0;
+    } else if (stuckDurationMs > 10000 && this.currentVideoId) {
       this.lastObservedAdvanceTime = now;
-      state.nextTrack();
+      this.retrySameVideo(this.currentVideoId);
     }
   }
 
@@ -3533,11 +3511,14 @@ class AudioEngine {
           }
           const curSec = this.ytPlayer.getCurrentTime();
           const durSec = this.ytPlayer.getDuration();
+          // Reloading the iframe briefly reports zero even with a non-zero startSeconds.
+          if (this.videoRetry && (this.videoRetry.pending || (curSec === 0 && this.videoRetry.position > 0))) return;
           // Filter out stale progress from previous video during the initial second of loading (unless user seeked)
           if (Date.now() - this.lastTrackStartTime < 1800 && Date.now() - this.lastSeekTime > 3000 && curSec > 5) {
             return;
           }
           if (isFinite(curSec) && curSec >= 0) {
+            if (this.videoRetry && !this.videoRetry.pending && curSec > this.videoRetry.position + 12) this.videoRetry = null;
             usePlayerStore.getState().setProgress(curSec * 1000);
             this.checkStuckPlaybackWatchdog(curSec);
 
@@ -3601,6 +3582,7 @@ class AudioEngine {
         const now = Date.now();
         const storePlaying = usePlayerStore.getState().isPlaying;
 
+        if (this.videoRetry && curSec === 0 && this.pendingHtml5Seek) return;
         if (!this.audio.paused && isFinite(curSec) && curSec >= 0) {
           usePlayerStore.getState().setProgress(curSec * 1000);
           if (this.playlistMixActive() && !this.isCrossfading && Number.isFinite(this.audio.duration)) this.checkCrossfade(curSec, this.audio.duration);
@@ -3710,7 +3692,7 @@ class AudioEngine {
             const curSeq = this.playSequenceId;
             const curQuery = `${curTrk?.name || ''} ${curTrk?.artists?.[0]?.name || ''}`.trim();
             const currentVid = this.currentVideoId;
-            if (currentVid) this.failedVideoIds.add(currentVid);
+            if (currentVid && !/^[\w-]{11}$/.test(currentVid)) this.failedVideoIds.add(currentVid);
             setTimeout(() => {
               if (this.playSequenceId === curSeq && this.currentTrackId === curTrk?.id) {
                 void this.resolveAndPlayAlternate(curQuery, currentVid || undefined);
@@ -4152,6 +4134,9 @@ class AudioEngine {
   /** Video playing the current song (null when not on YouTube) */
   public getActiveVideoInfo(): { videoId: string; title: string; author: string; durationSec: number } | null {
     const p = this.ytPlayer;
+    if (this.activeEngine === 'html5' && this.currentVideoId && /^[\w-]{11}$/.test(this.currentVideoId)) {
+      return { videoId: this.currentVideoId, title: '', author: '', durationSec: Number(this.audio?.duration) || 0 };
+    }
     if (this.activeEngine !== 'youtube' || !p || !this.currentVideoId) return null;
     try {
       const d = typeof p.getVideoData === 'function' ? p.getVideoData() : null;
@@ -4296,6 +4281,7 @@ class AudioEngine {
       this.currentTrackId = trackId;
       this.currentTrackQuery = query;
       this.lastTrackStartTime = Date.now();
+      this.videoRetry = null;
       const switchSeq = ++this.playSequenceId;
       this.isTransitioning = true;
       setTimeout(() => { if (this.playSequenceId === switchSeq) this.isTransitioning = false; }, 3000);
@@ -4314,28 +4300,11 @@ class AudioEngine {
         p.cueVideoById({ videoId: target, startSeconds: safePos });
       }
 
-      // Vehicle & mobile stall watchdog: if YouTube deck does not start within 2500ms, rescue via HTML5 stream
       if (shouldPlay) {
-        setTimeout(async () => {
-          if (this.playSequenceId !== switchSeq || this.currentTrackId !== trackId) return;
-          const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
-          const ct = typeof p.getCurrentTime === 'function' ? p.getCurrentTime() : 0;
-          if (st !== 1 && ct < 0.1 && !this.isExplicitlyPaused) {
-            console.warn('[AudioEngine] Switched YouTube source stalled, rescuing via HTML5 stream');
-            this.failedVideoIds.add(target);
-            for (const yp of this.ytPlayers) this.silenceYtDeck(yp, true);
-            this.activeEngine = 'html5';
-            const rescueUrl = this.buildStreamUrl(track, query, target);
-            this.audio.volume = this.getEffectiveVolume();
-            this.setHtml5DeckSource(this.activeAudioIndex, rescueUrl, safePos);
-            try {
-              await this.audio.play();
-              usePlayerStore.setState({ isPlaying: true });
-              this.startProgressTicker();
-              this.startCarrier();
-            } catch {}
-          }
-        }, 2500);
+        setTimeout(() => {
+          if (this.playSequenceId !== switchSeq || this.currentTrackId !== trackId || this.activeEngine !== 'youtube') return;
+          if (p.getPlayerState?.() !== 1 && !(p.getCurrentTime?.() > 0)) this.retrySameVideo(target);
+        }, 5000);
       }
       setTimeout(() => this.preloadUpcomingTracks(), 1500);
       return true;
@@ -5780,6 +5749,8 @@ class AudioEngine {
 
     this.currentTrackId = trackId;
     this.currentTrackQuery = query;
+    this.currentVideoId = null;
+    this.videoRetry = null;
     this.failedVideoIds.clear();
     this.stuckRecoveryAttempts = 0;
     this.html5StuckAttempts = 0;
@@ -6170,7 +6141,103 @@ class AudioEngine {
     }
   }
 
+  private videoRetry: {seq:number; id:string; position:number; attempts:number; pending:boolean} | null = null;
+
+  private retrySameVideo(id: string) {
+    const seq = this.playSequenceId;
+    const trackId = this.currentTrackId;
+    const valid = () => this.playSequenceId === seq && this.currentVideoId === id &&
+      this.currentTrackId === trackId && !this.isExplicitlyPaused && !this.isSystemInterrupted &&
+      !this.isAuditioning && usePlayerStore.getState().isPlaying;
+    if (!trackId || !valid()) return;
+    const position = Math.max(0, (usePlayerStore.getState().progressMs || 0) / 1000);
+    if (!this.videoRetry || this.videoRetry.seq !== seq || this.videoRetry.id !== id) {
+      this.videoRetry = {seq,id,position,attempts:0,pending:false};
+    }
+    const retry = this.videoRetry;
+    if (retry.pending) return;
+    if (position > retry.position + 12) retry.attempts = 0;
+    if (position > 0 && position >= retry.position) retry.position = position;
+    if (retry.attempts >= 3 || !this.ytPlayer?.loadVideoById) {
+      retry.attempts = 3;
+      this.pause();
+      this.videoRetry = retry;
+      this.isTransitioning = false;
+      usePlayerStore.getState().setProgress(retry.position * 1000);
+      showGlobalToast('YouTube no responde. Pulsa reproducir para reintentar o elige otra fuente.', 5500);
+      return;
+    }
+    retry.pending = true;
+    playbackMetrics.retry(seq);
+    const delay = [250, 1000, 2500][retry.attempts++];
+    setTimeout(() => {
+      retry.pending = false;
+      if (!valid() || this.videoRetry !== retry) return;
+      try {
+        // Use the same upload through the audio element if the embedded player fails again.
+        if (retry.attempts === 2 && this.activeEngine === 'youtube' && this.audio &&
+            !this.isCrossfading && !this.karaokeState.active && !this.secondaryKaraokeLoadedSource) {
+          const start = retry.position;
+          const el = this.audio;
+          const track = usePlayerStore.getState().currentTrack;
+          const url = this.buildStreamUrl(track, this.currentTrackQuery || '', id);
+          this.activeEngine = 'html5';
+          this.silenceYtDeck(this.ytPlayer, true);
+          this.lastTrackStartTime = this.html5LastAdvanceTime = Date.now();
+          this.html5StuckAttempts = 0;
+          this.isTransitioning = false;
+          this.setHtml5DeckSource(this.activeAudioIndex, url, start);
+          el.muted = usePlayerStore.getState().isMuted;
+          el.volume = this.getEffectiveVolume();
+          const stillHere = () => valid() && this.videoRetry === retry && retry.attempts === 2 &&
+            this.activeEngine === 'html5' && this.audio === el;
+          void el.play().catch(() => { if (stillHere()) this.retrySameVideo(id); });
+          this.startProgressTicker();
+          setTimeout(() => {
+            if (stillHere() && el.currentTime <= start + 0.2 && !this.isSeeking) this.retrySameVideo(id);
+          }, 9500);
+          return;
+        }
+        if (this.activeEngine === 'html5') {
+          this.activeEngine = 'youtube';
+          this.silenceHtml5Deck(this.audio, true);
+        }
+        // If the iframe itself wedged, use the idle player for the exact same video.
+        if (retry.attempts > 1 && !this.isCrossfading && !this.karaokeState.active &&
+            !this.secondaryKaraokeLoadedSource && this.secondaryYtPlayer?.loadVideoById) {
+          this.preloadedNext = null;
+          this.silenceYtDeck(this.ytPlayer, true);
+          this.activeYtIndex = this.activeYtIndex === 0 ? 1 : 0;
+        }
+        this.activeEngine = 'youtube';
+        this.lastTrackStartTime = this.lastObservedAdvanceTime = Date.now();
+        this.stuckRecoveryAttempts = 0;
+        this.isTransitioning = false;
+        const attempt = retry.attempts;
+        const start = retry.position;
+        this.lastObservedSec = start;
+        this.ytPlayer.loadVideoById({videoId:id, startSeconds:start});
+        if (!usePlayerStore.getState().isMuted) this.ytPlayer.unMute?.();
+        this.applyCurrentVolume();
+        this.ytPlayer.playVideo();
+        this.startProgressTicker();
+        setTimeout(() => {
+          if (!valid() || this.videoRetry !== retry || retry.attempts !== attempt || this.isSeeking) return;
+          const time = this.ytPlayer?.getCurrentTime?.() || 0;
+          if (time <= start + 0.2 && !this.isCrossfading) this.retrySameVideo(id);
+        }, 5500);
+      } catch {
+        this.retrySameVideo(id);
+      }
+    }, delay);
+  }
+
   private async resolveAndPlayAlternate(originalQuery: string, failedId?: string, djStartup = false) {
+    // Once a YouTube upload has been selected, never run another catalog lookup.
+    if (this.currentVideoId && /^[\w-]{11}$/.test(this.currentVideoId)) {
+      if (!failedId || failedId === this.currentVideoId) this.retrySameVideo(this.currentVideoId);
+      return;
+    }
     playbackMetrics.retry(this.playSequenceId);
     if (failedId) {
       this.failedVideoIds.add(failedId);
@@ -6191,7 +6258,7 @@ class AudioEngine {
       const candidates = track ? await this.fetchSourceCandidates(track) : [];
       const pick = candidates.find((c) => !this.failedVideoIds.has(c.videoId) && c.videoId !== this.currentVideoId && c.match &&
         track && judgeSource(track, c.title, c.artist, c.durationSec).ok);
-      const videoId = pick?.videoId || candidates.find(c => c.videoId !== this.currentVideoId && !this.failedVideoIds.has(c.videoId))?.videoId || null;
+      const videoId = pick?.videoId || null;
 
       if (isStale()) return;
 
@@ -6405,6 +6472,7 @@ class AudioEngine {
   }
 
   public pause() {
+    this.videoRetry = null;
     this.wasPlayingBeforeInterruption = false;
     this.isSystemInterrupted = false;
     this.interruptionTimestamp = 0;
@@ -6450,6 +6518,8 @@ class AudioEngine {
   }
 
   public resume() {
+    const failed = this.videoRetry;
+    this.videoRetry = null;
     this.wasPlayingBeforeInterruption = false;
     this.isSystemInterrupted = false;
     this.interruptionTimestamp = 0;
@@ -6461,6 +6531,13 @@ class AudioEngine {
     const currentTrack = usePlayerStore.getState().currentTrack;
     const cleanCurrent = currentTrack ? AudioEngine.cleanId(currentTrack.id) : '';
     const cleanEngine = this.currentTrackId ? AudioEngine.cleanId(this.currentTrackId) : '';
+    if (failed && failed.id === this.currentVideoId && failed.seq === this.playSequenceId && cleanCurrent === cleanEngine &&
+        failed.attempts >= 3 && this.ytPlayer?.loadVideoById) {
+      this.activeEngine = 'youtube';
+      this.lastTrackStartTime = this.lastObservedAdvanceTime = Date.now();
+      this.isTransitioning = false;
+      this.ytPlayer.loadVideoById({videoId:failed.id, startSeconds:failed.position});
+    }
     const missingSource =
       this.activeEngine === 'youtube' ? !this.currentVideoId : !this.audio?.currentSrc;
 
@@ -6590,6 +6667,7 @@ class AudioEngine {
   }
 
   public seek(seconds: number) {
+    this.videoRetry = null;
     if (!isFinite(seconds)) return;
     seconds = Math.max(0, seconds);
     if (this.playlistMixActive()) this.djSeekTarget = { sequence: this.playSequenceId, seconds };

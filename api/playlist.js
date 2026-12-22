@@ -558,7 +558,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
 
         if (allItems.length > 0) {
           const tracks = allItems.map((it, idx) => {
-            const tr = it.track || it;
+            const tr = it?.track || it?.item || it;
             const cover = toHDImage(tr.album?.images?.[0]?.url || 'https://misc.scdn.co/liked-songs/liked-songs-640.jpg');
             return {
               id: tr.id || `liked-song-${idx}`,
@@ -849,7 +849,8 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
             }
 
             const tracks = rawItems.map((c, idx) => {
-              const tr = c.itemV2?.data || c.item?.data || c.track || c;
+              const tr = c?.itemV2?.data || c?.item?.data || c?.track || c?.item || c;
+              if (!tr?.name || (!tr.uri && !tr.id)) return null;
               const explicitTrackArt =
                 tr.albumOfTrack?.coverArt?.sources?.find(s => (s.height || 0) >= 300)?.url ||
                 tr.albumOfTrack?.coverArt?.sources?.[0]?.url ||
@@ -873,7 +874,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
                 preview_url: tr.preview_url || null,
                 added_at: c.addedAt?.isoString || 'Reciente',
               };
-            });
+            }).filter(Boolean);
 
             const rawBanner =
               pl.visualIdentity?.image?.[0]?.url ||
@@ -901,8 +902,10 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
               },
               _cachedAt: Date.now(),
             };
-            MEMORY_PLAYLIST_CACHE.set(cleanId, result);
-            return result;
+            if (tracks.length) {
+              MEMORY_PLAYLIST_CACHE.set(cleanId, result);
+              return result;
+            }
           }
         }
       } catch (err) {
@@ -926,10 +929,11 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
           if (plData && plData.name) {
             const rawCover = plData.images?.[0]?.url || '';
             const coverUrl = toHDImage(rawCover);
-            let allItems = Array.isArray(plData.tracks?.items) ? [...plData.tracks.items] : [];
-            let nextUrl = plData.tracks?.next;
+            const page = plData.tracks?.items?.length ? plData.tracks : plData.items ?? plData.tracks;
+            let allItems = Array.isArray(page?.items) ? [...page.items] : [];
+            let nextUrl = page?.next;
             let pageCount = 0;
-            const totalReported = plData.tracks?.total || allItems.length;
+            const totalReported = page?.total || allItems.length;
 
             while (nextUrl && allItems.length < 10000 && pageCount < 200) {
               pageCount++;
@@ -954,7 +958,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
 
             const tracks = allItems
               .map((it, idx) => {
-                const tr = it.track || it;
+                const tr = it?.track || it?.item || it;
                 if (!tr || !tr.name) return null;
                 const trCover = toHDImage(tr.album?.images?.[0]?.url || rawCover);
                 return {
@@ -990,8 +994,10 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
               },
               _cachedAt: Date.now(),
             };
-            MEMORY_PLAYLIST_CACHE.set(cleanId, result);
-            return result;
+            if (tracks.length) {
+              MEMORY_PLAYLIST_CACHE.set(cleanId, result);
+              return result;
+            }
           }
         }
       } catch (err) {
@@ -1031,7 +1037,7 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
           const rawTracks = alb.tracksV2?.items || alb.tracks?.items || [];
 
           const tracks = rawTracks.map((it, idx) => {
-            const tr = it.track || it;
+            const tr = it?.track || it?.item || it;
             const artistNames =
               tr.artists?.items?.map(a => ({ id: a.uri?.split(':').pop() || `art-${idx}`, name: a.profile?.name || a.name })) ||
               (alb.artists?.items || []).map(a => ({ id: a.uri?.split(':').pop() || `art-${idx}`, name: a.profile?.name || a.name })) ||
@@ -1109,8 +1115,9 @@ export async function resolveSpotifyPlaylist(playlistId, { cookie = '', token = 
     return embedFallback;
   }
 
-  // 7. Safe empty fallback
+  // Distinguish an unresolved source from a successfully loaded empty collection.
   return {
+    unavailable: true,
     id: cleanId,
     name: cleanId.replace(/[-_]/g, ' '),
     description: 'Lista de Spotify',
@@ -1300,13 +1307,6 @@ async function resolveYouTubePlaylist(listId) {
         const ytmData = await ytmRes.json();
         tracks = extractYouTubeTracksFromBrowseJson(ytmData, title, author, cleanListId, coverUrl);
       }
-    } catch {}
-  }
-
-  // Last-resort radio fallback when playlist title exists so imported YT playlists never render blank
-  if (tracks.length === 0 && title && title !== 'Playlist de YouTube') {
-    try {
-      tracks = await fetchYtmSeedRadioTracks({ title: title.replace(/\s*-\s*playlist.*$/i, '').trim(), artist: '' }, 16);
     } catch {}
   }
 
@@ -2261,6 +2261,9 @@ export default async function handler(req, res) {
     const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
 
     const result = await resolveSpotifyPlaylist(id, { cookie, token, refresh, offset, limit });
+    if (result?.unavailable && !offset) {
+      return res.status(502).json({ error: 'No se pudo recuperar el contenido de la lista.' });
+    }
     return res.status(200).json(result);
   } catch (err) {
     console.error('[api/playlist] Error:', err.message);

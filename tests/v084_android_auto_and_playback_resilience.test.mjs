@@ -80,8 +80,8 @@ describe('v084: Android Auto & Audio Playback Resilience', () => {
       'AudioEngine must check isExplicitlyPaused on YouTube pause state'
     );
     assert.ok(
-      audioEngine.includes('stuckDurationMs > 28000'),
-      'Stuck playback watchdog must contain 28s auto-skip fallback'
+      audioEngine.includes('stuckDurationMs > 10000') && audioEngine.includes('this.retrySameVideo(this.currentVideoId)'),
+      'Stalled YouTube playback must retry the selected video'
     );
     assert.ok(
       audioEngine.includes('Alternate resolve exhausted or failed, advancing to next song'),

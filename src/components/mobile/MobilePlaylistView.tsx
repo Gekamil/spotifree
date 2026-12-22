@@ -1,3 +1,4 @@
+import { loadPlaylistTracks } from '../../services/loadPlaylistTracks';
 import { mashupsEnabled, subscribeMashups } from '../../utils/mashupSettings';
 import { PlaylistFusion } from '../PlaylistFusion';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
@@ -596,6 +597,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   // Load tracks accurately if playlist only had stub or is an artist
   useEffect(() => {
     let cancelled = false;
+    setLoading(false);
+    setNetworkError(false);
     const switchedPlaylist = prevPlaylistIdRef.current !== cleanId;
     prevPlaylistIdRef.current = cleanId;
     if (switchedPlaylist) {
@@ -802,6 +805,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
         .then(() => {
           if (cancelled) return;
           const fresh = useSpotifreeMixes.getState().mixes.find((m) => m.id === cleanId || m.id === playlist.id);
+          setNetworkError(!fresh?.tracks?.items?.length);
           if (fresh?.tracks?.items && fresh.tracks.items.length > 0) {
             const merged = fresh.tracks.items;
             setTracks(merged);
@@ -814,7 +818,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           setLoading(false);
         })
         .catch(() => {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) { setNetworkError(true); setLoading(false); }
         });
       return;
     }
@@ -939,13 +943,10 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
           : isImportedSpotify
           ? cleanId.replace(/^imported-sp-/i, '')
           : cleanId;
-        const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, {
-          headers,
-          signal: controller.signal,
-        });
-        if (res.ok) {
+        const data = await loadPlaylistTracks(fetchId, headers, controller.signal);
+        if (cancelled) return;
+        if (data) {
           setNetworkError(false);
-          const data = await res.json();
           if (!cancelled && Array.isArray(data.tracks?.items) && data.tracks.items.length > 0) {
             const merged = isLikedPlaylist
               ? deduplicateTracks([...getCustomLikedSongs(user?.id), ...data.tracks.items])
@@ -2314,9 +2315,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     <line x1="12" y1="20" x2="12.01" y2="20" />
                   </svg>
                 </div>
-                <h3 className="text-base font-bold text-white mb-1.5 font-['SpotifyMixUITitle']">Sin conexión a Internet</h3>
+                <h3 className="text-base font-bold text-white mb-1.5 font-['SpotifyMixUITitle']">{navigator.onLine === false ? 'Sin conexión a Internet' : 'No se pudo cargar la lista'}</h3>
                 <p className="text-xs text-[#b3b3b3] max-w-xs mb-5">
-                  Comprueba tu conexión de red o el modo avión. El contenido de esta playlist no está disponible sin conexión porque aún no se ha descargado.
+                  {navigator.onLine === false ? 'Comprueba tu conexión de red o el modo avión. El contenido de esta playlist no está disponible sin conexión porque aún no se ha descargado.' : 'El proveedor no ha devuelto las canciones. Inténtalo de nuevo o comprueba si la lista sigue siendo pública.'}
                 </p>
                 <div className="flex items-center gap-3">
                   <button

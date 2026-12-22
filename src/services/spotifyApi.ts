@@ -829,32 +829,6 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
       }));
     }
 
-    if (playlists.length === 0) {
-      const topCover = tracks[0]?.album?.images?.[0]?.url || 'https://i.scdn.co/image/ab67706f00000002acc0778b688c66b07afc5426';
-      const secondCover = tracks[1]?.album?.images?.[0]?.url || 'https://i.scdn.co/image/ab67706f000000022072b736ac89da8c376e3fe6';
-      const thirdCover = albums[0]?.images?.[0]?.url || topCover;
-
-      playlists = [
-        {
-          id: `search-pl-${cleanQ.toLowerCase().replace(/\s+/g, '-')}`,
-          name: `This Is ${cleanQ.charAt(0).toUpperCase() + cleanQ.slice(1)}`,
-          images: [{ url: topCover }],
-          owner: { display_name: 'Spotify' },
-        },
-        {
-          id: `search-mix-${cleanQ.toLowerCase().replace(/\s+/g, '-')}`,
-          name: `Mix de ${cleanQ.charAt(0).toUpperCase() + cleanQ.slice(1)}`,
-          images: [{ url: secondCover }],
-          owner: { display_name: 'Spotify' },
-        },
-        {
-          id: `search-radio-${cleanQ.toLowerCase().replace(/\s+/g, '-')}`,
-          name: `Radio de ${cleanQ.charAt(0).toUpperCase() + cleanQ.slice(1)}`,
-          images: [{ url: thirdCover }],
-          owner: { display_name: 'Spotify' },
-        },
-      ];
-    }
   } catch (err) {
     console.error('Parallel search enrichment failed:', err);
   }

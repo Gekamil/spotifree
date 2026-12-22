@@ -115,6 +115,58 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
     usePlayerStore.isSkippingLock = false;
   }
 
+  it('merges smart picks into the live queue when YouTube fails and preserves manual additions', async (t) => {
+    resetPlayer('smart');
+    const [current, next, manual] = makeTracks(3);
+    const picks = makeTracks(15).slice(3);
+    let resolve;
+    const pending = new Promise(done => { resolve = done; });
+    t.mock.method(globalThis, 'fetch', async url => {
+      if (url.startsWith('/api/audio/')) throw new Error('YouTube timeout');
+      assert.match(url, /^\/api\/playlist\?/);
+      return pending;
+    });
+    usePlayerStore.setState({ currentTrack: current, queue: [current,next], originalQueue: [current,next] });
+    const load = usePlayerStore.getState().populateSmartShuffleRecommendations();
+    usePlayerStore.getState().addToQueue(manual);
+    resolve(Response.json({tracks: [current, manual, ...picks, ...picks]}));
+    await load;
+    const s = usePlayerStore.getState();
+    const upcoming = s.getUpcomingTracks(30);
+    assert.ok(upcoming.length >= 10);
+    assert.equal(s.getNextTrack().id, upcoming[0].id);
+    assert.equal(upcoming[0].id, manual.id);
+    assert.ok(upcoming[1].isSmartRecommendation);
+    assert.deepEqual(upcoming.filter(x => !x.isSmartRecommendation).map(x => x.id), [manual.id, next.id]);
+    assert.equal(new Set(upcoming.map(x => x.id)).size, upcoming.length);
+    s.setShuffleMode('all');
+    assert.deepEqual(usePlayerStore.getState().queue.map(x => x.id).sort(), [current.id,next.id,manual.id].sort());
+  });
+
+  it('moves played and distant manual picks into the upcoming shuffle once and in order', () => {
+    resetPlayer('all');
+    const tracks = makeTracks(50);
+    usePlayerStore.setState({currentTrack: tracks[2], queue: tracks, originalQueue: tracks});
+    const s = usePlayerStore.getState();
+    s.addToQueue(tracks[0]);
+    s.addToQueue(tracks[49]);
+    assert.deepEqual(s.getUpcomingTracks(2).map(t => t.id),[tracks[0].id,tracks[49].id]);
+    assert.equal(s.getNextTrack().id, tracks[0].id);
+    assert.equal(usePlayerStore.getState().queue.length, 50);
+    assert.deepEqual(usePlayerStore.getState().originalQueue, tracks);
+  });
+
+  it('ignores a late batch after changing the current track', async t => {
+    resetPlayer('smart');
+    const [current,next,other] = makeTracks(3);
+    usePlayerStore.setState({currentTrack: current, queue: [current,next], originalQueue: [current,next]});
+    t.mock.method(globalThis, 'fetch', async () => Response.json({tracks:[other]}));
+    const load = usePlayerStore.getState().populateSmartShuffleRecommendations();
+    usePlayerStore.setState({currentTrack: next});
+    await load;
+    assert.deepEqual(usePlayerStore.getState().queue, [current,next]);
+  });
+
   it('plays full playlist sequentially when starting from first track and stops cleanly at end', () => {
     const tracks = makeTracks(5, 'pl-seq');
     resetPlayer('off');

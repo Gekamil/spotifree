@@ -74,8 +74,9 @@ describe('v172: Karaoke Validation, Exit Continuity & Community Audio Sources', 
       'switchSource must automatically trigger playback upon source change'
     );
     assert.ok(
-      audioEngineSource.includes('Switched YouTube source stalled, rescuing via HTML5 stream'),
-      'switchSource must implement watchdog rescue via HTML5 stream when YouTube stalls'
+      audioEngineSource.includes('this.retrySameVideo(target)') &&
+        audioEngineSource.includes('this.ytPlayer.loadVideoById({videoId:id, startSeconds:start})'),
+      'A stalled manual selection must keep the requested video and timestamp'
     );
   });
 

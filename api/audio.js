@@ -1626,6 +1626,7 @@ export default async function handler(req, res) {
       const clientRangeHeader = req.headers.range;
       const preferCompact = action === 'download' && !clientRangeHeader;
       const allowOpus = action === 'stream' && req.query?.opus === '1';
+      const exact = action === 'stream' && req.query?.exact === '1' && /^[\w-]{11}$/.test(explicitId);
       const initialChunkCap = action === 'stream' ? 393_216 : 3_145_728;
       const openTailChunkCap = action === 'stream' ? 1_048_576 : 3_145_728;
 
@@ -1649,6 +1650,7 @@ export default async function handler(req, res) {
           ? await extractBestAudioInfo(curVideoId, preferCompact, true, allowOpus)
           : null;
         if (refreshed?.url) return refreshed;
+        if (exact) return null;
         const { audioInfo: fallbackInfo } = await resolveBestAudioStreamSource({
           q,
           rawTitle,
@@ -1660,14 +1662,11 @@ export default async function handler(req, res) {
         return fallbackInfo;
       };
 
-      let { audioInfo, videoId } = await resolveBestAudioStreamSource({
-        q,
-        rawTitle,
-        rawArtist,
-        expectedDurationSec,
-        explicitId,
-        preferCompact, allowOpus,
-      });
+      let { audioInfo, videoId } = exact
+        ? { audioInfo: await extractBestAudioInfo(explicitId, preferCompact, false, allowOpus), videoId: explicitId }
+        : await resolveBestAudioStreamSource({
+            q, rawTitle, rawArtist, expectedDurationSec, explicitId, preferCompact, allowOpus,
+          });
 
       // Retry once forcing fresh stream extraction if cached URL fails upstream
       for (let attempt = 0; attempt < 2 && audioInfo; attempt++) {
@@ -1734,6 +1733,7 @@ export default async function handler(req, res) {
               if (audioInfo.unverifiedDirect && startOffset === 0) {
                 const sniff = sniffAudioSignature(buf.subarray(0, 32));
                 if (!sniff.valid || totalLen < 40_000) {
+                  if (exact) break;
                   invalidateSoundCloudTrackCache(audioInfo.id);
                   if (attempt === 0) {
                     const { audioInfo: crossFallback } = await resolveBestAudioStreamSource({
@@ -1789,7 +1789,7 @@ export default async function handler(req, res) {
       }
 
       // Only return 30s preview if caller explicitly allowed preview mode; NEVER disguise 30s preview as full download!
-      if (allowPreview) {
+      if (allowPreview && !exact) {
         try {
           const queryParts = q.split(/\s*[-–—]\s*/);
           const title = rawTitle || (queryParts.length > 1 ? queryParts[1] : q);

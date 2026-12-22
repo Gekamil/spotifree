@@ -1,3 +1,4 @@
+import { loadPlaylistTracks } from '../../services/loadPlaylistTracks';
 import { mashupsEnabled, subscribeMashups } from '../../utils/mashupSettings';
 import { PlaylistFusion } from '../PlaylistFusion';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
@@ -1195,11 +1196,20 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
           }
           return;
         }
+        if (mapped.length) {
+          setLoading(false);
+          if (pendingPlayAllRef.current) {
+            pendingPlayAllRef.current = false;
+            handlePlayAll(mapped);
+          }
+          return;
+        }
         setLoading(true);
         refreshSpotifreeMixes(true)
           .then(() => {
             if (cancelled) return;
             const fresh = useSpotifreeMixes.getState().mixes.find((m) => m.id === playlist.id);
+            setNetworkError(!fresh?.tracks?.items?.length);
             if (fresh?.tracks?.items && fresh.tracks.items.length > 0) {
               setDynamicTracks(fresh.tracks.items);
               setDynamicPlaylist((prev) => ({ ...prev, ...fresh, tracks: fresh.tracks }));
@@ -1211,7 +1221,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             }
           })
           .catch(() => {
-            if (!cancelled) setLoading(false);
+            if (!cancelled) { setNetworkError(true); setLoading(false); }
           });
         return;
       }
@@ -1267,7 +1277,6 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         !playlist.id.startsWith('sf-') &&
         (playlist.type === 'artist' ||
           playlist.description === 'Artista' ||
-          playlist.description?.toLowerCase().includes('artista') ||
           (playlist as any).is_artist === true ||
           playlist.id.startsWith('art-') ||
           playlist.id.startsWith('artist-'))
@@ -1507,13 +1516,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
 
         // Always query with refresh=1 when revalidating or fetching Liked Songs / incomplete lists
-        const res = await fetch(`/api/spotify/playlist/${encodeURIComponent(fetchId)}?refresh=1`, {
-          headers,
-          signal: activeAbortController.signal,
-        });
-        if (res.ok) {
+        const data = await loadPlaylistTracks(fetchId, headers, activeAbortController.signal);
+        if (cancelled) return;
+        if (data) {
           setNetworkError(false);
-          const data = await res.json();
           if (!cancelled && Array.isArray(data.tracks?.items) && data.tracks.items.length > 0) {
             const removedSet = getRemovedTrackIdsForPlaylist(playlist.id);
             const isNotRemoved = (t: Track) => {
@@ -1785,7 +1791,6 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const isLibraryPlaylist = allUserPlaylists.some((p) => p.id === dynamicPlaylist.id && (p as any).type !== 'artist');
   const isArtist = !dynamicPlaylist.id.startsWith('sf-') && !isLibraryPlaylist && Boolean(
     dynamicPlaylist.description?.toLowerCase() === 'artista' ||
-    dynamicPlaylist.description?.toLowerCase().includes('artista') ||
     (dynamicPlaylist as any).type === 'artist' ||
     (dynamicPlaylist as any).is_artist === true ||
     dynamicPlaylist.id.startsWith('art-') ||
@@ -2948,10 +2953,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               </svg>
             </div>
             <h2 className="text-2xl font-black text-white font-['SpotifyMixUITitle'] mb-2">
-              Sin conexión a Internet
+              {navigator.onLine === false ? 'Sin conexión a Internet' : 'No se pudo cargar la lista'}
             </h2>
             <p className="text-sm text-[#b3b3b3] leading-relaxed mb-6 max-w-md">
-              No se han podido cargar las canciones de esta playlist porque no tienes conexión de red o Wi-Fi. Comprueba tu conexión a Internet o escucha tu música descargada.
+              {navigator.onLine === false ? 'No se han podido cargar las canciones de esta playlist porque no tienes conexión de red o Wi-Fi. Comprueba tu conexión a Internet o escucha tu música descargada.' : 'El proveedor no ha devuelto las canciones. Inténtalo de nuevo o comprueba si la lista sigue siendo pública.'}
             </p>
             <div className="flex items-center gap-3">
               <button

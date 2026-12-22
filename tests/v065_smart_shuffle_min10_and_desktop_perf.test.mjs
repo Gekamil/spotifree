@@ -21,17 +21,8 @@ test('v065 - 1. Smart Shuffle ensures minimum 10 upcoming tracks & shuffles play
     'Should enforce MIN_UPCOMING = 10 in populateSmartShuffleRecommendations'
   );
 
-  // Verify replenishment logic ensuring upcoming tracks >= MIN_UPCOMING
-  assert.ok(
-    content.includes('while (upcoming.length < MIN_UPCOMING && rIdx < recommendedCandidates.length)'),
-    'Should guarantee upcoming tracks >= MIN_UPCOMING by filling from recommended candidates'
-  );
-
-  // Verify interleaving logic when playlist has few tracks (<= 4 tracks)
-  assert.ok(
-    content.includes('if (shuffledPlaylistTracks.length <= 4)'),
-    'Should have specialized interleaving for playlists with few tracks'
-  );
+  // Runtime coverage of interleaving and minimum queue size lives in v210.
+  assert.ok(content.includes('live.queue.slice(index + 1)'), 'Use the queue as it exists when the response arrives');
 
   // Verify nextTrack replenishes if upcoming tracks < 10
   assert.ok(
