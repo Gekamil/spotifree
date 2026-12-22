@@ -76,11 +76,11 @@ test('v056 - 4. Shuffle mode toggle and queue integrity', async (t) => {
   const storeCode = fs.readFileSync(storeFile, 'utf8');
 
   assert.ok(storeCode.includes('isNavigatingHistory: boolean = false'), 'playTrack should support isNavigatingHistory flag');
-  assert.ok(storeCode.includes('originalQueue: state.originalQueue.length > 0 ? state.originalQueue : baseTracks'), 'originalQueue must be preserved when shuffle is toggled on');
+  assert.ok(storeCode.includes('originalQueue: state.originalQueue.length > 1 ? state.originalQueue : baseTracks'), 'originalQueue must be preserved when shuffle is toggled on');
   assert.ok(storeCode.includes('originalQueue: cleanQueue'), 'originalQueue must be preserved when shuffle is toggled off');
 
   const playlistFile = path.join(root, 'src', 'components', 'mobile', 'MobilePlaylistView.tsx');
   const playlistCode = fs.readFileSync(playlistFile, 'utf8');
 
-  assert.ok(playlistCode.includes('playTrack(track, displayTracks, playlist.id, playlist.name)'), 'MobilePlaylistView must pass clean un-shuffled displayTracks into playTrack');
+  assert.ok(playlistCode.includes('playTrack(clickedTrack, playableTracks.length > 0 ? playableTracks : [clickedTrack], playlist.id, activePlaylist.name || playlist.name)'), 'MobilePlaylistView must pass clean un-shuffled playable tracks into playTrack');
 });

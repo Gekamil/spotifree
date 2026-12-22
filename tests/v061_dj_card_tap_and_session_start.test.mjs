@@ -75,9 +75,9 @@ describe('Spotifree v0.6.1: DJ Card Tap Responsiveness & Bulletproof Session Sta
 
     // Instant ducked track playback
     assert.ok(
-      aidjServiceSource.includes('audioEngine.setDuckedVolume') &&
+      aidjVoiceServiceSource.includes('audioEngine.setDuckedVolume') &&
       aidjServiceSource.includes('usePlayerStore.getState().playTrack'),
-      'DJ must start playback immediately with ducked volume so user never experiences dead silence'
+      'DJ must start playback and duck during speech so user never experiences dead silence'
     );
 
     // djSpeak safety timeout with Promise.race
@@ -108,8 +108,8 @@ describe('Spotifree v0.6.1: DJ Card Tap Responsiveness & Bulletproof Session Sta
 
     // fetchSpeech timeout
     assert.ok(
-      aidjVoiceServiceSource.includes('AbortSignal.timeout'),
-      'fetchSpeech must use AbortSignal timeout to avoid hanging on slow network'
+      aidjVoiceServiceSource.includes('setTimeout(()=>controller.abort()'),
+      'fetchSpeech must abort on timeout to avoid hanging on slow network'
     );
   });
 });

@@ -62,17 +62,17 @@ test('Zero-Emoji Rule enforced across Spotlight, shareLinks, RightSidebar, Conte
 
 test('shareLinks generates functional Spotifree URLs with public domain instead of external Spotify links', () => {
   const plUrl = buildPlaylistShareUrl('spotify:playlist:37i9dQZF1DXcBWIGoYBM5M?si=abc');
-  assert.equal(plUrl, 'https://spotifreeweb.vercel.app/?playlist=37i9dQZF1DXcBWIGoYBM5M');
+  assert.equal(plUrl, 'https://www.spotifree.es/?playlist=37i9dQZF1DXcBWIGoYBM5M');
 
   const plSnapUrl = buildPlaylistShareUrl('custom_123', 'SP98765');
-  assert.equal(plSnapUrl, 'https://spotifreeweb.vercel.app/?playlist=custom_123&share=SP98765');
+  assert.equal(plSnapUrl, 'https://www.spotifree.es/?playlist=custom_123&share=SP98765');
 
   const trUrl = buildTrackShareUrl('spotify:track:4cOdK2wGLETKBW3PvgPWqT', 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M');
-  assert.equal(trUrl, 'https://spotifreeweb.vercel.app/?track=4cOdK2wGLETKBW3PvgPWqT&playlist=37i9dQZF1DXcBWIGoYBM5M');
+  assert.equal(trUrl, 'https://www.spotifree.es/?track=4cOdK2wGLETKBW3PvgPWqT&playlist=37i9dQZF1DXcBWIGoYBM5M');
   assert.equal(trUrl.includes('open.spotify.com'), false, 'Share link must point to Spotifree app rather than open.spotify.com');
 
   const artUrl = buildArtistShareUrl('art-malcolm-todd');
-  assert.equal(artUrl, 'https://spotifreeweb.vercel.app/?artist=art-malcolm-todd');
+  assert.equal(artUrl, 'https://www.spotifree.es/?artist=art-malcolm-todd');
 });
 
 test('DesktopSpotlightCard renders tall Canvas-on-hover card with multi-source Muestra, options, library +, and white Play', () => {

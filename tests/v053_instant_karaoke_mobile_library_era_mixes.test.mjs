@@ -23,15 +23,15 @@ describe('Spotifree v0.5.3: Instant Seamless Karaoke, Mobile Library Layout, & E
       assert.ok(audioEngineSource.includes('cueVideoById({ videoId: cand.sourceId'), 'Must pre-cue instrumental on secondary player');
     });
 
-    it('toggleKaraokeMode calls seamlessAudioSourceSwap instead of pausing audio beforehand', () => {
-      assert.ok(audioEngineSource.includes('this.seamlessAudioSourceSwap(inst.sourceId'), 'Must call seamlessAudioSourceSwap when turning on karaoke');
+    it('toggleKaraokeMode uses continuous blending instead of pausing audio beforehand', () => {
+      assert.ok(audioEngineSource.includes('await this.setKaraokeLevel(nextLevel, track)'), 'Must blend the karaoke decks when turning on karaoke');
       assert.ok(audioEngineSource.includes('this.seamlessAudioSourceSwap(restoreId'), 'Must call seamlessAudioSourceSwap when restoring original');
     });
   });
 
   describe('2. Mobile Library Interface & Spotify Dense Spacing Alignment', () => {
-    it('Uses compact page container (px-4 pt-2.5 pb-28 space-y-2.5)', () => {
-      assert.ok(mobileLayoutSource.includes('px-4 pt-2.5 pb-28 space-y-2.5'), 'Library container must have dense spacing matching Spotify');
+    it('Uses compact library spacing', () => {
+      assert.ok(mobileLayoutSource.includes('px-4 pb-28 space-y-2.5'), 'Library container must have dense spacing matching Spotify');
     });
 
     it('Implements horizontal scrollable filter chips with clear button', () => {

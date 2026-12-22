@@ -53,11 +53,21 @@ test('Spotifree v0.5.9: 100% Full SoundCloud Playlist Import Preservation & Resi
     );
   });
 
-  await t.test('5. Real SoundCloud playlist imports 100% of tracks (78 out of 78)', async () => {
+  await t.test('5. Import every track currently listed by the public SoundCloud playlist', async (t) => {
+    const original = globalThis.fetch;
+    let expected;
+    t.mock.method(globalThis,'fetch',async (...args)=>{
+      const response = await original(...args);
+      if (response.ok && new URL(response.url).pathname === '/resolve') {
+        expected = (await response.clone().json()).track_count;
+      }
+      return response;
+    });
     const pl = await readExternalPlaylist('https://soundcloud.com/hard-music-entertainment/sets/novedades-verano-2-2');
     assert.ok(pl, 'Playlist should resolve successfully');
     assert.strictEqual(pl.source, 'soundcloud');
-    assert.ok(pl.tracks.length >= 70, `Expected at least 70 tracks, got ${pl.tracks.length}`);
+    assert.ok(expected > 0);
+    assert.equal(pl.tracks.length, expected);
     assert.ok(pl.tracks[0].title, 'First track should have title');
     assert.ok(pl.tracks[0].artist, 'First track should have artist');
     assert.ok(pl.tracks[0].trackObj, 'First track should have trackObj');

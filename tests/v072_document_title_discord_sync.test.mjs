@@ -9,7 +9,7 @@ test('v072: usePlayerStore exports and defines updateDocumentTitle', () => {
 
   assert.ok(content.includes('export function updateDocumentTitle'), 'updateDocumentTitle must be exported');
   assert.ok(content.includes('document.title = artist ? `${track.name} • ${artist}` : `${track.name} • Spotifree`'), 'Document title formatting must follow Track • Artist pattern');
-  assert.ok(content.includes('updateDocumentTitle(track, true)'), 'updateMediaSessionTrack must invoke updateDocumentTitle');
+  assert.ok(content.includes('updateDocumentTitle(track, isPlaying)'), 'updateMediaSessionTrack must invoke updateDocumentTitle');
   assert.ok(content.includes('updateDocumentTitle(get().currentTrack, nextState)'), 'togglePlay must sync document.title');
 });
 

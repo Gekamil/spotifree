@@ -96,10 +96,11 @@ describe('Spotifree v0.5.2: Recommendation Engine, Fullscreen Lyrics, Karaoke Sl
       assert.strictEqual(verdict.ok, false, 'Should reject short snippet/teaser');
     });
 
-    it('Fixes latency: verifyPlayingSource silences volume to 0 immediately and triggers on tick 0', () => {
-      assert.ok(audioEngineSource.includes('this.ytPlayer.setVolume(0)'), 'Must mute playback immediately on mismatch detection');
-      assert.ok(!audioEngineSource.includes('curSec < 1.5'), 'Must not wait 1.5 seconds before detecting mismatch');
-      assert.ok(audioEngineSource.includes('this.verifyPlayingSource(0'), 'Must trigger verification on playback state change');
+    it('checks metadata without interrupting playable audio', () => {
+      const verifier = audioEngineSource.split('private verifyPlayingSource(')[1].split('public async resolveVideoId')[0];
+      assert.match(verifier,/judgeSource\(/);
+      assert.doesNotMatch(verifier,/this\.pause\(|setVolume|switchSource/);
+      assert.ok(audioEngineSource.includes('this.verifyPlayingSource(0'));
     });
 
     it('Fixes latency: resolveVideoId pre-validates candidates before cueing/playing', () => {

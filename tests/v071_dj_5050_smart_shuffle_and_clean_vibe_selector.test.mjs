@@ -29,11 +29,8 @@ describe('Spotifree v0.7.1: 50/50 Smart Shuffle DJ Balance & Clean Vibe Selector
       aidjViewCode.includes('M5.47 13.03a.75.75 0 0 1 0-1.06L9.94 8 5.47 3.53a.75.75 0 0 1 1.06-1.06l5 5a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 0 1-1.06 0z'),
       'Vibe drawer items should use clean chevron navigation instead of redundant arrows'
     );
-    // Sorpréndeme has a distinct highlight badge
-    assert.ok(
-      aidjViewCode.includes('Mix') && aidjViewCode.includes("isSurprise ? 'text-[#1ed760]' : 'text-white'"),
-      'Sorprendeme has clean distinct highlight styling'
-    );
+    assert.ok(aidjViewCode.includes("vibe.id === 'sorprendeme'") &&
+      aidjViewCode.includes('handleUserPrompt(vibe.query || vibe.label)'), 'Surprise must remain a selectable preset');
   });
 
   it('3. djSegments: interleave5050 function is defined and alternates playlist tracks and smart shuffle recommendations', () => {

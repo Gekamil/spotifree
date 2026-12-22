@@ -126,8 +126,10 @@ describe('Spotifree v1.1 Multi-Account Isolation and Ghost Audio Elimination', (
     const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
     const changelog = fs.readFileSync(path.resolve('src/data/changelog.ts'), 'utf8');
 
-    assert.ok(['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.6.1', '1.7.0', '1.7.1'].includes(pkg.version));
-    assert.ok(/export const APP_VERSION = '1\.[1-9]+(\.[0-9]+)?';/.test(changelog));
+    assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+    const [major, minor] = pkg.version.split('.').map(Number);
+    assert.ok(major > 1 || (major === 1 && minor >= 1));
+    assert.equal(changelog.match(/export const APP_VERSION = '([^']+)'/)[1], JSON.parse(fs.readFileSync('package.json','utf8')).version);
     assert.ok(changelog.includes("version: '1.1'"));
     assert.ok(changelog.includes('Aislamiento estricto multicuenta'));
     assert.ok(changelog.includes('Eliminación de audio fantasma'));
@@ -299,7 +301,7 @@ describe('Spotifree v1.1 Multi-Account Isolation and Ghost Audio Elimination', (
     const audioControllerSrc = fs.readFileSync(path.resolve('src/components/common/AudioController.tsx'), 'utf8');
 
     // Check getLocalDataToMerge targetUid guard
-    assert.ok(authSrc.includes('targetUid && activeUser !== targetUid'));
+    assert.ok(/targetUid\s*&&\s*activeUser !== targetUid/.test(authSrc));
 
     // Check logout teardown
     assert.ok(authSrc.includes('audioEngine.pause()'));
@@ -437,6 +439,15 @@ describe('Spotifree v1.1 Multi-Account Isolation and Ghost Audio Elimination', (
     const cloudNewer = { ...cloudOlder, playlists: [{ id: 'cloud-pl', name: 'Cloud', tracks: { total: 0, items: [] } }], updatedAt: 9000 };
     const resNewerCloud = reconcileAccountWithLocalSnapshot(cloudNewer, localNewer);
     assert.equal(resNewerCloud.hasNewerLocal, false);
+    assert.equal(resNewerCloud.hasUnsyncedLists, true);
+    assert.ok(resNewerCloud.account.playlists.some(p=>p.id==='saved-before-exit'));
+    const deleted = reconcileAccountWithLocalSnapshot({...cloudNewer,deletedPlaylistIds:['saved-before-exit']},localNewer);
+    assert.equal(deleted.hasUnsyncedLists,false);
+    assert.equal(deleted.account.playlists.some(p=>p.id==='saved-before-exit'),false);
+    const foreign = reconcileAccountWithLocalSnapshot(cloudNewer,{...localNewer,uid:'other',updatedAt:10000});
+    assert.equal(foreign.account,cloudNewer);
+    const latest = reconcileAccountWithLocalSnapshot({...cloudNewer,stats:{name:'new'}},{...localNewer,stats:{name:'old',local:true}});
+    assert.deepEqual(latest.account.stats,{name:'new',local:true});
     assert.equal(resNewerCloud.account.playlists[0].id, 'cloud-pl');
   });
 });

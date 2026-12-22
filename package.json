@@ -1,7 +1,7 @@
 {
   "name": "delightful-borg",
   "private": true,
-  "version": "2.2.1",
+  "version": "2.2.2",
   "license": "AGPL-3.0-only",
   "author": "Jorge (Gekamil)",
   "type": "module",
@@ -56,7 +56,7 @@
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^3.4.19",
     "typescript": "~6.0.3",
-    "vite": "^8.3.4",
+    "vite": "^8.3.7",
     "youtubei.js": "^18.3.0",
     "zustand": "^5.0.16"
   },
@@ -64,6 +64,7 @@
     "oxlint": "^1.88.0"
   },
   "overrides": {
-    "tar": "^8.0.2"
+    "tar": "^8.0.2",
+    "plist": "5.0.1"
   }
 }

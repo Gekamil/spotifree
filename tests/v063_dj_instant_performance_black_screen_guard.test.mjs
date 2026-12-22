@@ -10,7 +10,7 @@ describe('Spotifree v0.6.3: Instant DJ Performance, Always-Speaking Preview & Bl
   it('1. Track sanitization & null safety in usePlayerStore.ts', () => {
     const code = readRel('src/store/usePlayerStore.ts');
     assert.ok(code.includes('export function sanitizeTrack('), 'Must export sanitizeTrack helper');
-    assert.ok(code.includes('safeTrack = sanitizeTrack(track)'), 'playTrack must sanitize incoming track');
+    assert.ok(code.includes('hydrateTrackCoverSync(sanitizeTrack(track))'), 'playTrack must sanitize incoming track');
     assert.ok(code.includes('art-unknown') && code.includes('Desconocido'), 'Must provide safe fallback artist when empty');
     assert.ok(code.includes('console.warn(\'[MediaSession] nexttrack error:\'') || code.includes('nextTrack error'), 'Must guard nextTrack MediaSession handler with try/catch');
   });
@@ -40,17 +40,17 @@ describe('Spotifree v0.6.3: Instant DJ Performance, Always-Speaking Preview & Bl
   it('5. DJ Instant Audio Startup & Voice Watchdog in aiDJService & aiDJVoiceService', () => {
     const voice = readRel('src/services/aiDJVoiceService.ts');
     assert.ok(voice.includes('isAudioUnlocked'), 'aiDJVoiceService must track isAudioUnlocked to avoid repeated synchronous IPC');
-    assert.ok(voice.includes('AbortSignal.timeout'), 'fetchSpeech must have fast timeout');
+    assert.ok(voice.includes('setTimeout(()=>controller.abort()'), 'fetchSpeech must have fast timeout');
 
     const dj = readRel('src/services/aiDJService.ts');
     assert.ok(dj.includes('audioEngine.restoreDuckedVolume('), 'djSpeak must restore ducked volume with watchdog');
-    assert.ok(dj.includes('!introVoiceHeard'), 'Must restore volume if speech has not started');
+    assert.ok(dj.includes('!introPending || introVoiceHeard) return;'), 'Must restore volume if speech has not started');
   });
 
   it('6. In-memory fast DJ set building without blocking search', () => {
     const seg = readRel('src/services/djSegments.ts');
     assert.ok(seg.includes('library.length < 8') || seg.includes('library.length < 4'), 'Must avoid external search when user library has sufficient tracks');
-    assert.ok(seg.includes('setTimeout(() => resolve(null), 400)'), 'search timeout must be fast 400ms');
+    assert.ok(seg.includes('controller.abort(); resolve(null); }, 2500)') && seg.includes('signal: controller.signal'), 'Slow discovery requests must be cancelled after 2.5 seconds');
   });
 
   it('7. Home DJ Card: Compact Rectangle & Larger Always-Speaking Visualizer', () => {

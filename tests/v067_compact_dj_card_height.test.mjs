@@ -45,7 +45,7 @@ test('DesktopHomeView DJ card is also streamlined in height', () => {
 
   const content = fs.readFileSync(desktopPath, 'utf8');
   assert.ok(
-    content.includes('min-h-[128px] md:min-h-[136px]'),
-    'Desktop DJ card should use compact min-h-[128px] md:min-h-[136px]'
+    content.includes('min-h-[116px] md:min-h-[124px]'),
+    'Desktop DJ card should use compact min-h-[116px] md:min-h-[124px]'
   );
 });

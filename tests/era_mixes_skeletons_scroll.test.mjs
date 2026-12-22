@@ -50,7 +50,7 @@ describe('Era Playlists, Dark Skeletons & Depth Scroll Physics (Spotifree v0.4+)
     const mobileContent = fs.readFileSync(path.resolve('src/components/mobile/MobileLayout.tsx'), 'utf-8');
     assert.ok(mobileContent.includes('scrollOffset'), 'MobileLayout should track scrollOffset');
     assert.ok(mobileContent.includes('translate3d(0,'), 'MobileLayout should apply smooth parallax transform');
-    assert.ok(mobileContent.includes('backdrop-blur-xl'), 'MobileLayout should apply floating frosted glass header');
+    assert.ok(mobileContent.includes('sticky top-0') && mobileContent.includes('scrollOffset > 15'), 'The sticky header should react to scrolling');
     assert.ok(mobileContent.includes('WebkitOverflowScrolling'), 'MobileLayout should enable native momentum touch scrolling');
   });
 

@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.2.1';
+export const APP_VERSION = '2.2.2';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.2.2',
+    date: '22 de diciembre, 2026',
+    title: 'Spotifree 2.2.2 · Cuentas y estabilidad',
+    isLatest: true,
+    highlights: [
+      'Mejor aislamiento de bibliotecas al cambiar de cuenta y al recuperar listas pendientes de sincronizar.',
+      'El DJ cancela las peticiones de voz y descubrimiento que se quedan bloqueadas.',
+      'Actualizaciones de seguridad en las herramientas de desarrollo y compilación.',
+    ],
+  },
   {
     version: '2.2.1',
     date: '22 de diciembre, 2026',
     title: 'Spotifree 2.2.1 · Fuentes de audio y búsqueda',
-    isLatest: true,
     highlights: [
       'El audio sigue sonando cuando los datos de la fuente no coinciden. En Android Auto, pulsa Fuentes de audio y abre la cola para elegir otra versión.',
       'La búsqueda muestra su progreso mientras llegan los resultados de artistas y canciones.',

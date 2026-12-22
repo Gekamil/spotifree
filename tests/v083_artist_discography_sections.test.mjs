@@ -202,7 +202,7 @@ describe('v083: Artist Discography, Playlists & Bio Sections (Desktop + Mobile)'
     assert.ok(desktopCode.indexOf('const [artistDiscography') < desktopCode.indexOf('if (isDJ) {'));
     assert.ok(mobileCode.includes('Remixes, Leaks y Slowed'));
     assert.ok(mobileCode.includes('Fans también escuchan'));
-    assert.ok(mobileCode.includes('playTrack(track, displayTracks, playlist.id, playlist.name)'));
+    assert.ok(mobileCode.includes('playTrack(clickedTrack, playableTracks.length > 0 ? playableTracks : [clickedTrack], playlist.id, activePlaylist.name || playlist.name)'));
 
     // New Spotify artist discovery sections present
     assert.ok(desktopCode.includes('DesktopArtistDiscographySection'));
@@ -224,8 +224,10 @@ describe('v083: Artist Discography, Playlists & Bio Sections (Desktop + Mobile)'
     const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
     const changelog = fs.readFileSync(path.resolve('src/data/changelog.ts'), 'utf8');
 
-    assert.ok(['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.6.1', '1.7.0', '1.7.1'].includes(pkg.version));
-    assert.ok(/export const APP_VERSION = '1\.[2-9]+(\.[0-9]+)?';/.test(changelog));
+    assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+    const [major, minor] = pkg.version.split('.').map(Number);
+    assert.ok(major > 1 || (major === 1 && minor >= 2));
+    assert.equal(changelog.match(/export const APP_VERSION = '([^']+)'/)[1], JSON.parse(fs.readFileSync('package.json','utf8')).version);
     assert.ok(changelog.includes("version: '1.2'"));
   });
 });

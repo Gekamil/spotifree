@@ -97,11 +97,11 @@ describe('Spotifree v0.5.5: Non-Spinning Concentric DJ Halo, Guaranteed DJ Voice
       'Home tab must stay mounted and toggle visibility with hidden class'
     );
     assert.ok(
-      mobileLayoutSource.includes("className={mobileTab === 'search' ? 'px-4 pt-2 pb-28 spf-tab-fade' : 'hidden'}"),
+      mobileLayoutSource.includes("className={mobileTab === 'search' ? 'px-4 pb-28 spf-tab-fade' : 'hidden'}"),
       'Search tab must stay mounted and toggle visibility with hidden class'
     );
     assert.ok(
-      mobileLayoutSource.includes("className={mobileTab === 'library' ? 'px-4 pt-2.5 pb-28 space-y-2.5 spf-tab-fade' : 'hidden'}"),
+      mobileLayoutSource.includes("className={mobileTab === 'library' ? 'px-4 pb-28 space-y-2.5 spf-tab-fade' : 'hidden'}"),
       'Library tab must stay mounted and toggle visibility with hidden class'
     );
   });

@@ -213,9 +213,13 @@ const SEGMENT_TITLES: Record<DJSegmentKind, string> = {
 };
 
 async function searchArtistTracks(artist: string, limit = 8): Promise<Track[]> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const searchPromise = searchSpotify(`artist:"${artist}"`);
-    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
+    const searchPromise = searchSpotify(`artist:"${artist}"`, {signal: controller.signal});
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => { controller.abort(); resolve(null); }, 2500);
+    });
     const res = await Promise.race([searchPromise, timeoutPromise]);
     const items: Track[] = (res as any)?.tracks?.items || [];
     return filterMusicTracksOnly(items)
@@ -223,6 +227,8 @@ async function searchArtistTracks(artist: string, limit = 8): Promise<Track[]> {
       .slice(0, limit);
   } catch {
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 

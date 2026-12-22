@@ -88,10 +88,10 @@ describe('v074: Strict Zero-Emoji Law, DJ Voice Silence on Pause, Dual Audio Pre
       audioEngineSource.includes('secYt.setVolume(instVol)'),
       'Must dynamically set secondary instrumental deck volume'
     );
-    // Real-time Web Audio Notch Filter with fast time constant (0.02s) to prevent audio clicks
+    // Real-time Web Audio center gain with fast time constant (0.02s) to prevent audio clicks
     assert.ok(
-      audioEngineSource.includes('midNode.gain.setTargetAtTime(vocalMidCut, now, 0.02);'),
-      'Must apply Web Audio vocal filter smoothly with 0.02s constant'
+      audioEngineSource.includes('karaokeCenterGain.gain.setTargetAtTime(v, now, 0.02);'),
+      'Must apply Web Audio center gain smoothly with 0.02s constant'
     );
     // LyricsFullscreen slider has zero pointer lag
     assert.ok(

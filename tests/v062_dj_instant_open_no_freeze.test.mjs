@@ -51,7 +51,7 @@ test('Spotifree v0.6.2: DJ Instant Open & Zero Main-Thread Freezing Verification
               aiDJViewCode.includes('setTimeout(() => { prefetchQuickVibeVoices();') ||
               aiDJViewCode.includes('setTimeout'), 'AIDJView must defer voice prefetching');
 
-    assert.ok(aiDJServiceCode.includes('prefetchQuickVibeVoices(cleanName);'), 'aiDJService must prefetch quick vibe voices');
+    assert.ok(aiDJServiceCode.includes('aiDJVoiceService.prefetchPhrase(introText)'), 'aiDJService must prefetch the actual introduction');
     assert.ok(aiDJServiceCode.includes('setTimeout'), 'aiDJService must defer prefetchQuickVibeVoices');
 
     // searchArtistTracks in djSegments must have timeout race guard

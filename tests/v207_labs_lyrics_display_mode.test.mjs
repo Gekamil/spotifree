@@ -7,7 +7,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 
 describe('Spotifree Labs: Synchronized Lyrics Display Mode (word vs line)', () => {
   it('labsService.ts defines LyricsDisplayMode, persists spotifree_labs_lyrics_mode, defaults to word, and syncs on settings-synced', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/services/labsService.ts'), 'utf8');
+    const src = fs.readFileSync(path.join(ROOT, 'src/services/labsService.ts'), 'utf8').replaceAll('\r\n','\n');
 
     assert.ok(src.includes("export type LyricsDisplayMode = 'word' | 'line';"), 'Must export LyricsDisplayMode');
     assert.ok(src.includes("lyricsMode: 'spotifree_labs_lyrics_mode'"), 'Must define KEYS.lyricsMode');
@@ -39,7 +39,7 @@ describe('Spotifree Labs: Synchronized Lyrics Display Mode (word vs line)', () =
   });
 
   it('settingsSync.ts syncs spotifree_labs_lyrics_mode across devices', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/services/settingsSync.ts'), 'utf8');
+    const src = fs.readFileSync(path.join(ROOT, 'src/services/settingsSync.ts'), 'utf8').replaceAll('\r\n','\n');
     assert.ok(
       src.includes("'spotifree_labs_lyrics_mode'"),
       'SYNCED_SETTING_KEYS must include spotifree_labs_lyrics_mode'
@@ -47,7 +47,7 @@ describe('Spotifree Labs: Synchronized Lyrics Display Mode (word vs line)', () =
   });
 
   it('AdvancedSettingsSection.tsx exposes word vs Spotify line radio selector in both Desktop and Mobile Labs', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/components/common/AdvancedSettingsSection.tsx'), 'utf8');
+    const src = fs.readFileSync(path.join(ROOT, 'src/components/common/AdvancedSettingsSection.tsx'), 'utf8').replaceAll('\r\n','\n');
     const desktopStart = src.indexOf('if (desktop) {');
     const desktopEnd = src.indexOf('\n  return (', desktopStart);
     assert.ok(desktopStart >= 0 && desktopEnd > desktopStart);
@@ -73,10 +73,10 @@ describe('Spotifree Labs: Synchronized Lyrics Display Mode (word vs line)', () =
   });
 
   it('DesktopRightSidebar, MobileNowPlayingModal, and LyricsFullscreen respect useEffectiveLyricsDisplayMode', () => {
-    const sidebar = fs.readFileSync(path.join(ROOT, 'src/components/desktop/DesktopRightSidebar.tsx'), 'utf8');
-    const mobileModal = fs.readFileSync(path.join(ROOT, 'src/components/mobile/MobileNowPlayingModal.tsx'), 'utf8');
-    const fullscreen = fs.readFileSync(path.join(ROOT, 'src/components/mobile/LyricsFullscreen.tsx'), 'utf8');
-    const miniplayer = fs.readFileSync(path.join(ROOT, 'src/components/desktop/PlayerExtras.tsx'), 'utf8');
+    const sidebar = fs.readFileSync(path.join(ROOT, 'src/components/desktop/DesktopRightSidebar.tsx'), 'utf8').replaceAll('\r\n','\n');
+    const mobileModal = fs.readFileSync(path.join(ROOT, 'src/components/mobile/MobileNowPlayingModal.tsx'), 'utf8').replaceAll('\r\n','\n');
+    const fullscreen = fs.readFileSync(path.join(ROOT, 'src/components/mobile/LyricsFullscreen.tsx'), 'utf8').replaceAll('\r\n','\n');
+    const miniplayer = fs.readFileSync(path.join(ROOT, 'src/components/desktop/PlayerExtras.tsx'), 'utf8').replaceAll('\r\n','\n');
 
     for (const [name, src, expectedOccurrences] of [
       ['DesktopRightSidebar.tsx', sidebar, 2],
@@ -113,7 +113,7 @@ describe('Spotifree Labs: Synchronized Lyrics Display Mode (word vs line)', () =
     ];
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
     for (const rel of files) {
-      const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      const content = fs.readFileSync(path.join(ROOT, rel), 'utf8').replaceAll('\r\n','\n');
       assert.equal(emojiRe.test(content), false, `Emoji found in ${rel}`);
     }
   });

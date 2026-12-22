@@ -387,7 +387,7 @@ function getActiveSpotifySessionPlaylists(
       session?._cookie || window.localStorage.getItem('user_spotify_cookie')
     );
     const targetCookie = cleanCookieStr(expectedCookie);
-    if (targetCookie && storedCookie && targetCookie !== storedCookie) {
+    if (targetCookie && targetCookie !== storedCookie) {
       return [];
     }
     return list.filter((p) => {
@@ -950,6 +950,15 @@ if (typeof window !== 'undefined') {
   (window as any).__spotifree_syncStats = scheduleCloudStatsSync;
 }
 
+function matchesLinkedSession(id?: string, cookie?: string): boolean {
+  if (!id || !cookie || typeof window === 'undefined') return false;
+  try {
+    const session = JSON.parse(window.localStorage.getItem('spotify_extracted_session') || 'null');
+    const linked = cleanCookieStr(session?._cookie || window.localStorage.getItem('user_spotify_cookie'));
+    return !!linked && session?.user?.id === id && linked === cleanCookieStr(cookie);
+  } catch { return false; }
+}
+
 /**
  * Pushes account data into live React stores (Spotify Store, Player Store, Library)
  * and ensures any cloud-synced Spotify cookie and custom profile are applied.
@@ -965,6 +974,9 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
 
   const previousUserId = useSpotifyDataStore.getState().user?.id;
   const isDifferentUser = Boolean(previousUserId && previousUserId !== userId);
+
+  // Determine ownership before replacing the active identity or linked cookie.
+  const switchingAccount = isDifferentUser && previousUserId !== 'guest' && !matchesLinkedSession(previousUserId, acc.spotifyCookie);
 
   // 0. Set active user identity and load per-user stores
   setActiveUserId(userId);
@@ -988,7 +1000,7 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
 
   // If switching accounts: stop audio and reset player if no remote playback
   if (isDifferentUser) {
-    if (!st.lastPlayback) {
+    if (switchingAccount || !st.lastPlayback) {
       try {
         audioEngine.pause();
         audioEngine.resetForRestoredTrack();
@@ -1079,10 +1091,11 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
       id: userId,
       display_name: displayName,
       email: acc.email,
-      images: images.length > 0 ? images : (s.user?.images || []),
-      bannerUrl: acc.bannerUrl || (s.user as any)?.bannerUrl || null,
-      followers: s.user?.followers || { total: 0 },
+      images: images.length > 0 ? images : switchingAccount ? [] : (s.user?.images || []),
+      bannerUrl: acc.bannerUrl || (!switchingAccount && (s.user as any)?.bannerUrl) || null,
+      followers: (!switchingAccount && s.user?.followers) || { total: 0 },
     } as any,
+    ...(switchingAccount ? { playlists: [], playlistDetailsCache: {}, dynamicShelves: [], quickAccessCards: [] } : {}),
     ...(isDifferentUser ? { recentlyPlayed: [], topArtists: [], topTracks: [] } : {}),
   }));
 
@@ -1171,17 +1184,12 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
       });
       // Preserve locally created/imported custom playlists and, for the same active user or linked
       // Spotify session, never let an empty/partial cloud snapshot wipe existing library playlists.
-      const storeCookieMatches = Boolean(
-        acc.spotifyCookie &&
-          typeof window !== 'undefined' &&
-          cleanCookieStr(window.localStorage.getItem('user_spotify_cookie')) === cleanCookieStr(acc.spotifyCookie)
-      );
-      const preserveExistingStoreLists = !isDifferentUser || storeCookieMatches;
+      const preserveExistingStoreLists = !switchingAccount;
       const localPreserved = s.playlists.filter((p) => {
         if (!p?.id || deletedSet.has(p.id) || deletedSet.has(cleanPid(p.id)) || cleanIds.has(p.id)) return false;
         return (p as any).is_custom || preserveExistingStoreLists;
       });
-      const sessionFallback = preserveExistingStoreLists
+      const sessionFallback = preserveExistingStoreLists && acc.spotifyCookie
         ? getActiveSpotifySessionPlaylists(acc.spotifyCookie, deletedSet).filter((p) => !cleanIds.has(p.id))
         : [];
       const combined = deduplicateUserPlaylists([...withSongs, ...localPreserved, ...sessionFallback, ...remainingSystem]);
@@ -1198,9 +1206,9 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
         id: userId,
         display_name: displayName,
         email: acc.email,
-        images: images.length > 0 ? images : (s.user?.images || []),
-        bannerUrl: acc.bannerUrl || (s.user as any)?.bannerUrl || null,
-        followers: s.user?.followers || { total: 0 },
+        images: images.length > 0 ? images : switchingAccount ? [] : (s.user?.images || []),
+        bannerUrl: acc.bannerUrl || (!switchingAccount && (s.user as any)?.bannerUrl) || null,
+        followers: (!switchingAccount && s.user?.followers) || { total: 0 },
       } as any;
       return {
         playlists: combined,
@@ -1333,9 +1341,9 @@ export function applyAccountToAppStores(acc: SpotifreeAccount): void {
 export function reconcileAccountWithLocalSnapshot(
   baseCloudAcc: SpotifreeAccount,
   localSaved: SpotifreeAccount | null
-): { account: SpotifreeAccount; hasNewerLocal: boolean } {
+): { account: SpotifreeAccount; hasNewerLocal: boolean; hasUnsyncedLists: boolean } {
   if (!localSaved || !localSaved.uid || localSaved.uid !== baseCloudAcc.uid) {
-    return { account: baseCloudAcc, hasNewerLocal: false };
+    return { account: baseCloudAcc, hasNewerLocal: false, hasUnsyncedLists: false };
   }
 
   const cloudTs = Number(baseCloudAcc.updatedAt || 0);
@@ -1381,15 +1389,16 @@ export function reconcileAccountWithLocalSnapshot(
     deletedPlaylistIds: Array.from(deletedSet),
     likedTracks: mergedLikes,
     stats: {
-      ...((baseCloudAcc as any).stats || {}),
-      ...((localSaved as any).stats || {}),
+      ...(hasNewerLocal ? baseCloudAcc.stats : localSaved.stats),
+      ...(hasNewerLocal ? localSaved.stats : baseCloudAcc.stats),
     },
     updatedAt: Math.max(cloudTs, localTs),
   };
 
   return {
     account: reconciled,
-    hasNewerLocal: hasNewerLocal || hasLocalPlaylistsMissingInCloud,
+    hasNewerLocal,
+    hasUnsyncedLists: hasLocalPlaylistsMissingInCloud,
   };
 }
 
@@ -1402,17 +1411,18 @@ const hydrateEmptyPlaylistsFromDevice = (playlists: Playlist[], userId?: string)
   if (!Array.isArray(playlists) || typeof window === 'undefined') {
     return { playlists, recoveredAny: false };
   }
+  const ownsDeviceData = !!userId && getActiveUserId() === userId;
   let cacheObj: Record<string, Playlist> = {};
   let importedList: Playlist[] = [];
   try {
     const rawCache =
       (userId ? window.localStorage.getItem(`spotifree_playlist_cache_${userId}`) : null) ||
-      window.localStorage.getItem('spotifree_playlist_cache_active');
+      (ownsDeviceData ? window.localStorage.getItem('spotifree_playlist_cache_active') : null);
     if (rawCache) cacheObj = JSON.parse(rawCache) || {};
   } catch {}
   try {
     const rawImp = window.localStorage.getItem('user_imported_playlists');
-    if (rawImp) importedList = JSON.parse(rawImp) || [];
+    if (ownsDeviceData && rawImp) importedList = JSON.parse(rawImp) || [];
   } catch {}
 
   let recoveredAny = false;
@@ -1421,7 +1431,7 @@ const hydrateEmptyPlaylistsFromDevice = (playlists: Playlist[], userId?: string)
     const c = cleanPid(p.id);
 
     let fallbackItems: Track[] = [];
-    const shared = getSharedPlaylistById(p.id) || (c ? getSharedPlaylistById(c) : null);
+    const shared = ownsDeviceData ? getSharedPlaylistById(p.id) || (c ? getSharedPlaylistById(c) : null) : null;
     if (shared?.tracks?.length) fallbackItems = shared.tracks;
 
     if (!fallbackItems.length) {
@@ -1434,7 +1444,7 @@ const hydrateEmptyPlaylistsFromDevice = (playlists: Playlist[], userId?: string)
       if (cacheHit?.tracks?.items?.length) fallbackItems = cacheHit.tracks.items;
     }
 
-    if (!fallbackItems.length && c) {
+    if (ownsDeviceData && !fallbackItems.length && c) {
       try {
         const rawTracks = window.localStorage.getItem(`spotifree_playlist_tracks_${c}`);
         if (rawTracks) {
@@ -1444,7 +1454,7 @@ const hydrateEmptyPlaylistsFromDevice = (playlists: Playlist[], userId?: string)
       } catch {}
     }
 
-    if (!fallbackItems.length && c) {
+    if (ownsDeviceData && !fallbackItems.length && c) {
       try {
         const rawOff =
           window.localStorage.getItem(`spotifree_offline_meta_${c}`) ||
@@ -1478,7 +1488,9 @@ export function initAuthListener(): () => void {
   let unsubscribeFirestore: (() => void) | null = null;
   let cleanupForegroundSync: (() => void) | null = null;
 
+  let generation = 0;
   const unsubAuth = onFirebaseAuthStateChanged(async (user) => {
+    const request = ++generation;
     if (unsubscribeFirestore) {
       unsubscribeFirestore();
       unsubscribeFirestore = null;
@@ -1490,7 +1502,9 @@ export function initAuthListener(): () => void {
 
     if (user) {
       const cloudData = await getUserDataFromFirestore(user.uid);
-      const localSaved = getSavedSpotifreeAccount();
+      if (request !== generation) return;
+      const saved = getSavedSpotifreeAccount();
+      const localSaved = saved?.uid === user.uid ? saved : null;
       const baseAcc: SpotifreeAccount = {
         uid: user.uid,
         email: user.email || cloudData?.email || localSaved?.email || '',
@@ -1512,16 +1526,14 @@ export function initAuthListener(): () => void {
         ? { ...localSaved, playlists: hydratedLocal.playlists }
         : null;
 
-      const { account: reconciledAccRaw, hasNewerLocal } = reconcileAccountWithLocalSnapshot(baseAcc, localSavedHydrated);
-      const sessionListsForUser = getActiveSpotifySessionPlaylists(reconciledAccRaw.spotifyCookie);
+      const { account: reconciledAccRaw, hasNewerLocal, hasUnsyncedLists } = reconcileAccountWithLocalSnapshot(baseAcc, localSavedHydrated);
+      const sameDeviceUser = getActiveUserId() === user.uid;
+      const sessionListsForUser = (reconciledAccRaw.spotifyCookie || (sameDeviceUser && !saved))
+        ? getActiveSpotifySessionPlaylists(reconciledAccRaw.spotifyCookie) : [];
       const prevStoreState = useSpotifyDataStore.getState();
       const prevUid = prevStoreState.user?.id || '';
-      const cookieMatchesLocal = Boolean(
-        reconciledAccRaw.spotifyCookie &&
-          typeof window !== 'undefined' &&
-          cleanCookieStr(window.localStorage.getItem('user_spotify_cookie')) === cleanCookieStr(reconciledAccRaw.spotifyCookie)
-      );
-      const canMergeStoreLists = !prevUid || prevUid === user.uid || cookieMatchesLocal;
+      const canMergeStoreLists = prevUid === user.uid || (!prevUid && sameDeviceUser) ||
+        matchesLinkedSession(prevUid, reconciledAccRaw.spotifyCookie);
       const preExistingLists = [
         ...sessionListsForUser,
         ...(canMergeStoreLists ? prevStoreState.playlists || [] : []),
@@ -1539,7 +1551,7 @@ export function initAuthListener(): () => void {
       const recoveredFromSessionOrStore =
         hydratedReconciled.playlists.length > (reconciledAccRaw.playlists?.length || 0);
       const needsCloudPush =
-        hasNewerLocal || hydratedLocal.recoveredAny || hydratedReconciled.recoveredAny || recoveredFromSessionOrStore;
+        hasNewerLocal || hasUnsyncedLists || hydratedLocal.recoveredAny || hydratedReconciled.recoveredAny || recoveredFromSessionOrStore;
       if (!reconciledAcc.updatedAt) {
         reconciledAcc.updatedAt = Date.now();
       }
@@ -1555,8 +1567,9 @@ export function initAuthListener(): () => void {
       let firstSnapshot = true;
 
       const processRemoteCloudData = (fresh: any, meta?: FirestoreSnapshotMeta) => {
-        if (!fresh) return;
+        if (!fresh || generation !== request) return;
         const currentLocal = getSavedSpotifreeAccount();
+        if (currentLocal?.uid !== user.uid) return;
         const freshTs = Number(fresh.updatedAt || 0);
         const localTs = Number(currentLocal?.updatedAt || 0);
 
@@ -1740,6 +1753,7 @@ export function initAuthListener(): () => void {
   });
 
   return () => {
+    generation++;
     unsubAuth();
     if (unsubscribeFirestore) unsubscribeFirestore();
     if (cleanupForegroundSync) cleanupForegroundSync();

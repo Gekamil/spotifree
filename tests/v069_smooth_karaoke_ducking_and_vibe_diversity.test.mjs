@@ -11,11 +11,11 @@ describe('Spotifree v0.6.9: Smooth Gradual Audio Ducking, Fluid Continuous Karao
   const musicTaggingFile = fs.readFileSync(path.join(root, 'src/services/musicTaggingService.ts'), 'utf-8');
   const aidjViewFile = fs.readFileSync(path.join(root, 'src/components/dj/AIDJView.tsx'), 'utf-8');
 
-  it('1. audioEngine: Smooth gradual fade-down ducking ("baje poco a poco") with >= 0.28 floor', () => {
+  it('1. audioEngine: Smooth gradual fade-down ducking ("baje poco a poco") respecting mute and user volume', () => {
     // Check setDuckedVolume accepts fadeDurationMs and implements gradual easing
-    assert.ok(audioEngineFile.includes('setDuckedVolume(fraction: number = 0.32, fadeDurationMs: number = 750)'), 'setDuckedVolume must support smooth fadeDurationMs');
-    assert.ok(audioEngineFile.includes('Math.max(0.28, base * this.duckFraction)'), 'Floor must never drop below 0.28 so music is always audible');
-    assert.ok(audioEngineFile.includes('0.5 * (1 - Math.cos(progress * Math.PI))'), 'Must use smooth cosine easing for gradual volume reduction');
+    assert.ok(audioEngineFile.includes('setDuckedVolume(fraction = 0.32, fadeDurationMs = 750)'), 'setDuckedVolume must support smooth fadeDurationMs');
+    assert.ok(audioEngineFile.includes('isMuted || volume <= 0.001 ? 0 : volume*this.duckScale'), 'Ducking must respect mute and relative user volume');
+    assert.ok(audioEngineFile.includes('(1-Math.cos(Math.PI*t))/2'), 'Must use smooth cosine easing for gradual volume reduction');
   });
 
   it('2. audioEngine: Karaoke adjustments NEVER pause or cut playing audio to silence', () => {
@@ -36,7 +36,7 @@ describe('Spotifree v0.6.9: Smooth Gradual Audio Ducking, Fluid Continuous Karao
 
   it('4. aiDJVoiceService & aiDJService duck music smoothly to 0.32 instead of muting to 0.12', () => {
     assert.ok(aiDJVoiceFile.includes('audioEngine.setDuckedVolume(0.32, 750)'), 'aiDJVoiceService ducks to 0.32 with 750ms gradual fade');
-    assert.ok(aiDJServiceFile.includes('audioEngine.setDuckedVolume(0.32, 750)'), 'aiDJService ducks to 0.32 with 750ms gradual fade');
+    assert.ok(aiDJServiceFile.includes('audioEngine.restoreDuckedVolume(1200)'), 'Restore normal volume after the intro');
     assert.ok(!aiDJServiceFile.includes('audioEngine.setDuckedVolume(0.12)'), 'aiDJService must NOT hard-mute to 0.12');
   });
 

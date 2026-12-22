@@ -227,23 +227,27 @@ class AIDJVoiceService {
     if (this.saveData()) params.set('timings','0');
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),voice==='gemini' || this.config.azureKey ? 7500 : 3600);
-    const res=await fetch('/api/tts',{
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(Object.fromEntries(params)), signal:controller.signal,
-    }).finally(()=>clearTimeout(timeout));
-    if (!res.ok) throw new Error(`TTS API returned ${res.status}`);
-    if ((res.headers.get('content-type') || '').includes('json')) {
-      const data = await res.json();
-      if (!data?.audio) return null;
-      const bin = atob(data.audio);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      if (bytes.length < 500) return null;
-      return { url: URL.createObjectURL(new Blob([bytes], { type: data.mime || 'audio/mpeg' })), words: Array.isArray(data.words) ? data.words : [] };
+    try {
+      const res=await fetch('/api/tts',{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(Object.fromEntries(params)), signal:controller.signal,
+      });
+      if (!res.ok) throw new Error(`TTS API returned ${res.status}`);
+      if ((res.headers.get('content-type') || '').includes('json')) {
+        const data = await res.json();
+        if (!data?.audio) return null;
+        const bin = atob(data.audio);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        if (bytes.length < 500) return null;
+        return { url: URL.createObjectURL(new Blob([bytes], { type: data.mime || 'audio/mpeg' })), words: Array.isArray(data.words) ? data.words : [] };
+      }
+      const blob = await res.blob();
+      if (blob.size < 500) return null;
+      return { url: URL.createObjectURL(blob), words: [] };
+    } finally {
+      clearTimeout(timeout);
     }
-    const blob = await res.blob();
-    if (blob.size < 500) return null;
-    return { url: URL.createObjectURL(blob), words: [] };
   }
 
   private saveData() {
