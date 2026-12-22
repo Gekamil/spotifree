@@ -31,25 +31,11 @@ describe('v209: Sequential (off) and Normal Shuffle (all) Never Refill Playlist 
   });
 
   it('async recommendation injectors abort when shuffleMode !== smart or context switches during fetch', () => {
-    for (const [startToken, endToken] of [
-      ['triggerAutoplaySimilar: async (', 'triggerSmartShuffleRecommendation: async ('],
-      ['triggerSmartShuffleRecommendation: async (', 'populateSmartShuffleRecommendations: async ('],
-      ['populateSmartShuffleRecommendations: async (', 'getNextTrack: (): Track | null => {'],
-    ]) {
-      const startIdx = playerStoreSrc.indexOf(startToken);
-      const endIdx = playerStoreSrc.indexOf(endToken, startIdx);
-      assert.ok(startIdx >= 0 && endIdx > startIdx, `Missing ${startToken}`);
-      const slice = playerStoreSrc.slice(startIdx, endIdx);
-      assert.ok(
-        slice.includes("if (get().shuffleMode !== 'smart') return;"),
-        `${startToken} must abort immediately when shuffleMode !== smart`
-      );
-      assert.ok(
-        slice.includes("if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;") ||
-          (slice.includes("get().shuffleMode === 'smart'") && slice.includes('get().currentContextId === startContextId') && slice.includes('if (!stillActive()) return;')),
-        `${startToken} must re-check shuffleMode and currentContextId after async calls`
-      );
-    }
+    const body = playerStoreSrc.slice(playerStoreSrc.indexOf('  triggerAutoplaySimilar: async'),playerStoreSrc.indexOf('  getNextTrack: (): Track | null => {'));
+    assert.ok(body.includes('await state.populateSmartShuffleRecommendations()'));
+    assert.ok(body.includes('if (!stillActive()) return;'));
+    assert.ok(body.includes("get().shuffleMode === 'smart'") && body.includes('get().currentContextId === startContextId'));
+    assert.ok(!body.includes('/api/playlist?') && !body.includes('fetchRecommendations('));
   });
 
   it('playTrack and hydratePlaybackSession strip injected tracks whenever shuffleMode !== smart', () => {

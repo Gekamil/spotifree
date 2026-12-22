@@ -22,6 +22,20 @@ import {
 } from './_lib/unofficialCatalog.js';
 
 const searchCache = new Map();
+const publicPlaylistRequests = new Map();
+function publicPlaylists(q) {
+  const key = q.trim().toLowerCase();
+  const cached = publicPlaylistRequests.get(key);
+  if (cached && Date.now() < cached.until) return cached.request;
+  const request = searchSpotifyPublicPlaylists(q, 30).catch(() => []);
+  const entry = { request, until: Date.now() + 120000 };
+  publicPlaylistRequests.set(key, entry);
+  request.then(items => {
+    if (!items.length && publicPlaylistRequests.get(key) === entry) publicPlaylistRequests.delete(key);
+  });
+  if (publicPlaylistRequests.size > 100) publicPlaylistRequests.delete(publicPlaylistRequests.keys().next().value);
+  return request;
+}
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -54,6 +68,14 @@ export default async function handler(req, res) {
       limit,
       hasMore: false,
     });
+  }
+
+  if (url.searchParams.get('playlistsOnly') === '1') {
+    const items = await publicPlaylists(q);
+    const shorter = q.replace(/\b(?:m[uú]sica|playlists?|canciones|music)\b/gi, ' ').replace(/\s+/g,' ').trim();
+    const more = items.length < 10 && shorter && shorter !== q ? await publicPlaylists(shorter) : [];
+    const unique = new Map([...items, ...more].map(p => [p.id, p]));
+    return res.status(200).json({ playlists: {items: rankPlaylists(q, [...unique.values()])} });
   }
 
   const baseCacheKey = `${q.toLowerCase()}:${offset}:${limit}`;
@@ -147,7 +169,7 @@ export default async function handler(req, res) {
       }).then(r => r.ok ? r.json() : { data: [] }).catch(() => ({ data: [] })),
 
       // 3. Real Spotify Public Playlists (skipped in fast mode or when offset > 0 to avoid blocking initial results)
-      (isFast || offset > 0) ? Promise.resolve([]) : searchSpotifyPublicPlaylists(cleanQ, 20, cookie).catch(() => []),
+      (isFast || offset > 0) ? Promise.resolve([]) : cookie ? searchSpotifyPublicPlaylists(cleanQ, 20, cookie).catch(() => []) : publicPlaylists(cleanQ),
 
       // 4. Deezer Playlist Search (exact query)
       fetch(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(cleanQ)}&limit=${offset === 0 ? 20 : limit}&index=${offset}`, {

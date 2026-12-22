@@ -115,15 +115,14 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
     usePlayerStore.isSkippingLock = false;
   }
 
-  it('merges smart picks into the live queue when YouTube fails and preserves manual additions', async (t) => {
+  it('merges smart picks into the live queue from YouTube and preserves manual additions', async (t) => {
     resetPlayer('smart');
     const [current, next, manual] = makeTracks(3);
     const picks = makeTracks(15).slice(3);
     let resolve;
     const pending = new Promise(done => { resolve = done; });
     t.mock.method(globalThis, 'fetch', async url => {
-      if (url.startsWith('/api/audio/')) throw new Error('YouTube timeout');
-      assert.match(url, /^\/api\/playlist\?/);
+      assert.ok(url.startsWith('/api/audio/recommendations?'));
       return pending;
     });
     usePlayerStore.setState({ currentTrack: current, queue: [current,next], originalQueue: [current,next] });
@@ -141,6 +140,22 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
     assert.equal(new Set(upcoming.map(x => x.id)).size, upcoming.length);
     s.setShuffleMode('all');
     assert.deepEqual(usePlayerStore.getState().queue.map(x => x.id).sort(), [current.id,next.id,manual.id].sort());
+  });
+
+  it('only requests the YouTube radio of the active recording, including when it fails', async t => {
+    resetPlayer('smart');
+    const [current,next] = makeTracks(2);
+    usePlayerStore.setState({currentTrack:current,queue:[current,next],originalQueue:[current,next]});
+    const old = window.__audioEngine;
+    window.__audioEngine = {currentTrackId:current.id,getActiveVideoInfo:()=>({videoId:'pKNOCROQOLI'})};
+    t.after(()=>{window.__audioEngine=old});
+    const calls = [];
+    t.mock.method(globalThis,'fetch',async url=>{calls.push(url);return new Response(null,{status:503})});
+    await usePlayerStore.getState().populateSmartShuffleRecommendations();
+    assert.equal(calls.length,1);
+    assert.ok(calls[0].startsWith('/api/audio/recommendations?'));
+    assert.equal(new URL(calls[0],'https://localhost').searchParams.get('videoId'),'pKNOCROQOLI');
+    assert.deepEqual(usePlayerStore.getState().queue,[current,next]);
   });
 
   it('moves played and distant manual picks into the upcoming shuffle once and in order', () => {

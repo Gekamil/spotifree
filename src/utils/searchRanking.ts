@@ -133,6 +133,12 @@ export function playlistSearchScore(query: string, p: RankablePlaylist): number 
   let score = 0;
 
   // Spotify Official Editorial Boost
+  const year = q.match(/\b(?:19|20)\d{2}\b/)?.[0];
+  if (year) {
+    const years = title.match(/\b(?:19|20)\d{2}\b/g) || [];
+    if (years.some(value => value === year)) score += 350;
+    else if (years.length) score -= 350;
+  }
   if (isSpotifyOfficial) {
     score += 260;
   }

@@ -331,6 +331,38 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
   const cleanQ = query.trim();
   if (!cleanQ || options?.signal?.aborted) return null;
 
+  if (!options?.onQuickResults || options.offset || options.fastOnly || /^https?:/i.test(cleanQ)) {
+    return searchCatalog(query, options);
+  }
+  // The song search may time out or return an early, track-only response.
+  // Keep the Spotify playlist results independent throughout all updates.
+  let latest: any;
+  const lists = new Map<string, any>();
+  const merge = (data: any) => {
+    if (data) latest = data;
+    for (const p of data?.playlists?.items || []) if (p?.id) lists.set(p.id, p);
+    if (!latest && !lists.size) return null;
+    return { ...latest, playlists: { ...latest?.playlists, items: rankSearchPlaylists(cleanQ, Array.from(lists.values())), total: lists.size } };
+  };
+  const emit = (data: any) => {
+    if (options.signal?.aborted) return;
+    const merged = merge(data);
+    if (merged) options.onQuickResults?.(merged);
+  };
+  const timeout = createSearchSignal(10000, options.signal);
+  const playlistRequest = fetch('/api/spotify/search?playlistsOnly=1&q=' + encodeURIComponent(cleanQ), {signal:timeout.signal})
+    .then(r=>r.ok ? r.json() : null).then(data=>{
+      for (const p of data?.playlists?.items || []) if (p?.id && !lists.has(p.id)) lists.set(p.id,p);
+      if (lists.size) emit(null);
+    }).catch(()=>{}).finally(timeout.cleanup);
+  const result = await searchCatalog(query,{...options,onQuickResults:emit}).catch(()=>null);
+  if (result) emit(result);
+  await playlistRequest;
+  return options.signal?.aborted ? null : merge(result);
+}
+
+async function searchCatalog(query: string, options?: SearchSpotifyOptions): Promise<any | null> {
+  const cleanQ = query.trim();
   const offset = options?.offset ?? 0;
   const limit = options?.limit ?? 25;
 

@@ -11,7 +11,7 @@ import {
 import { deduplicateTracks } from '../utils/trackDeduplication';
 import { shuffleTracks } from '../utils/shuffleOrder';
 import { TRACK_COVER_CACHE, isPlaylistOrGenericCover, resolveTrackCoversBatch } from '../utils/trackCovers';
-import { isTasteRatingActive, isTrackDisliked, useLabsStore } from '../services/labsService';
+import { isTrackDisliked, useLabsStore } from '../services/labsService';
 import { isNotInterested, markNotInterested } from '../utils/notInterested';
 import { showGlobalToast } from '../utils/globalToast';
 import { useUIStore } from './useUIStore';
@@ -731,7 +731,7 @@ const store = create<PlayerState>((set, get) => ({
     if (state.shuffleMode === 'smart') {
       const curIdx = activeQueue.findIndex((t) => t.id === hydratedTrack.id);
       const upcomingCount = curIdx >= 0 ? activeQueue.length - (curIdx + 1) : activeQueue.length - 1;
-      if (newQueue || upcomingCount < 10 || !activeQueue.slice(curIdx + 1).some(isSmartOrInjectedTrack)) {
+      if (newQueue || updatedShuffle.length % 3 === 1 || upcomingCount < 10 || !activeQueue.slice(curIdx + 1).some(isSmartOrInjectedTrack)) {
         get().populateSmartShuffleRecommendations(activeQueue);
       }
     }
@@ -941,139 +941,18 @@ const store = create<PlayerState>((set, get) => ({
   },
 
   triggerAutoplaySimilar: async (track: Track) => {
-    const startContextId = get().currentContextId;
-    if (get().shuffleMode !== 'smart') return;
-    try {
-      const { fetchRecommendations } = await import('../services/spotifyApi');
-      const seedArtist = track.artists?.[0]?.name;
-      const seedArtistId = track.artists?.[0]?.id;
-      const seedTrackId = track.id && !track.id.startsWith('yt-') && !track.id.startsWith('itunes-') ? track.id : undefined;
-
-      // Extract context from recent queue to enrich seed
-      const recentTracks = get().queue.slice(-5);
-      const seedArtists = Array.from(new Set([
-        seedArtistId,
-        ...recentTracks.map((t) => t.artists?.[0]?.id).filter(Boolean),
-      ])).filter((id): id is string => Boolean(id && !id.startsWith('art-')));
-
-      const candidateTracks = await fetchRecommendations({
-        seedTracks: seedTrackId ? [seedTrackId] : undefined,
-        seedArtists: seedArtists.length > 0 ? seedArtists.slice(0, 3) : undefined,
-        artistName: seedArtist,
-        trackName: track.name,
-        limit: 15,
-      });
-
-      const existingIds = new Set(get().queue.map((t) => t.id));
-      existingIds.add(track.id);
-      const existingTitles = new Set(get().queue.map((t) => (t.name || '').toLowerCase().trim()));
-      existingTitles.add((track.name || '').toLowerCase().trim());
-
-      const validTracks = candidateTracks.filter(
-        (t) =>
-          !existingIds.has(t.id) &&
-          !existingTitles.has((t.name || '').toLowerCase().trim()) &&
-          !isNotInterested(t) &&
-          (!isTasteRatingActive() || !isTrackDisliked(t))
-      );
-
-      if (validTracks.length > 0) {
-        if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;
-        const toAdd = validTracks.slice(0, 10).map((t) => ({
-          ...t,
-          isAutoplayRecommendation: true,
-        }));
-        set((s) => ({
-          queue: [...s.queue, ...toAdd],
-        }));
-        get().playTrack(toAdd[0]);
-        return;
-      }
-    } catch (err) {
-      console.warn('[Autoplay] Failed to fetch similar tracks:', err);
-    }
-
-    // Fallback if no similar tracks found: restart playlist
-    const currentQueue = get().queue;
-    if (currentQueue.length > 0) {
-      get().playTrack(currentQueue[0]);
-    } else {
-      set({ isPlaying: false, progressMs: 0 });
-    }
+    const state = get();
+    if (state.shuffleMode !== 'smart' || state.currentTrack?.id !== track.id) return;
+    await state.populateSmartShuffleRecommendations();
+    const live = get();
+    if (live.shuffleMode !== 'smart' || live.currentTrack?.id !== track.id || state.currentContextId !== live.currentContextId) return;
+    const next = live.getNextTrack();
+    if (next && live.isPlaying) live.playTrack(next);
+    else if (!next) set({isPlaying:false});
   },
 
   triggerSmartShuffleRecommendation: async (track: Track) => {
-    const startContextId = get().currentContextId;
-    if (get().shuffleMode !== 'smart') return;
-    try {
-      const existingIds = new Set(get().queue.map((t) => t.id));
-      existingIds.add(track.id);
-      const existingTitles = new Set(get().queue.map((t) => (t.name || '').toLowerCase().trim()));
-
-      let bestCandidate: Track | undefined;
-
-      // 1. Primary: YouTube Music Radio Algorithm (RDAMVM real radio recommendation for this track)
-      try {
-        const isYtId = (id: string) => /^[a-zA-Z0-9_-]{11}$/.test(id);
-        const rawVideoId = isYtId(track.id || '') ? track.id : (track.id || '').startsWith('yt-') ? track.id.replace(/^yt-/i, '') : '';
-        const title = track.name || '';
-        const artist = track.artists?.[0]?.name || '';
-        const res = await fetch(
-          `/api/audio/recommendations?videoId=${encodeURIComponent(rawVideoId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}&limit=10`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && Array.isArray(data.tracks) && data.tracks.length > 0) {
-            bestCandidate = (data.tracks as Track[]).find((c) => {
-              if (!c?.id || existingIds.has(c.id)) return false;
-              const cTitle = (c.name || '').toLowerCase().trim();
-              if (existingTitles.has(cTitle)) return false;
-              if (isNotInterested(c) || isTrackDisliked(c)) return false;
-              return true;
-            });
-          }
-        }
-      } catch (ytmErr) {
-        console.warn('[SmartShuffle] YTM recommendations endpoint error:', ytmErr);
-      }
-
-      // 2. Fallback: Query related artist songs via discover (strictly related to this artist, never user library playlists)
-      if (!bestCandidate) {
-        try {
-          const primaryArtist = track.artists?.[0]?.name || '';
-          if (primaryArtist) {
-            const discRes = await fetch(`/api/discover?artist=${encodeURIComponent(primaryArtist)}`);
-            if (discRes.ok) {
-              const discData = await discRes.json();
-              const relatedTops: Track[] = (discData.related || []).flatMap((r: any) => r.top || []);
-              bestCandidate = relatedTops.find((c) => {
-                if (!c?.id || existingIds.has(c.id)) return false;
-                const cTitle = (c.name || '').toLowerCase().trim();
-                if (existingTitles.has(cTitle)) return false;
-                if (isNotInterested(c) || isTrackDisliked(c)) return false;
-                return true;
-              });
-            }
-          }
-        } catch {}
-      }
-
-      if (bestCandidate) {
-        if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;
-        const smartTrack: Track = {
-          ...bestCandidate,
-          isSmartRecommendation: true,
-        };
-        const currentQueue = get().queue;
-        const currentIdx = get().currentTrack ? currentQueue.findIndex((t) => t.id === get().currentTrack?.id) : -1;
-        const insertIdx = currentIdx >= 0 ? currentIdx + 2 : currentQueue.length;
-        set({
-          queue: [...currentQueue.slice(0, insertIdx), smartTrack, ...currentQueue.slice(insertIdx)],
-        });
-      }
-    } catch (e) {
-      console.warn('[SmartShuffle] Failed to inject recommendation:', e);
-    }
+    if (get().currentTrack?.id === track.id) await get().populateSmartShuffleRecommendations();
   },
 
   populateSmartShuffleRecommendations: async (baseTracks?: Track[]) => {
@@ -1101,19 +980,7 @@ const store = create<PlayerState>((set, get) => ({
       if (currentTrack?.name) existingTitles.add(currentTrack.name.toLowerCase().trim());
       const recommendedCandidates: Track[] = [];
 
-      // Sample representative seeds: current track + middle track + end track
-      const seeds: Track[] = [currentTrack || cleanTracks[0]];
-      if (shuffledPlaylistTracks.length > 0) {
-        seeds.push(shuffledPlaylistTracks[0]);
-      }
-      if (shuffledPlaylistTracks.length > 4) {
-        seeds.push(shuffledPlaylistTracks[Math.floor(shuffledPlaylistTracks.length / 2)]);
-      }
-
-      const fetchLimit = Math.min(25, Math.max(15, neededRecs + 4));
-
-      // Publish each provider's results immediately, even if YouTube times out.
-      // Only merge into the live queue, preserving playback, manual additions and reorders.
+      const fetchLimit = 25;
       const stillActive = () => get().shuffleMode === 'smart' && get().shuffleVersion === version &&
         get().currentContextId === startContextId && get().currentTrack?.id === currentTrack.id;
       const merge = (items: Track[]) => {
@@ -1149,28 +1016,21 @@ const store = create<PlayerState>((set, get) => ({
         set({queue: [...live.queue.slice(0, index + 1), ...upcoming], preselectedNextTrackId: upcoming[0]?.id || null});
         if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
       };
-      const request = async (seed: Track, youtube: boolean) => {
-        const params = new URLSearchParams({ artist: seed.artists?.[0]?.name || '', limit: String(fetchLimit) });
-        if (youtube) params.set('title', seed.name);
-        else {
-          params.set('action', 'recommendations');
-          params.set('artists', seed.artists?.[0]?.name || '');
-          params.set('seedSongs', seed.name + '::' + (seed.artists?.[0]?.name || ''));
-        }
-        const videoId = seed.id.replace(/^yt-/, '');
-        if (youtube && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) params.set('videoId', videoId);
-        const endpoint = youtube ? '/api/audio/recommendations?' : '/api/playlist?';
-        try {
-          const res = await fetch(endpoint + params, {signal: AbortSignal.timeout(8500)});
-          if (!res.ok) return;
-          const data = await res.json();
-          if (Array.isArray(data.tracks)) merge(data.tracks);
-        } catch { /* The other provider can still fill the queue. */ }
-      };
-      await Promise.all([request(currentTrack, true), request(currentTrack, false)]);
-      if (stillActive() && seeds[1] && !get().queue.slice(findTrackIndexInQueue(get().queue, currentTrack)+1).some(isSmartOrInjectedTrack)) {
-        await request(seeds[1], false);
+      const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
+      const activeId = () => engine?.currentTrackId === currentTrack.id ? engine.getActiveVideoInfo?.()?.videoId : '';
+      let videoId = activeId() || currentTrack.id.replace(/^yt-/, '');
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId) && engine) {
+        for (let i = 0; i < 15 && stillActive() && !activeId(); i++) await new Promise(resolve => setTimeout(resolve, 200));
+        videoId = activeId();
       }
+      if (!stillActive()) return;
+      const params = new URLSearchParams({ title: currentTrack.name, artist: currentTrack.artists?.[0]?.name || '', limit: String(fetchLimit) });
+      if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) params.set('videoId', videoId);
+      const res = await fetch('/api/audio/recommendations?' + params, {signal: AbortSignal.timeout(16000)});
+      if (!res.ok) return;
+      const data = await res.json();
+      if (activeId() && data.seedVideoId && activeId() !== data.seedVideoId) return;
+      if (Array.isArray(data.tracks)) merge(data.tracks);
     } catch (e) {
       console.warn('[SmartShuffle] Error populating recommendations:', e);
     }
@@ -1325,6 +1185,7 @@ const store = create<PlayerState>((set, get) => ({
       preselectedNextTrackId: nextPreselectedId,
     });
 
+    if (state.shuffleMode === 'smart' && updatedShuffle.length % 3 === 1) void get().populateSmartShuffleRecommendations();
     updateMediaSessionTrack(hydratedTrack, initialProgressMs / 1000, true);
 
     // Resolve crisp artwork for incoming track + next queued songs across player UI, DJ drawer & lockscreen

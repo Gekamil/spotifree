@@ -1349,7 +1349,8 @@ async function handleRecommendations(req, res) {
     try {
       const resolved = await resolveViaYouTubeMusic(rawQ, rawTitle, rawArtist, new Set(), 0);
       if (resolved?.videoId && isYtId(resolved.videoId)) videoId = resolved.videoId;
-    } catch {
+    } catch {}
+    if (!videoId) {
       try {
         const resolvedWeb = await resolveViaYouTubeSearch(rawQ, rawTitle, rawArtist, new Set(), 0);
         if (resolvedWeb?.videoId && isYtId(resolvedWeb.videoId)) videoId = resolvedWeb.videoId;
@@ -1384,30 +1385,47 @@ async function handleRecommendations(req, res) {
       videoId: videoId,
     });
 
-    const ytmRes = await fetchWithTimeout(
-      'https://music.youtube.com/youtubei/v1/next',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(postData),
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'X-YouTube-Client-Name': '67',
-          'X-YouTube-Client-Version': '1.20231206.01.00',
-          'Origin': 'https://music.youtube.com',
+    const musicQueue = async () => {
+      const ytmRes = await fetchWithTimeout(
+        'https://music.youtube.com/youtubei/v1/next',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(postData),
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'X-YouTube-Client-Name': '67',
+            'X-YouTube-Client-Version': '1.20231206.01.00',
+            'Origin': 'https://music.youtube.com',
+          },
+          body: postData,
         },
-        body: postData,
-      },
-      6000
-    );
+        3500
+      );
 
-    if (!ytmRes.ok) {
-      throw new Error(`YTM v1/next returned status ${ytmRes.status}`);
+      if (!ytmRes.ok) {
+        throw new Error(`YTM v1/next returned status ${ytmRes.status}`);
+      }
+
+      const json = await ytmRes.json();
+      const queueRenderer = json.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer;
+      return queueRenderer?.content?.playlistPanelRenderer?.contents || [];
+    };
+    let items = await musicQueue().catch(() => []);
+    let source = 'youtube-music-radio';
+    if (!items.some(it => it.playlistPanelVideoRenderer?.videoId && it.playlistPanelVideoRenderer.videoId !== videoId)) {
+      // The public Mix is also ordered by YouTube for this exact recording.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetchWithTimeout('https://www.youtube.com/watch?v=' + videoId + '&list=RD' + videoId, {}, 4500);
+        if (!response.ok) throw new Error('YouTube Mix unavailable');
+        const html = await response.text();
+        const initial = html.match(/ytInitialData\s*=\s*({.+?});<\/script>/);
+        const mix = initial && JSON.parse(initial[1]).contents?.twoColumnWatchNextResults?.playlist?.playlist;
+        items = mix?.contents || [];
+        if (items.some(it => it.playlistPanelVideoRenderer?.videoId && it.playlistPanelVideoRenderer.videoId !== videoId)) break;
+      }
+      source = 'youtube-mix';
     }
-
-    const json = await ytmRes.json();
-    const queueRenderer = json.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer;
-    const items = queueRenderer?.content?.playlistPanelRenderer?.contents || [];
 
     const normSlug = (s = '') =>
       String(s)
@@ -1421,7 +1439,7 @@ async function handleRecommendations(req, res) {
     for (const it of items) {
       const v = it.playlistPanelVideoRenderer;
       if (!v || !v.videoId || v.videoId === videoId) continue;
-      const tTitle = v.title?.runs?.[0]?.text;
+      const tTitle = v.title?.runs?.[0]?.text || v.title?.simpleText;
       if (!tTitle) continue;
 
       const bylineRuns = v.longBylineText?.runs || v.shortBylineText?.runs || [];
@@ -1429,7 +1447,7 @@ async function handleRecommendations(req, res) {
       const artistRuns = bulletIdx > 0 ? bylineRuns.slice(0, bulletIdx) : bylineRuns.slice(0, 1);
       const artistName = artistRuns.map((r) => r.text).join('').trim() || 'Artista';
 
-      const durText = v.lengthText?.runs?.[0]?.text || '3:30';
+      const durText = v.lengthText?.runs?.[0]?.text || v.lengthText?.simpleText || '3:30';
       const parts = durText.split(':').map((p) => parseInt(p, 10) || 0);
       const durSec = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + (parts[1] || 0);
 
@@ -1453,31 +1471,8 @@ async function handleRecommendations(req, res) {
       if (tracks.length >= limit) break;
     }
 
-    if (tracks.length === 0 && (rawArtist || rawTitle)) {
-      try {
-        const queryTerm = `${rawArtist || rawTitle} mix`;
-        const cands = await collectCandidates(queryTerm, '', rawArtist, new Set([videoId]), 0);
-        for (const c of cands.slice(0, limit)) {
-          if (!c.videoId || c.videoId === videoId) continue;
-          tracks.push({
-            id: `yt-${c.videoId}`,
-            name: c.title,
-            artists: [{ id: `art-${normSlug(c.artist)}`, name: c.artist }],
-            album: {
-              id: `alb-${normSlug(c.title)}`,
-              name: c.title,
-              images: [{ url: `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`, height: 300, width: 300 }],
-            },
-            duration_ms: (c.durationSec || 210) * 1000,
-            uri: `spotify:track:yt_${c.videoId}`,
-            isSmartRecommendation: true,
-            type: 'track',
-          });
-        }
-      } catch {}
-    }
-
-    const result = { tracks, source: 'youtube-music-radio', seedVideoId: videoId };
+    if (!tracks.length) return res.status(503).json({ success: false, tracks: [] });
+    const result = { tracks, source, seedVideoId: videoId };
     RECOMMENDATIONS_CACHE.set(cacheKey, result);
     if (RECOMMENDATIONS_CACHE.size > 200) {
       const oldest = RECOMMENDATIONS_CACHE.keys().next().value;

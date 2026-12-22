@@ -244,6 +244,10 @@ async function fetchPathfinderPlaylists(queryStr, limit, token) {
       signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
     });
 
+    if ((res.status === 401 || res.status === 403) && token === cachedSpotifySearchToken) {
+      cachedSpotifySearchToken = null;
+      cachedSpotifySearchTokenExpiry = 0;
+    }
     if (res.ok) {
       const json = await res.json();
       const items = json.data?.searchV2?.playlists?.items || [];
@@ -337,6 +341,12 @@ export function scorePlaylistRelevance(query, p) {
   const isSpotifyOfficial = owner === 'spotify' || id.startsWith('37i9dQ');
 
   let score = 0;
+  const year = q.match(/\b(?:19|20)\d{2}\b/)?.[0];
+  if (year) {
+    const years = title.match(/\b(?:19|20)\d{2}\b/g) || [];
+    if (years.some(value => value === year)) score += 350;
+    else if (years.length) score -= 350;
+  }
   if (isSpotifyOfficial) {
     score += 260;
   }
