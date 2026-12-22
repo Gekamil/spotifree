@@ -8,7 +8,7 @@ export function useHomePlaylists(shelves: DynamicShelf[]) {
   const cache = useSpotifyDataStore(s=>s.playlistDetailsCache);
   const account = useSpotifyDataStore(s=>s.user?.id);
   const ids = [...new Set(shelves.filter(s=>remoteShelves.has(s.id))
-    .flatMap(s=>s.cards.map(c=>c.id).filter(id=>/^(?:[a-zA-Z0-9]{22}|dz-(?:pl-)?[0-9]+)$/.test(id)).slice(0,4)))].join(',');
+    .flatMap(s=>s.cards.map(c=>c.id).filter(id=>/^(?:[a-zA-Z0-9]{22}|dz-(?:pl-)?[0-9]+)$/.test(id))))].join(',');
   useEffect(()=>{
     const controller = new AbortController();
     const pending = ids.split(',').filter(Boolean);
@@ -31,7 +31,7 @@ export function useHomePlaylists(shelves: DynamicShelf[]) {
           useSpotifyDataStore.setState(s=>s.playlistDetailsCache[id]?.tracks?.items?.length ? s : ({
             playlistDetailsCache:{...s.playlistDetailsCache,[id]:{...playlist,id}}
           }));
-        } catch { /* Leave unavailable public playlists out of Home. */ }
+        } catch { /* Opening the card retries failed previews. */ }
         finally { clearTimeout(timer); controller.signal.removeEventListener('abort',abort); }
       }
     };
@@ -40,6 +40,5 @@ export function useHomePlaylists(shelves: DynamicShelf[]) {
     return ()=>controller.abort();
   },[ids,account]);
   return useMemo(()=>shelves.map(s=>remoteShelves.has(s.id) ? {...s,cards:s.cards
-    .filter(c=>cache[c.id]?.tracks?.items?.length)
-    .map(c=>({...c,title:cache[c.id]?.name || c.title}))} : s).filter(s=>s.cards.length),[cache,shelves]);
+    .map(c=>({...c,title:cache[c.id]?.name || c.title,image:cache[c.id]?.images?.[0]?.url || c.image}))} : s).filter(s=>s.cards.length),[cache,shelves]);
 }

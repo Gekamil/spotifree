@@ -648,6 +648,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
       setLoading(true);
       (async () => {
         try {
+          setNetworkError(false);
           const albumRes = await fetchAlbumTracks(
             playlist.id,
             playlist.name,
@@ -660,6 +661,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             const updatedAlbum: Playlist = {
               ...playlist,
               ...(albumRes.album || {}),
+              id: playlist.id,
               type: 'album',
               tracks: {
                 total: albumRes.tracks.length,
@@ -669,8 +671,12 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
             setTracks(albumRes.tracks);
             setActivePlaylist(updatedAlbum);
             useSpotifyDataStore.getState().cachePlaylistDetails(updatedAlbum);
+          } else if (!cancelled) {
+            if (playlist.tracks?.items?.length) setTracks(playlist.tracks.items);
+            else setNetworkError(true);
           }
         } catch (err) {
+          if (!cancelled) setNetworkError(true);
           console.warn('Error loading mobile album tracks:', err);
         } finally {
           if (!cancelled) setLoading(false);
@@ -2315,9 +2321,9 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     <line x1="12" y1="20" x2="12.01" y2="20" />
                   </svg>
                 </div>
-                <h3 className="text-base font-bold text-white mb-1.5 font-['SpotifyMixUITitle']">{navigator.onLine === false ? 'Sin conexión a Internet' : 'No se pudo cargar la lista'}</h3>
+                <h3 className="text-base font-bold text-white mb-1.5 font-['SpotifyMixUITitle']">{navigator.onLine === false ? 'Sin conexión a Internet' : 'No se pudieron cargar las canciones'}</h3>
                 <p className="text-xs text-[#b3b3b3] max-w-xs mb-5">
-                  {navigator.onLine === false ? 'Comprueba tu conexión de red o el modo avión. El contenido de esta playlist no está disponible sin conexión porque aún no se ha descargado.' : 'El proveedor no ha devuelto las canciones. Inténtalo de nuevo o comprueba si la lista sigue siendo pública.'}
+                  {navigator.onLine === false ? 'Comprueba tu conexión de red o el modo avión. El contenido de esta playlist no está disponible sin conexión porque aún no se ha descargado.' : 'Inténtalo de nuevo o comprueba si tienes acceso a este contenido.'}
                 </p>
                 <div className="flex items-center gap-3">
                   <button

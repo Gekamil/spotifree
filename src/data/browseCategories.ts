@@ -26,7 +26,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Live Events',
     bgColor: 'rgb(115, 88, 255)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/3d/ac/6a/3dac6a5f-d4be-32c6-6e4a-c7a79fe5bfd9/715187754720.png/600x600bb.jpg',
-    playlistId: '37i9dQZF1DWXRqgorJj26U',
+    playlistId: '37i9dQZF1EId4SJf7JsiRJ',
   },
   {
     id: 'cat-para-ti',
@@ -298,7 +298,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Summer',
     bgColor: 'rgb(255, 100, 55)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b8/02/bd/b802bd1d-c601-74a9-c194-b2fea8d5ed1b/5026854930541.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DX70RN3TfWWJh',
+    playlistId: '37i9dQZF1DX2wgG7qxWeEp',
   },
   {
     id: 'cat-viajes',
@@ -306,7 +306,7 @@ export const BROWSE_CATEGORIES: BrowseCategory[] = [
     titleEn: 'Travel',
     bgColor: 'rgb(70, 130, 180)',
     imgSrc: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/33/87/c8/3387c827-adaa-681d-bd10-ce7d8e888b9c/22UMGIM21054.rgb.jpg/600x600bb.jpg',
-    playlistId: '37i9dQZF1DXaImRpG7HXqp',
+    playlistId: '37i9dQZF1DX9wC1KY45plY',
   },
   {
     id: 'cat-familia',

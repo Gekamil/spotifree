@@ -48,7 +48,9 @@ describe('v211: Non-Empty YT Playlists, Collab Portal Menu + Continuous Gradient
     assert.ok(apiPl.includes('node.playlistVideoRenderer'), 'Must extract playlistVideoRenderer nodes');
     assert.ok(apiPl.includes('node.musicResponsiveListItemRenderer'), 'Must extract musicResponsiveListItemRenderer nodes');
     assert.ok(apiPl.includes('https://music.youtube.com/youtubei/v1/browse'), 'Must fallback to YouTube Music WEB_REMIX browse endpoint');
-    assert.ok(apiPl.includes('fetchYtmSeedRadioTracks({ title:'), 'Must fallback to radio tracks when playlist browse is blocked');
+    const resolver = apiPl.slice(apiPl.indexOf('async function resolveYouTubePlaylist('), apiPl.indexOf('async function searchYouTubePlaylists('));
+    assert.ok(resolver.includes('extractYouTubeTracksFromBrowseJson('));
+    assert.ok(!resolver.includes('fetchYtmSeedRadioTracks('), 'Do not substitute unrelated radio tracks when a playlist is unavailable');
     assert.ok(apiPl.includes('resolved?.tracks?.items) && resolved.tracks.items.length >= 2'), 'searchYouTubePlaylists must filter empty playlists before returning to Home');
     assert.ok(recsSvc.includes('trackItems.length < 2'), 'recommendations must skip unhydrated empty YouTube playlists');
   });

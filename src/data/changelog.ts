@@ -11,14 +11,24 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.2.3';
+export const APP_VERSION = '2.2.4';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.2.4',
+    date: '22 de diciembre, 2026',
+    title: 'Spotifree 2.2.4 · Álbumes, listas y aleatorio',
+    isLatest: true,
+    highlights: [
+      'Inicio muestra las listas aunque sus canciones aún estén cargando. Hemos corregido varios enlaces de Inicio y Explorar.',
+      'El buscador encuentra más álbumes y distingue las ediciones de iTunes, Spotify y Deezer. Puedes reintentar la carga si el proveedor falla.',
+      'El aleatorio respeta el orden de la cola y termina al llegar al final si has desactivado la repetición.',
+    ],
+  },
   {
     version: '2.2.3',
     date: '22 de diciembre, 2026',
     title: 'Spotifree 2.2.3 · Cola, listas y audio',
-    isLatest: true,
     highlights: [
       'En modo aleatorio, las canciones que añades a la cola suenan antes que las recomendaciones. El aleatorio inteligente marca los temas sugeridos.',
       'Las listas de Inicio y del buscador recuperan sus canciones y permiten reintentar la carga si falla el proveedor.',

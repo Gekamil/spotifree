@@ -121,6 +121,12 @@ export default async function handler(req, res) {
     const reqTimeout = isFast ? AbortSignal.timeout?.(2200) : AbortSignal.timeout?.(3500);
     const scTimeoutMs = hasVarWord ? 3200 : 1800;
 
+    // Search collections directly as well as songs. A title may not be a song on the album.
+    const collectionSearch = isFast ? Promise.resolve([]) :
+      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(trackSearchQuery)}&media=music&entity=album&limit=8&offset=${offset}`,
+        { signal: AbortSignal.timeout(2500) })
+        .then(r => r.ok ? r.json() : null).then(data => data?.results || []).catch(() => []);
+
     const fetchPromises = [
       // 0. Deezer Track Search
       fetch(`https://api.deezer.com/search?q=${encodeURIComponent(trackSearchQuery)}&limit=${limit}&index=${offset}`, {
@@ -269,7 +275,7 @@ export default async function handler(req, res) {
       preview_url: null,
       artists: [{ id: `art-${t.artistId}`, name: t.artistName }],
       album: {
-        id: `alb-${t.collectionId}`,
+        id: `alb-itunes-${t.collectionId}`,
         name: t.collectionName || t.trackName,
         images: [{ url: (t.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
       },
@@ -324,6 +330,23 @@ export default async function handler(req, res) {
     );
 
     const [, albums] = await Promise.all([contributorEnrichPromise, albumsPromise]);
+
+    // Songs already carry real collection IDs even if the album provider timed out.
+    const albumKeys = new Set(albums.map(a => normalizeUnofficialKey(a.name + ' ' + a.artists[0]?.name)));
+    for (const song of [...await collectionSearch, ...(itunesRes.results || [])]) {
+      if (!song.collectionId || !song.collectionName || !song.artistName) continue;
+      const key = normalizeUnofficialKey(song.collectionName + ' ' + song.artistName);
+      const id = 'alb-itunes-' + song.collectionId;
+      if (albumKeys.has(key) || albums.some(a => a.id === id)) continue;
+      albumKeys.add(key);
+      albums.push({
+        id, type: 'album', name: song.collectionName,
+        artists: [{id: 'art-' + song.artistId, name: song.artistName}],
+        images: song.artworkUrl100 ? [{url: song.artworkUrl100.replace('100x100bb', '600x600bb')}] : [],
+        release_date: song.releaseDate || '',
+      });
+      if (albums.length >= 12) break;
+    }
 
     const seenTitles = new Set();
     const combinedTracks = [];
@@ -737,7 +760,7 @@ export default async function handler(req, res) {
       },
       albums: {
         items: albums,
-        total: deezerAlbumsRes.total || albums.length,
+        total: Math.max(deezerAlbumsRes.total || 0, albums.length),
         offset,
         limit,
         hasMore: typeof deezerAlbumsRes.total === 'number' ? (offset + albums.length < deezerAlbumsRes.total) : albums.length >= 8,

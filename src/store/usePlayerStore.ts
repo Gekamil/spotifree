@@ -700,21 +700,12 @@ const store = create<PlayerState>((set, get) => ({
       ? [...state.playedInShuffle.filter((id) => !matchTrackId(id, hydratedTrack.id)), hydratedTrack.id]
       : [];
 
-    let nextPreselectedId: string | null = null;
-    if (isShuffleActive && activeQueue.length > 1) {
-      const played = new Set(updatedShuffle.map(id=>queueIdentity(id)));
-      const unplayed = activeQueue.filter(t=>!played.has(queueIdentity(t.id)));
-      if (unplayed.length > 0) {
-        const rnd = Math.floor(Math.random() * unplayed.length);
-        nextPreselectedId = unplayed[rnd].id;
-      } else {
-        const candidates = activeQueue.filter((t) => !matchTrackId(t.id, hydratedTrack.id));
-        if (candidates.length > 0) {
-          const rnd = Math.floor(Math.random() * candidates.length);
-          nextPreselectedId = candidates[rnd].id;
-        }
-      }
-    }
+    // Shuffle is already encoded in the queue. Never choose a second random
+    // successor that can restart a finished queue when repeat is disabled.
+    const positionInQueue = findTrackIndexInQueue(activeQueue, hydratedTrack);
+    const nextPreselectedId = isShuffleActive && positionInQueue >= 0
+      ? activeQueue[positionInQueue + 1]?.id ?? null
+      : null;
 
     const resolvedContextId = contextId !== undefined ? contextId : (state.currentContextId || hydratedTrack.album?.id);
     if (resolvedContextId) {
@@ -1205,7 +1196,7 @@ const store = create<PlayerState>((set, get) => ({
       }
     }
 
-    if (preselectedNextTrackId) {
+    if (currentIndex < 0 && preselectedNextTrackId) {
       const found = queue.find((t) => matchTrackId(t.id, preselectedNextTrackId) && !matchTrackId(t.id, currentTrack?.id));
       if (found && !isExcluded(found)) return found;
     }
@@ -1269,7 +1260,7 @@ const store = create<PlayerState>((set, get) => ({
       if (result.length > 0) return result;
     }
 
-    if (preselectedNextTrackId) {
+    if (currentIndex < 0 && preselectedNextTrackId) {
       const found = queue.find((t) => matchTrackId(t.id, preselectedNextTrackId) && !matchTrackId(t.id, currentTrack?.id));
       if (found) {
         result.push(found);
@@ -1308,20 +1299,12 @@ const store = create<PlayerState>((set, get) => ({
       ? [...state.playedInShuffle.filter((id) => id !== hydratedTrack.id), hydratedTrack.id]
       : [];
 
-    let nextPreselectedId: string | null = null;
-    if (state.isShuffle && state.queue.length > 1) {
-      const unplayed = state.queue.filter((t) => !updatedShuffle.includes(t.id));
-      if (unplayed.length > 0) {
-        const rnd = Math.floor(Math.random() * unplayed.length);
-        nextPreselectedId = unplayed[rnd].id;
-      } else {
-        const candidates = state.queue.filter((t) => t.id !== hydratedTrack.id);
-        if (candidates.length > 0) {
-          const rnd = Math.floor(Math.random() * candidates.length);
-          nextPreselectedId = candidates[rnd].id;
-        }
-      }
-    }
+    // Shuffle is already encoded in the queue. Never choose a second random
+    // successor that can restart a finished queue when repeat is disabled.
+    const positionInQueue = findTrackIndexInQueue(state.queue, hydratedTrack);
+    const nextPreselectedId = state.isShuffle && positionInQueue >= 0
+      ? state.queue[positionInQueue + 1]?.id ?? null
+      : null;
 
     const patchQueueCover = (list: Track[]) =>
       hydratedTrack.album?.images?.[0]?.url && list.some((t) => t.id === hydratedTrack.id && isPlaylistOrGenericCover(t.album?.images?.[0]?.url))

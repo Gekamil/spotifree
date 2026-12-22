@@ -45,7 +45,8 @@ describe('v209: Sequential (off) and Normal Shuffle (all) Never Refill Playlist 
         `${startToken} must abort immediately when shuffleMode !== smart`
       );
       assert.ok(
-        slice.includes("if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;"),
+        slice.includes("if (get().shuffleMode !== 'smart' || get().currentContextId !== startContextId) return;") ||
+          (slice.includes("get().shuffleMode === 'smart'") && slice.includes('get().currentContextId === startContextId') && slice.includes('if (!stillActive()) return;')),
         `${startToken} must re-check shuffleMode and currentContextId after async calls`
       );
     }

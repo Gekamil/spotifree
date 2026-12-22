@@ -23,7 +23,7 @@ import { MicListeningSurface } from '../common/MicListeningSurface';
 import { showGlobalToast } from '../../utils/globalToast';
 
 interface MobileSearchViewProps {
-  onSelectPlaylistById: (id: string, name?: string, image?: string) => void;
+  onSelectPlaylistById: (id: string, name?: string, image?: string, albumArtist?: string) => void;
 }
 
 // Same tiles as the car's Explorar tab (src/data/browseCategories.ts)
@@ -710,7 +710,7 @@ export const MobileSearchView: React.FC<MobileSearchViewProps> = ({ onSelectPlay
                         image: cover,
                         data: alb,
                       });
-                      onSelectPlaylistById(albId, alb.name, cover);
+                      onSelectPlaylistById(albId, alb.name, cover, alb.artists?.[0]?.name);
                     }}
                     className="flex items-center gap-3 p-2 rounded-lg active:bg-white/10 cursor-pointer"
                   >

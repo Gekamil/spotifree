@@ -276,14 +276,14 @@ export const DesktopLayout: React.FC = () => {
     }
   };
 
-  const handleSelectPlaylistById = (id: string, customName?: string, customImage?: string) => {
+  const handleSelectPlaylistById = (id: string, customName?: string, customImage?: string, albumArtist?: string) => {
     if (!isAuthenticated) {
       useUIStore.getState().openLoginModal();
       return;
     }
     const cleanId = id
       .replace(/^spotify:playlist:/, '')
-      .replace(/^spotify:album:/, '')
+      .replace(/^spotify:album:/, 'alb-')
       .replace(/^spotify:artist:/, 'art-')
       .replace(/^spotify:collection:/, '')
       .split('?')[0];
@@ -329,7 +329,7 @@ export const DesktopLayout: React.FC = () => {
         description: isArtist ? 'Artista' : 'Álbum',
         type: isArtist ? 'artist' : 'album',
         images: customImage ? [{ url: customImage }] : [],
-        owner: { display_name: 'Spotify', id: 'spotify' },
+        owner: { display_name: albumArtist || 'Spotify', id: 'spotify' },
         tracks: { total: 0, items: [] },
       } as any);
       return;

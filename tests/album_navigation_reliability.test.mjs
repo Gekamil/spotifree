@@ -89,6 +89,32 @@ describe('Album Navigation & Track Loading Reliability', () => {
     }
   });
 
+  it('opens Spotify album URIs as albums and recovers a partial cache', async t => {
+    const { fetchAlbumTracks } = await import('../src/services/albumService.ts');
+    const { useSpotifyDataStore } = await import('../src/store/useSpotifyDataStore.ts');
+    const id = '2ANVost0y2y52ema1E9xAZ';
+    const tracks = [{id:'first',name:'First'},{id:'second',name:'Second'}];
+    useSpotifyDataStore.setState({playlistDetailsCache:{['alb-'+id]:{id:'alb-'+id,tracks:{total:2,items:tracks.slice(0,1)}}}});
+    const requests = [];
+    t.mock.method(globalThis,'fetch',async url=>{
+      requests.push(url);
+      return Response.json({id:'alb-'+id,type:'album',name:'Album',tracks:{total:2,items:tracks}});
+    });
+    const album = await fetchAlbumTracks('spotify:album:'+id);
+    assert.deepEqual(requests,['/api/spotify/playlist/alb-'+id+'?refresh=1']);
+    assert.equal(album.tracks.length,2);
+  });
+
+  it('does not fill an unavailable album with a namesake from another artist', async t => {
+    const { fetchAlbumTracks } = await import('../src/services/albumService.ts');
+    t.mock.method(globalThis,'fetch', async url=>Response.json({
+      data:[{id:123,title:'Echo',artist:{name:'Different'}}],
+      results:[{collectionId:456,collectionName:'Echo',artistName:'Different'}],
+      tracks:{items:url.includes('search?')?[{id:'wrong',album:{name:'Echo'},artists:[{name:'Different'}]}]:[]}
+    }));
+    assert.deepEqual((await fetchAlbumTracks('alb-name-Echo','Echo','Original')).tracks,[]);
+  });
+
   it('2. isAlbumIdentifier accurately detects album types and prefixes', async () => {
     const { isAlbumIdentifier } = await import('../src/services/albumService.ts');
     assert.equal(isAlbumIdentifier('alb-316164367'), true);

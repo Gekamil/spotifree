@@ -32,7 +32,8 @@ export async function fetchAlbumTracks(
   artistNameHint?: string,
   albumCoverHint?: string
 ): Promise<FetchAlbumResult> {
-  const normId = (albumId || '').replace(/^spotify:album:/i, '').split('?')[0].trim();
+  const sourceId = (albumId || '').replace(/^spotify:album:/i, '').split('?')[0].trim();
+  const normId = /^[a-zA-Z0-9]{22}$/.test(sourceId) ? 'alb-' + sourceId : sourceId;
   const cacheKey = `${normId}::${(albumNameHint || '').toLowerCase().trim()}::${(artistNameHint || '').toLowerCase().trim()}`;
 
   // 1. Check in-memory cache
@@ -44,7 +45,8 @@ export async function fetchAlbumTracks(
   // 2. Check store playlistDetailsCache
   const storeCache = useSpotifyDataStore.getState().playlistDetailsCache;
   const cachedStore = storeCache[normId] || storeCache[albumId];
-  if (cachedStore && Array.isArray(cachedStore.tracks?.items) && cachedStore.tracks.items.length > 0) {
+  if (cachedStore && Array.isArray(cachedStore.tracks?.items) && cachedStore.tracks.items.length > 0 &&
+      cachedStore.tracks.items.length >= (cachedStore.tracks.total || 0)) {
     const res: FetchAlbumResult = {
       tracks: cachedStore.tracks.items,
       album: cachedStore,
@@ -154,11 +156,7 @@ export async function fetchAlbumTracks(
   }
 
   // 5. Direct Spotify 22-character Album ID or Endpoint Query
-  const spotifyId = rawClean;
-  const isLikelySpotifyId = /^[0-9A-Za-z]{22}$/.test(spotifyId);
-  const targetEndpoints = isLikelySpotifyId
-    ? [`/api/spotify/playlist/${spotifyId}?refresh=1`, `/api/spotify/playlist/${encodeURIComponent(normId)}?refresh=1`]
-    : [`/api/spotify/playlist/${encodeURIComponent(normId)}?refresh=1`];
+  const targetEndpoints = [`/api/spotify/playlist/${encodeURIComponent(normId)}?refresh=1`];
 
   for (const endpoint of targetEndpoints) {
     try {
@@ -229,6 +227,12 @@ export async function fetchAlbumTracks(
     const cleanAlbumTitle = resolvedAlbumName.replace(/[()[\]{}_-]/g, ' ').replace(/\s+/g, ' ').trim();
     const cleanArtistTitle = (artistNameHint || '').replace(/[()[\]{}_-]/g, ' ').replace(/\s+/g, ' ').trim();
 
+    const normalize = (text = '') => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const matchesAlbum = (name?: string, artist?: string) => Boolean(normalize(name)) &&
+      normalize(name) === normalize(resolvedAlbumName) &&
+      (!cleanArtistTitle || normalize(artist) === normalize(cleanArtistTitle));
+
     // Source A: Search Deezer Album Catalog
     try {
       const searchQueries = cleanArtistTitle
@@ -244,11 +248,7 @@ export async function fetchAlbumTracks(
         if (sRes.ok) {
           const sData = await sRes.json();
           if (Array.isArray(sData.data) && sData.data.length > 0) {
-            const exact = sData.data.find((a: any) => {
-              const aTitle = (a.title || '').toLowerCase().trim();
-              const target = cleanAlbumTitle.toLowerCase();
-              return aTitle === target || target.includes(aTitle) || aTitle.includes(target);
-            }) || sData.data[0];
+            const exact = sData.data.find((a: any) => matchesAlbum(a.title, a.artist?.name));
 
             if (exact?.id) {
               matchedDeezerAlbumId = String(exact.id);
@@ -311,8 +311,8 @@ export async function fetchAlbumTracks(
       if (itRes.ok) {
         const itData = await itRes.json();
         if (Array.isArray(itData.results) && itData.results.length > 0) {
-          const coll = itData.results[0];
-          if (coll.collectionId) {
+          const coll = itData.results.find((a: any) => matchesAlbum(a.collectionName, a.artistName));
+          if (coll?.collectionId) {
             const detailRes = await fetch(`https://itunes.apple.com/lookup?id=${coll.collectionId}&entity=song`, {
               signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
             });
@@ -367,9 +367,7 @@ export async function fetchAlbumTracks(
       if (sRes.ok) {
         const sData = await sRes.json();
         const candTracks = (sData.tracks?.items || []).filter((t: Track) => {
-          const tAlb = (t.album?.name || '').toLowerCase().trim();
-          const target = cleanAlbumTitle.toLowerCase();
-          return tAlb === target || target.includes(tAlb) || tAlb.includes(target);
+          return matchesAlbum(t.album?.name, t.artists?.[0]?.name);
         });
 
         if (candTracks.length > 0) {
@@ -395,5 +393,8 @@ export async function fetchAlbumTracks(
     } catch {}
   }
 
+  if (cachedStore?.tracks?.items?.length) {
+    return {tracks: cachedStore.tracks.items, album: cachedStore};
+  }
   return { tracks: [] };
 }

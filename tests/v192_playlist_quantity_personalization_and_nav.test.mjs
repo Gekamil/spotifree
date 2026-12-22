@@ -148,7 +148,7 @@ test('spotifreeMixes expands daily personalization without Camelot and mounts Re
   assert.ok(mixesSrc.includes('mixes_v12:'), 'IndexedDB cache key bumped to mixes_v12');
   assert.ok(mixesSrc.includes("k: 'complete'") && mixesSrc.includes('skip: -1.1'), 'Deep completion & skip penalty active');
   assert.ok(mixesSrc.includes('dislikedTasteKeys') && mixesSrc.includes('isTrackDisliked'), 'Labs dislikes filter active');
-  assert.ok(mixesSrc.includes('blendUserTracksIntoCategory'), 'All genre/mood/era mixes blend user taste');
+  assert.ok(mixesSrc.includes('selectPersonalizedPoolTracks(def.pool, seedKey, 30)') && mixesSrc.includes('interleaveByArtist(dedupe(poolItems))'), 'Personalize era and genre mixes within their own repertoire');
   assert.ok(mixesSrc.includes('sf-weekly-loop') && mixesSrc.includes('sf-monthly-archive'), 'Temporal mixes implemented');
   assert.ok(mixesSrc.includes('sf-algo-search-intent') && mixesSrc.includes('sf-algo-bridge-2'), 'Search-intent & dual bridges implemented');
   assert.ok(mixesSrc.includes('pickedYtSeeds') && mixesSrc.includes('chosenSpTopics'), 'Multi-chain YouTube & multi-topic Spotify extractors active');

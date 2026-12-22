@@ -375,7 +375,7 @@ export const MobileLayout: React.FC = () => {
         setTimeout(() => setToastMessage(null), 3000);
         return;
       }
-      const cleanPid = target.id.replace(/^spotify:(playlist|album):/, '').split('?')[0];
+      const cleanPid = target.id.replace(/^spotify:playlist:/, '').replace(/^spotify:album:/, 'alb-').split('?')[0];
       const cached =
         (useSpotifyDataStore.getState().playlistDetailsCache as any)[target.id] ||
         (useSpotifyDataStore.getState().playlistDetailsCache as any)[cleanPid];
@@ -636,7 +636,7 @@ export const MobileLayout: React.FC = () => {
     return () => window.removeEventListener(RECENT_PLAYLISTS_UPDATED_EVENT, onRecentPl);
   }, []);
 
-  const handleSelectPlaylistById = (id: string, customName?: string, customImage?: string) => {
+  const handleSelectPlaylistById = (id: string, customName?: string, customImage?: string, albumArtist?: string) => {
     const cleanId = id.replace(/^spotify:(playlist|album):/, '').split('?')[0];
     recordRecentPlaylistUsage(cleanId || id);
     if (isAIDJPlaylist({ id: cleanId, name: customName })) {
@@ -724,7 +724,7 @@ export const MobileLayout: React.FC = () => {
       description: isArtist ? 'Artista' : isAlbum ? 'Álbum' : '',
       type: isArtist ? 'artist' : isAlbum ? 'album' : 'playlist',
       images: customImage ? [{ url: customImage }] : [],
-      owner: { display_name: 'Spotify', id: 'spotify' },
+      owner: { display_name: albumArtist || 'Spotify', id: 'spotify' },
       tracks: { total: 0, items: [] },
     } as any;
 

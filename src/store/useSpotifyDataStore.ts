@@ -255,7 +255,7 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
         image: 'https://cdn-images.dzcdn.net/images/artist/caea45732bb52679494602c60430435a/500x500-000000-80-0-0.jpg',
       },
       {
-        id: '37i9dQZF1DXbITWG1ZJKYt',
+        id: '37i9dQZF1DWV7EzJMK2FUI',
         title: 'Jazz in the Background',
         subtitle: 'Melodias suaves y clasicas para concentrarse o descansar',
         image: 'https://images.unsplash.com/photo-1511192336575-5a79af67a629?w=600&auto=format&fit=crop&q=80',
@@ -321,19 +321,19 @@ export const DEFAULT_PUBLIC_SHELVES: DynamicShelf[] = [
         image: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/fe/4c/99/fe4c99b8-c55b-6cab-4799-520953a9e74d/artwork.jpg/600x600bb.jpg',
       },
       {
-        id: '37i9dQZF1DX186v583rmzp',
+        id: '37i9dQZF1EQwPy5QRUYq21',
         title: 'Rap Français',
         subtitle: 'Le meilleur de la scene rap et urbaine francaise',
         image: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=600&auto=format&fit=crop&q=80',
       },
       {
-        id: '37i9dQZF1DX9SvXmR7wQty',
+        id: '37i9dQZF1DXcSPhLAnCjoM',
         title: 'Grand Hit',
         subtitle: 'Toutes les nouveautes francaises incontournables',
         image: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=600&auto=format&fit=crop&q=80',
       },
       {
-        id: '37i9dQZF1DX9tPFwDMOaN1',
+        id: '37i9dQZF1EIgThsKOi56xY',
         title: 'Variété d aujourd hui',
         subtitle: 'Les plus belles voix de la chanson et pop francaise',
         image: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',

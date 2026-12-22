@@ -1943,7 +1943,7 @@ async function getSpotifyRecommendations({
                 name: t.trackName,
                 artists: [{ id: `art-${t.artistId || t.trackId}`, name: t.artistName || 'Artista' }],
                 album: {
-                  id: `alb-${t.collectionId || t.trackId}`,
+                  id: `alb-itunes-${t.collectionId || t.trackId}`,
                   name: t.collectionName || t.trackName,
                   images: cover ? [{ url: cover }] : [],
                 },

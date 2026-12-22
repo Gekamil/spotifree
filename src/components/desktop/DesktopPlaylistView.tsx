@@ -1036,7 +1036,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               duration_ms: (t.trackTimeMillis && t.trackTimeMillis > 35000) ? t.trackTimeMillis : 210000,
               artists: [{ id: `art-${t.artistId || idx}`, name: t.artistName || 'Artista' }],
               album: {
-                id: `alb-${t.collectionId || idx}`,
+                id: `alb-itunes-${t.collectionId || idx}`,
                 name: t.collectionName || t.trackName,
                 images: [{ url: (t.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
               },
@@ -1362,6 +1362,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
       if (isAlbum) {
         setLoading(true);
         try {
+          setNetworkError(false);
           const albumRes = await fetchAlbumTracks(
             playlist.id,
             playlist.name,
@@ -1374,6 +1375,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
             const updatedAlbum: Playlist = {
               ...playlist,
               ...(albumRes.album || {}),
+              id: playlist.id,
               type: 'album',
               tracks: {
                 total: albumRes.tracks.length,
@@ -1394,6 +1396,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
         } finally {
           if (!cancelled) setLoading(false);
         }
+        if (!cancelled && !mapped.length) setNetworkError(true);
+        return;
       }
 
       const hasExistingTracks = Boolean(
@@ -2953,10 +2957,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               </svg>
             </div>
             <h2 className="text-2xl font-black text-white font-['SpotifyMixUITitle'] mb-2">
-              {navigator.onLine === false ? 'Sin conexión a Internet' : 'No se pudo cargar la lista'}
+              {navigator.onLine === false ? 'Sin conexión a Internet' : 'No se pudieron cargar las canciones'}
             </h2>
             <p className="text-sm text-[#b3b3b3] leading-relaxed mb-6 max-w-md">
-              {navigator.onLine === false ? 'No se han podido cargar las canciones de esta playlist porque no tienes conexión de red o Wi-Fi. Comprueba tu conexión a Internet o escucha tu música descargada.' : 'El proveedor no ha devuelto las canciones. Inténtalo de nuevo o comprueba si la lista sigue siendo pública.'}
+              {navigator.onLine === false ? 'No se han podido cargar las canciones de esta playlist porque no tienes conexión de red o Wi-Fi. Comprueba tu conexión a Internet o escucha tu música descargada.' : 'Inténtalo de nuevo o comprueba si tienes acceso a este contenido.'}
             </p>
             <div className="flex items-center gap-3">
               <button

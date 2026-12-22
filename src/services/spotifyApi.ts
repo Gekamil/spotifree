@@ -774,7 +774,7 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
       preview_url: t.previewUrl || null,
       artists: [{ id: `art-${t.artistId || idx}`, name: t.artistName || 'Artista' }],
       album: {
-        id: `alb-${t.collectionId || idx}`,
+        id: `alb-itunes-${t.collectionId || idx}`,
         name: t.collectionName || t.trackName,
         images: [{ url: (t.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
       },
@@ -820,8 +820,8 @@ export async function searchSpotify(query: string, options?: SearchSpotifyOption
     }
 
     if (albums.length === 0) {
-      albums = (albumData.results || []).map((a: any, idx: number) => ({
-        id: `alb-${a.collectionId || idx}`,
+      albums = (albumData.results || []).filter((a: any) => a.collectionId).map((a: any) => ({
+        id: `alb-itunes-${a.collectionId}`,
         name: a.collectionName,
         artists: [{ name: a.artistName }],
         images: [{ url: (a.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
@@ -1410,7 +1410,7 @@ export async function fetchPlaylistRecommendations(
             name: t.trackName,
             artists: [{ id: `art-${t.artistId || t.trackId}`, name: t.artistName || 'Artista' }],
             album: {
-              id: `alb-${t.collectionId || t.trackId}`,
+              id: `alb-itunes-${t.collectionId || t.trackId}`,
               name: t.collectionName || t.trackName,
               images: t.artworkUrl100 ? [{ url: String(t.artworkUrl100).replace('100x100bb', '600x600bb') }] : [],
             },

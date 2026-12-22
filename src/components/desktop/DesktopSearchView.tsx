@@ -165,7 +165,7 @@ const AlbumSearchCard: React.FC<{
 };
 
 interface DesktopSearchViewProps {
-  onSelectPlaylistById?: (id: string, customName?: string, customImage?: string) => void;
+  onSelectPlaylistById?: (id: string, customName?: string, customImage?: string, albumArtist?: string) => void;
 }
 
 export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPlaylistById }) => {
@@ -442,7 +442,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
       data: album,
     });
     if (onSelectPlaylistById) {
-      onSelectPlaylistById(albId, album.name, album.images?.[0]?.url);
+      onSelectPlaylistById(albId, album.name, album.images?.[0]?.url, album.artists?.[0]?.name);
     }
   };
 
@@ -922,7 +922,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                             key={album.id}
                             album={album}
                             onClick={() => handleAlbumClick(album)}
-                            onPlay={() => void handleQuickPlayCollection(album.id, album.name, album.images?.[0]?.url, album.artists?.[0]?.name)}
+                            onPlay={() => void handleQuickPlayCollection(/^[a-zA-Z0-9]{22}$/.test(album.id) ? 'alb-' + album.id : album.id, album.name, album.images?.[0]?.url, album.artists?.[0]?.name)}
                           />
                         ))}
                       </div>
@@ -1197,7 +1197,7 @@ export const DesktopSearchView: React.FC<DesktopSearchViewProps> = ({ onSelectPl
                         key={album.id}
                         album={album}
                         onClick={() => handleAlbumClick(album)}
-                        onPlay={() => void handleQuickPlayCollection(album.id, album.name, album.images?.[0]?.url, album.artists?.[0]?.name)}
+                        onPlay={() => void handleQuickPlayCollection(/^[a-zA-Z0-9]{22}$/.test(album.id) ? 'alb-' + album.id : album.id, album.name, album.images?.[0]?.url, album.artists?.[0]?.name)}
                       />
                     ))}
                   </div>

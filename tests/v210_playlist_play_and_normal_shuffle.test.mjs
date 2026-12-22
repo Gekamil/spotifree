@@ -156,6 +156,20 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
     assert.deepEqual(usePlayerStore.getState().originalQueue, tracks);
   });
 
+  for (const change of ['context','mode']) {
+    it('discards smart results after a change of ' + change, async t => {
+      resetPlayer('smart');
+      const [current, next, other] = makeTracks(3);
+      usePlayerStore.setState({currentTrack:current,queue:[current,next],originalQueue:[current,next],currentContextId:'old'});
+      t.mock.method(globalThis,'fetch',async () => Response.json({tracks:[other]}));
+      const load = usePlayerStore.getState().populateSmartShuffleRecommendations();
+      if (change === 'mode') usePlayerStore.getState().setShuffleMode('off');
+      else usePlayerStore.setState({currentContextId:'new'});
+      await load;
+      assert.deepEqual(usePlayerStore.getState().queue.map(t=>t.id),[current.id,next.id]);
+    });
+  }
+
   it('ignores a late batch after changing the current track', async t => {
     resetPlayer('smart');
     const [current,next,other] = makeTracks(3);
@@ -201,6 +215,7 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
       tracks.map((t) => t.id)
     );
 
+    const expected = s.queue.map(t => t.id);
     const played = [s.currentTrack?.id];
     for (let i = 0; i < 7; i++) {
       usePlayerStore.isSkippingLock = false;
@@ -208,6 +223,13 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
       played.push(usePlayerStore.getState().currentTrack?.id);
     }
     assert.equal(new Set(played).size, 8, 'Normal shuffle must play all 8 unique playlist tracks');
+
+    assert.deepEqual(played, expected);
+    assert.deepEqual(s.getUpcomingTracks(30), []);
+    assert.equal(s.getNextTrack(), null);
+    usePlayerStore.setState({preselectedNextTrackId: played[0]});
+    assert.equal(s.getNextTrack(), null, 'A stale preselection cannot restart the queue');
+    assert.deepEqual(s.getUpcomingTracks(30), []);
 
     // Cycling smart -> off must restore un-shuffled playlist order
     usePlayerStore.getState().setShuffleMode('off');

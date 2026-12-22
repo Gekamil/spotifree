@@ -747,7 +747,7 @@ const server = http.createServer(async (req, res) => {
             preview_url: t.previewUrl || null,
             artists: [{ id: `art-${t.artistId}`, name: t.artistName }],
             album: {
-              id: `alb-${t.collectionId}`,
+              id: `alb-itunes-${t.collectionId}`,
               name: t.collectionName || t.trackName,
               images: [{ url: (t.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
             },
@@ -773,7 +773,7 @@ const server = http.createServer(async (req, res) => {
         preview_url: t.previewUrl || null,
         artists: [{ id: `art-${t.artistId}`, name: t.artistName }],
         album: {
-          id: `alb-${t.collectionId}`,
+          id: `alb-itunes-${t.collectionId}`,
           name: t.collectionName || t.trackName,
           images: [{ url: (t.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
         },
@@ -1184,7 +1184,7 @@ const server = http.createServer(async (req, res) => {
         preview_url: null,
         artists: [{ id: `art-${t.artistId}`, name: t.artistName }],
         album: {
-          id: `alb-${t.collectionId}`,
+          id: `alb-itunes-${t.collectionId}`,
           name: t.collectionName || t.trackName,
           images: [{ url: (t.artworkUrl100 || '').replace('100x100bb', '600x600bb') }],
         },
