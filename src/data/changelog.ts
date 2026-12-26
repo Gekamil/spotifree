@@ -11,14 +11,23 @@ export interface ChangelogRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = '2.2.5';
+export const APP_VERSION = '2.2.6';
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: '2.2.6',
+    date: '26 de diciembre, 2026',
+    title: 'Spotifree 2.2.6 · Reproducción y recomendaciones de YouTube',
+    isLatest: true,
+    highlights: [
+      'El reproductor usa la duración de la grabación que suena y reintenta la misma fuente si se interrumpe antes del final.',
+      'Las recomendaciones bajo tus listas siguen el orden del Mix de YouTube de la canción actual.',
+    ],
+  },
   {
     version: '2.2.5',
     date: '22 de diciembre, 2026',
     title: 'Spotifree 2.2.5 · Radio de YouTube y listas de Spotify',
-    isLatest: true,
     highlights: [
       'El aleatorio inteligente consulta las recomendaciones de YouTube de la canción que suena y respeta las canciones añadidas a mano.',
       'Las listas públicas de Spotify se buscan por separado y siguen visibles aunque tarde la búsqueda de canciones.',

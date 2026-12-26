@@ -1,3 +1,4 @@
+import { playlistRadio } from '../../services/youtubeRadio';
 import { loadPlaylistTracks } from '../../services/loadPlaylistTracks';
 import { mashupsEnabled, subscribeMashups } from '../../utils/mashupSettings';
 import { PlaylistFusion } from '../PlaylistFusion';
@@ -957,7 +958,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const shownRecIdsRef = useRef<Set<string>>(new Set());
   const shownRecKeysRef = useRef<Set<string>>(new Set());
 
-  // Load multi-source ensemble recommendations tailored to actual songs inside this playlist
+  // Keep the YouTube Mix order and discard responses from previous tracks.
   const loadRecommendations = async (advanceSeed = false) => {
     const reqId = ++recRequestIdRef.current;
     if (advanceSeed) {
@@ -975,18 +976,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     }
     setIsLoadingSuggestions(true);
     try {
-      const recs = await fetchPlaylistRecommendations(
-        playlist.id,
-        playlist.name,
-        dynamicTracks,
-        8,
-        {
-          seedOffset: recSeedOffsetRef.current,
-          preferYouTube: advanceSeed,
-          excludeIds: Array.from(shownRecIdsRef.current),
-          excludeKeys: Array.from(shownRecKeysRef.current),
-        }
-      );
+      const recs = await playlistRadio(currentTrack, dynamicTracks, recSeedOffsetRef.current,
+        shownRecIdsRef.current, shownRecKeysRef.current, () => reqId === recRequestIdRef.current);
       if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
         const cleaned = filterMusicTracksOnly(recs);
         for (const r of cleaned) {
@@ -1010,8 +1001,10 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const recTracksReadyKey = `${playlist.id}:${dynamicTracks.length > 0 ? 'loaded' : 'empty'}:${dynamicTracks[0]?.id || ''}`;
   useEffect(() => {
     recSeedOffsetRef.current = 0;
-    loadRecommendations(false);
-  }, [playlist.id, playlist.name, recTracksReadyKey]);
+    setPopularSuggestions([]);
+    void loadRecommendations(false);
+    return () => { recRequestIdRef.current++; };
+  }, [playlist.id, playlist.name, recTracksReadyKey, currentTrack?.id]);
 
   // Debounced search for adding tracks to playlist
   useEffect(() => {
@@ -3527,7 +3520,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
                 onClick={() => loadRecommendations(true)}
                 disabled={isLoadingSuggestions}
                 className="px-3 py-1 rounded-full border border-white/20 hover:border-white text-xs font-bold text-[#b3b3b3] hover:text-white transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer"
-                title="Actualizar recomendaciones de Spotify"
+                title="Actualizar recomendaciones de YouTube"
               >
                 <svg
                   width="12"
@@ -3542,7 +3535,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               </button>
             </div>
             <p className="text-xs text-[#b3b3b3] mt-0.5">
-              Recomendaciones de Spotify en tiempo real basadas en esta playlist
+              {currentTrack ? 'Mix de YouTube de ' + currentTrack.name : 'Mix de YouTube basado en esta lista'}
             </p>
           </div>
           {/* Capsule search input */}

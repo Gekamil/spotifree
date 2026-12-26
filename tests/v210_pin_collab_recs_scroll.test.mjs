@@ -100,7 +100,7 @@ describe('v210: Pin Icon, Dark Collab UI + Any Playlist, Community/YT Home, Fres
     for (const [label, src] of [['DesktopPlaylistView', desktopPl], ['MobilePlaylistView', mobilePl]]) {
       assert.ok(src.includes('shownRecIdsRef'), `${label} must track previously displayed recommendation IDs`);
       assert.ok(src.includes('shownRecKeysRef'), `${label} must track previously displayed recommendation keys`);
-      assert.ok(src.includes('preferYouTube: advanceSeed'), `${label} must request YouTube refresh on Actualizar click`);
+      assert.ok(src.includes('await playlistRadio(currentTrack,') && src.includes('loadRecommendations(true)'), `${label} must request YouTube refresh on Actualizar click`);
     }
 
     const existing = [

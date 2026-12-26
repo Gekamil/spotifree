@@ -1,3 +1,4 @@
+import { youtubeRadio } from '../services/youtubeRadio';
 import { create } from 'zustand';
 import type { Track } from '../types/spotify';
 import { useStatsStore } from './useStatsStore';
@@ -980,7 +981,6 @@ const store = create<PlayerState>((set, get) => ({
       if (currentTrack?.name) existingTitles.add(currentTrack.name.toLowerCase().trim());
       const recommendedCandidates: Track[] = [];
 
-      const fetchLimit = 25;
       const stillActive = () => get().shuffleMode === 'smart' && get().shuffleVersion === version &&
         get().currentContextId === startContextId && get().currentTrack?.id === currentTrack.id;
       const merge = (items: Track[]) => {
@@ -1016,29 +1016,8 @@ const store = create<PlayerState>((set, get) => ({
         set({queue: [...live.queue.slice(0, index + 1), ...upcoming], preselectedNextTrackId: upcoming[0]?.id || null});
         if (typeof window !== 'undefined') (window as any).__spotifreeFlushLocalQueue?.();
       };
-      const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
-      const activeId = () => engine?.currentTrackId === currentTrack.id ? engine.getActiveVideoInfo?.()?.videoId : '';
-      let videoId = activeId() || currentTrack.id.replace(/^yt-/, '');
-      if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId) && engine) {
-        for (let i = 0; i < 30 && stillActive() && !activeId(); i++) await new Promise(resolve => setTimeout(resolve, 200));
-        videoId = activeId();
-      }
-      if (!stillActive()) return;
-      if (engine && !videoId) return;
-      const params = new URLSearchParams({ title: currentTrack.name, artist: currentTrack.artists?.[0]?.name || '', limit: String(fetchLimit) });
-      if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) params.set('videoId', videoId);
-      if (params.has('videoId') && typeof window !== 'undefined' && (window as any).YT?.Player) {
-        const {youtubeMix} = await import('../services/youtubeMix');
-        const valid = () => stillActive() && (!activeId() || activeId() === videoId);
-        const picks = await youtubeMix(videoId, valid).catch(() => []);
-        if (!valid()) return;
-        if (picks.length) { merge(picks); return; }
-      }
-      const res = await fetch('/api/audio/recommendations?' + params, {signal: AbortSignal.timeout(16000)});
-      if (!res.ok) return;
-      const data = await res.json();
-      if (activeId() && data.seedVideoId && activeId() !== data.seedVideoId) return;
-      if (Array.isArray(data.tracks)) merge(data.tracks);
+      // The shared loader uses the active YouTube Mix or /api/audio/recommendations.
+      merge(await youtubeRadio(currentTrack, stillActive));
     } catch (e) {
       console.warn('[SmartShuffle] Error populating recommendations:', e);
     }

@@ -1,3 +1,4 @@
+import { playlistRadio } from '../../services/youtubeRadio';
 import { loadPlaylistTracks } from '../../services/loadPlaylistTracks';
 import { mashupsEnabled, subscribeMashups } from '../../utils/mashupSettings';
 import { PlaylistFusion } from '../PlaylistFusion';
@@ -506,7 +507,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   const shownRecIdsRef = useRef<Set<string>>(new Set());
   const shownRecKeysRef = useRef<Set<string>>(new Set());
 
-  // Load multi-source ensemble recommendations tailored to actual songs inside this playlist
+  // Keep the YouTube Mix order and discard responses from previous tracks.
   const loadRecommendations = async (advanceSeed = false) => {
     const reqId = ++recRequestIdRef.current;
     if (advanceSeed) {
@@ -524,18 +525,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     }
     setIsLoadingSuggestions(true);
     try {
-      const recs = await fetchPlaylistRecommendations(
-        playlist.id,
-        playlist.name,
-        tracks,
-        8,
-        {
-          seedOffset: recSeedOffsetRef.current,
-          preferYouTube: advanceSeed,
-          excludeIds: Array.from(shownRecIdsRef.current),
-          excludeKeys: Array.from(shownRecKeysRef.current),
-        }
-      );
+      const recs = await playlistRadio(currentTrack, tracks, recSeedOffsetRef.current,
+        shownRecIdsRef.current, shownRecKeysRef.current, () => reqId === recRequestIdRef.current);
       if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
         const cleaned = filterMusicTracksOnly(recs);
         for (const r of cleaned) {
@@ -559,8 +550,10 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   const recTracksReadyKey = `${playlist.id}:${tracks.length > 0 ? 'loaded' : 'empty'}:${tracks[0]?.id || ''}`;
   useEffect(() => {
     recSeedOffsetRef.current = 0;
-    loadRecommendations(false);
-  }, [playlist.id, playlist.name, recTracksReadyKey]);
+    setPopularSuggestions([]);
+    void loadRecommendations(false);
+    return () => { recRequestIdRef.current++; };
+  }, [playlist.id, playlist.name, recTracksReadyKey, currentTrack?.id]);
 
   // Debounced search for adding tracks to playlist
   useEffect(() => {
@@ -2405,7 +2398,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                   <div className="flex items-center justify-between px-1 pt-1 pb-1">
                     <p className="text-xs font-bold text-[#b3b3b3]">Recomendadas para ti</p>
                     <button
-                      onClick={() => loadRecommendations()}
+                      onClick={() => loadRecommendations(true)}
                       disabled={isLoadingSuggestions}
                       className="text-[11px] font-bold text-[#1ed760] active:scale-95 flex items-center gap-1 cursor-pointer"
                       title="Actualizar recomendaciones"
@@ -2794,7 +2787,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     Recomendadas para ti
                   </h3>
                   <p className="text-xs text-[#b3b3b3]">
-                    Recomendaciones en tiempo real basadas en esta lista
+                    {currentTrack ? 'Mix de YouTube de ' + currentTrack.name : 'Mix de YouTube basado en esta lista'}
                   </p>
                 </div>
                 <button

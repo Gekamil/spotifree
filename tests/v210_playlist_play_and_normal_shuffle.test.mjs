@@ -158,6 +158,29 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
     assert.deepEqual(usePlayerStore.getState().queue,[current,next]);
   });
 
+  it('playlist footer and queue share the active YouTube recording, preserving order and manual exclusions',async t=>{
+    const {playlistRadio,youtubeRadio}=await import('../src/services/youtubeRadio.ts');
+    const [current,existing,a,b,c] = makeTracks(5);
+    const old = window.__audioEngine;
+    window.__audioEngine={currentTrackId:current.id,getActiveVideoInfo:()=>({videoId:'pKNOCROQOLI'})};
+    t.after(()=>{window.__audioEngine=old});
+    const calls=[];
+    t.mock.method(globalThis,'fetch',async url=>{
+      calls.push(url);
+      return Response.json({tracks:[existing,{...a,isSmartRecommendation:true},b,a,c]});
+    });
+    const [footer,queue]=await Promise.all([
+      playlistRadio(current,[existing],0,new Set([b.id]),new Set(),()=>true),
+      youtubeRadio(current,()=>true)
+    ]);
+    assert.equal(calls.length,1);
+    assert.ok(calls[0].includes('videoId=pKNOCROQOLI'));
+    assert.equal(queue.length,5);
+    assert.deepEqual(footer.map(x=>x.id),[a.id,c.id]);
+    assert.equal(footer[0].isSmartRecommendation,false);
+    assert.deepEqual(await playlistRadio(current,[],0,new Set(),new Set(),()=>false),[]);
+  });
+
   it('moves played and distant manual picks into the upcoming shuffle once and in order', () => {
     resetPlayer('all');
     const tracks = makeTracks(50);

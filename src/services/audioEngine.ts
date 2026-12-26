@@ -1097,19 +1097,12 @@ class AudioEngine {
     if (Date.now() - this.lastCrossfadeFinishTime < 15000) return;
     if (curSec < 10 || durSec < 20) return;
 
-    // Silence Truncation & Outro Dead Air Elimination:
-    // Spotify duration represents true studio audio length. YouTube videos often include
-    // 5-25 seconds of outro cards, silent credits, or sponsors after the music ends.
-    // Guard against 30s preview metadata (e.g. from iTunes / Apple Music): previews are NOT full studio duration.
-    const isApplePreviewMs = Boolean(curTrack && curTrack.duration_ms > 0 && curTrack.duration_ms <= 35000);
-    const spotifyDurationSec = curTrack && curTrack.duration_ms > 0 && !isApplePreviewMs ? curTrack.duration_ms / 1000 : durSec;
-    // Never mistake a short pre-roll/mid-roll YouTube ad (20-45s) for the end of a full song
-    if (spotifyDurationSec > 45 && durSec < Math.min(45, spotifyDurationSec * 0.6)) return;
-
-    let effectiveTrackEndSec =
-      spotifyDurationSec > 45 && spotifyDurationSec < durSec - 2.0 && (durSec - spotifyDurationSec) < 90
-        ? Math.max(spotifyDurationSec, durSec - 35)
-        : durSec;
+    // Catalog runtimes can describe a shorter edit of the same recording.
+    // Only the playing source (or measured DJ analysis below) knows its end.
+    if (!Number.isFinite(durSec) || curSec > durSec + 1) return;
+    const catalogSec = (curTrack?.duration_ms || 0) / 1000;
+    if (catalogSec > 45 && durSec < Math.min(45, catalogSec * 0.6)) return;
+    let effectiveTrackEndSec = durSec;
 
     // DJ mode with real analysis: mix out where the music actually ends (not over silent tails),
     // and start the transition exactly on a bar line of song A.
@@ -3284,6 +3277,9 @@ class AudioEngine {
     } else if (code === 3) {
       this.checkAndSkipAd();
     } else if (code === 0) {
+      // A late event from the previous upload must not advance the current queue.
+      const endedId = event?.target?.getVideoData?.()?.video_id;
+      if (endedId && this.currentVideoId && endedId !== this.currentVideoId) return;
       this.stopProgressTicker();
       if (this.videoRetry?.pending) return;
       if (this.isCrossfading) {
@@ -3316,6 +3312,7 @@ class AudioEngine {
       // If currentTime < 3.5s or duration is not yet established, ignore as premature / initialization event
       const curTime = typeof this.ytPlayer?.getCurrentTime === 'function' ? this.ytPlayer.getCurrentTime() : (event?.currentTime ?? 0);
       const durTime = typeof this.ytPlayer?.getDuration === 'function' ? this.ytPlayer.getDuration() : (event?.duration ?? 0);
+      if (this.recoverEarlyEnd(curTime, durTime)) return;
       if (curTime < 3.5) {
         console.warn('[AudioEngine] Ignored premature track end (<3.5s)', { curTime, durTime });
         return;
@@ -3398,32 +3395,15 @@ class AudioEngine {
     }
   }
 
-  /**
-   * Outro dead air and post-song silence truncation.
-   * If a YouTube video contains trailing credits, end-cards or sponsors beyond the official studio duration,
-   * advance seamlessly to the next track right as the music finishes.
-   */
-  private checkOutroTruncation(curSec: number, durSec: number) {
-    if (this.isCrossfading || this.isTransitioning) return;
-    if (curSec < 10 || durSec < 20) return; // Guard: Opening seconds must never trigger truncation
-    if (Date.now() - this.lastTrackStartTime < 5000) return; // Guard: Stale or newly loaded track
-    if (Date.now() - this.lastCrossfadeFinishTime < 15000) return;
+  private recoverEarlyEnd(position: number, duration: number): boolean {
     const state = usePlayerStore.getState();
-    if (!state.isPlaying || state.repeatMode === 'one') return;
-    const curTrack = state.currentTrack;
-    // Guard against 30s preview metadata (e.g. from iTunes / Apple Music): previews are NOT full studio duration.
-    if (!curTrack || !curTrack.duration_ms || curTrack.duration_ms <= 45000) return;
-
-    const spotifyDurationSec = curTrack.duration_ms / 1000;
-    // If YouTube duration has extra dead air (> 3s longer than studio audio, up to 120s)
-    if (durSec > spotifyDurationSec + 3.0 && (durSec - spotifyDurationSec) < 120) {
-      if (curSec >= spotifyDurationSec) {
-        console.log(`[AudioEngine] Truncating dead outro (${curSec.toFixed(1)}s >= ${spotifyDurationSec.toFixed(1)}s), advancing cleanly to next track`);
-        this.lastCrossfadeFinishTime = Date.now();
-        this.lastEndedTimestamp = Date.now();
-        state.nextTrack();
-      }
-    }
+    if (!this.currentVideoId || !state.isPlaying || this.isExplicitlyPaused ||
+        this.isSeeking || this.isTransitioning || this.isCrossfading) return false;
+    const elapsed = position > 0 ? position : state.progressMs / 1000;
+    if (!Number.isFinite(duration) || elapsed < 3.5 || duration - elapsed <= 2) return false;
+    state.setProgress(elapsed * 1000);
+    this.retrySameVideo(this.currentVideoId);
+    return true;
   }
 
   /**
@@ -3573,7 +3553,6 @@ class AudioEngine {
             if (isFinite(curSec) && !this.isCrossfading) {
               this.verifyPlayingSource(curSec, durSec);
               this.checkCrossfade(curSec, durSec);
-              this.checkOutroTruncation(curSec, durSec);
             }
           }
         } catch {}
@@ -3766,7 +3745,9 @@ class AudioEngine {
         if (this.isTransitioning || (Date.now() - this.lastCrossfadeFinishTime < 5000)) {
           return;
         }
+        if (this.recoverEarlyEnd(audioEl.currentTime, audioEl.duration)) return;
         const state = usePlayerStore.getState();
+        if (!state.isPlaying || this.isExplicitlyPaused) return;
         if (state.repeatMode === 'one') {
           audioEl.currentTime = 0;
           audioEl.play().catch(() => {});

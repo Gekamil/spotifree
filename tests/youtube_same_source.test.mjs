@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes as strip } from 'node:module';
 
 const src = readFileSync('src/services/audioEngine.ts','utf8');
-const code = src.slice(src.indexOf('  private videoRetry:'),src.indexOf('    public startCarrier()'));
+const code = src.slice(src.indexOf('  private recoverEarlyEnd('),src.indexOf('  private checkStuckPlaybackWatchdog(')) + src.slice(src.indexOf('  private videoRetry:'),src.indexOf('    public startCarrier()'));
 const id = 'pKNOCROQOLI';
 
 function setup() {
@@ -93,4 +93,22 @@ test('The audio element receives the same video and position when the iframe is 
   engine.audio.currentTime=47;
   fire(9500);
   assert.equal(loads.length,1);
+});
+
+test('an interrupted recording resumes from its actual position without changing the queue',()=>{
+  const {engine,loads,fire}=setup();
+  assert.equal(engine.recoverEarlyEnd(94,180),true);
+  fire(250);
+  assert.deepEqual(loads,[{videoId:id,startSeconds:94}]);
+  assert.equal(engine.recoverEarlyEnd(179.8,180),false);
+  assert.equal(engine.recoverEarlyEnd(90,NaN),false);
+  engine.isExplicitlyPaused=true;
+  assert.equal(engine.recoverEarlyEnd(94,180),false);
+});
+
+test('the crossfade and ticker never assume the catalog runtime is the end of the video',()=>{
+  assert.ok(src.includes('let effectiveTrackEndSec = durSec;'));
+  assert.ok(!src.includes('checkOutroTruncation('));
+  assert.ok(src.includes('this.recoverEarlyEnd(curTime, durTime)'));
+  assert.ok(src.includes('this.recoverEarlyEnd(audioEl.currentTime, audioEl.duration)'));
 });
