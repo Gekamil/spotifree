@@ -1,3 +1,4 @@
+import { filterMusicTracksOnly } from '../utils/trackFilter';
 import type { Track } from '../types/spotify';
 import { isNotInterested } from '../utils/notInterested';
 import { isTrackDisliked } from './labsService';
@@ -41,22 +42,93 @@ export async function youtubeRadio(seed: Track, active: () => boolean, playing =
   return rows.filter(t => t?.id && t.name && t.id !== 'yt-'+videoId && !isNotInterested(t) && !isTrackDisliked(t));
 }
 
+const cleanId = (id: string) => id.replace(/^spotify:track:/i,'').split('?')[0];
+const artist = (t: Track) => (t.artists?.[0]?.name || '').toLowerCase().trim();
+const keyOf = (t: Track) => t.name.toLowerCase().trim() + '::' + artist(t);
+
+// Sample across the playlist, rotating each section on refresh. Prefer different
+// artists before filling spare slots from a single-artist playlist.
+function playlistSeeds(current: Track | null, tracks: Track[], offset: number, previous: Track[]) {
+  const pool = tracks.filter(t => t?.id && t.name && !isNotInterested(t) && !isTrackDisliked(t));
+  const seeds: Track[] = [];
+  const seen = new Set<string>();
+  const artists = new Set<string>();
+  function add(t: Track) {
+    if (seen.has(cleanId(t.id))) return;
+    seeds.push(t);
+    seen.add(cleanId(t.id));
+    artists.add(artist(t));
+  }
+  if (current && (!tracks.length || (!offset && pool.some(t=>cleanId(t.id) === cleanId(current.id))))) add(current);
+  const anchor = seeds[0] ? pool.findIndex(t=>cleanId(t.id) === cleanId(seeds[0].id)) : -1;
+  const count = Math.min(4, pool.length);
+  for (let section=0; section<count; section++) {
+    const base = Math.floor(section*pool.length/count);
+    const size = Math.floor((section+1)*pool.length/count) - base;
+    if (anchor >= base && anchor < base+size) continue;
+    let fallback: Track | undefined;
+    for (let i=0; i<size; i++) {
+      const t = pool[base+(offset+i)%size];
+      if (seen.has(cleanId(t.id))) continue;
+      fallback ??= t;
+      if (!artists.has(artist(t))) {
+        fallback = t;
+        break;
+      }
+    }
+    if (fallback) add(fallback);
+  }
+  // With only one song, follow a second YouTube radio from the last batch.
+  if (offset && seeds.length === 1 && previous.length) add(previous[(offset-1)%previous.length]);
+  return seeds;
+}
+
 export async function playlistRadio(current: Track | null, tracks: Track[], offset: number,
-  excludedIds: Set<string>, excludedKeys: Set<string>, active: () => boolean): Promise<Track[]> {
-  const seed = current || tracks[offset % tracks.length];
-  if (!seed) return [];
-  const rows = await youtubeRadio(seed,active,Boolean(current));
+  excludedIds: Set<string>, excludedKeys: Set<string>, active: () => boolean, previous: Track[] = []): Promise<Track[]> {
+  const seeds = playlistSeeds(current, tracks, offset, previous);
+  if (!seeds.length || !active()) return [];
   const ids = new Set(excludedIds);
   const keys = new Set(excludedKeys);
-  const unique = (t: Track) => {
-    const id = t.id.replace(/^spotify:track:/i,'').split('?')[0];
-    const key = t.name.toLowerCase().trim() + '::' + (t.artists?.[0]?.name || '').toLowerCase().trim();
-    const fresh = !ids.has(id) && !keys.has(key);
+  function fresh(t: Track) {
+    const id = cleanId(t.id);
+    const key = keyOf(t);
+    const unseen = !ids.has(id) && !keys.has(key);
     ids.add(id);
     keys.add(key);
-    return fresh;
-  };
-  [seed,...tracks].forEach(unique);
-  // A suggestion added to a playlist is an ordinary track, not a transient shuffle entry.
-  return rows.filter(unique).slice(0,8).map(t=>({...t,isSmartRecommendation:false}));
+    return unseen;
+  }
+  for (const t of tracks) if (t?.id && t.name) fresh(t);
+  if (current) fresh(current);
+  previous.forEach(fresh);
+
+  async function radio(seed: Track) {
+    const engine = typeof window !== 'undefined' ? (window as any).__audioEngine : null;
+    let source = seed;
+    if (seed !== current && engine?.resolveVideoIdForTrack && !/^(?:yt-)?[\w-]{11}$/.test(seed.id)) {
+      const query = [seed.name, seed.artists?.[0]?.name].filter(Boolean).join(' ');
+      const video = await engine.resolveVideoIdForTrack(query,seed.id).catch(()=>null);
+      if (video && /^[\w-]{11}$/.test(video)) source = {...seed,id:'yt-'+video};
+    }
+    if (!active()) return [];
+    ids.add(cleanId(source.id));
+    return filterMusicTracksOnly(await youtubeRadio(source,active,seed === current));
+  }
+  const groups = await Promise.all(seeds.map(seed => radio(seed).catch(()=>[])));
+  if (!active()) return [];
+  // Take one result from each radio per round, keeping YouTube's ordering.
+  const result: Track[] = [];
+  for (let i=0; groups.some(group=>i<group.length) && result.length<8; i++) {
+    for (const group of groups) {
+      const t = group[i];
+      if (t && fresh(t)) result.push({...t,isSmartRecommendation:false});
+      if (result.length === 8) break;
+    }
+  }
+  // A small playlist can exhaust all its Mixes. Ask YouTube for related
+  // tracks from distinct previous picks, without recycling displayed rows.
+  if (!result.length && offset && previous.length) {
+    const next = previous.filter(t=>!seeds.some(seed=>seed.id===t.id));
+    if (next.length) return playlistRadio(null,next,offset,ids,keys,active,[]);
+  }
+  return result;
 }

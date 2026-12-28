@@ -953,6 +953,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   const [popularSuggestions, setPopularSuggestions] = useState<Track[]>([]);
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
 
+  const [noNewSuggestions, setNoNewSuggestions] = useState(false);
   const recSeedOffsetRef = useRef(0);
   const recRequestIdRef = useRef(0);
   const shownRecIdsRef = useRef<Set<string>>(new Set());
@@ -961,6 +962,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
   // Keep the YouTube Mix order and discard responses from previous tracks.
   const loadRecommendations = async (advanceSeed = false) => {
     const reqId = ++recRequestIdRef.current;
+    setNoNewSuggestions(false);
     if (advanceSeed) {
       recSeedOffsetRef.current += 1;
       for (const s of popularSuggestions) {
@@ -977,7 +979,8 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
     setIsLoadingSuggestions(true);
     try {
       const recs = await playlistRadio(currentTrack, dynamicTracks, recSeedOffsetRef.current,
-        shownRecIdsRef.current, shownRecKeysRef.current, () => reqId === recRequestIdRef.current);
+        shownRecIdsRef.current, shownRecKeysRef.current, () => reqId === recRequestIdRef.current, advanceSeed ? popularSuggestions : []);
+      if (reqId === recRequestIdRef.current && !recs.length) setNoNewSuggestions(true);
       if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
         const cleaned = filterMusicTracksOnly(recs);
         for (const r of cleaned) {
@@ -3535,7 +3538,7 @@ export const DesktopPlaylistView: React.FC<DesktopPlaylistViewProps> = ({ playli
               </button>
             </div>
             <p className="text-xs text-[#b3b3b3] mt-0.5">
-              {currentTrack ? 'Mix de YouTube de ' + currentTrack.name : 'Mix de YouTube basado en esta lista'}
+              {noNewSuggestions ? 'YouTube no ha devuelto más canciones. Vuelve a intentarlo.' : 'Recomendaciones de YouTube a partir de tu lista'}
             </p>
           </div>
           {/* Capsule search input */}

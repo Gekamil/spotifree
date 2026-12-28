@@ -170,15 +170,58 @@ describe('v210: Playlist Play All, First-Track Play, and Normal Shuffle Progress
       return Response.json({tracks:[existing,{...a,isSmartRecommendation:true},b,a,c]});
     });
     const [footer,queue]=await Promise.all([
-      playlistRadio(current,[existing],0,new Set([b.id]),new Set(),()=>true),
+      playlistRadio(current,[current,existing],0,new Set([b.id]),new Set(),()=>true),
       youtubeRadio(current,()=>true)
     ]);
-    assert.equal(calls.length,1);
-    assert.ok(calls[0].includes('videoId=pKNOCROQOLI'));
+    assert.equal(calls.length,2);
+    assert.equal(calls.filter(url=>url.includes('videoId=pKNOCROQOLI')).length,1);
     assert.equal(queue.length,5);
     assert.deepEqual(footer.map(x=>x.id),[a.id,c.id]);
     assert.equal(footer[0].isSmartRecommendation,false);
     assert.deepEqual(await playlistRadio(current,[],0,new Set(),new Set(),()=>false),[]);
+  });
+
+  it('rotates multiple YouTube mixes on refresh and skips unrelated playback', async t=>{
+    const {playlistRadio}=await import('../src/services/youtubeRadio.ts');
+    const tracks=makeTracks(16);
+    const calls=[];
+    t.mock.method(globalThis,'fetch',async url=>{
+      const title=new URL(url,'https://localhost').searchParams.get('title');
+      calls.push(title);
+      return Response.json({tracks:makeTracks(10).map((row,i)=>({...row,id:title+'-recommendation-'+i,name:title+' Pick '+i}))});
+    });
+    let previous=[];
+    const seen=new Set();
+    const batches=[];
+    for (let offset=0;offset<3;offset++){
+      const rows=await playlistRadio(tracks[0],tracks,offset,seen,new Set(),()=>true,previous);
+      assert.equal(rows.length,8);
+      const titles=calls.splice(0);
+      assert.equal(new Set(titles).size,4);
+      assert.deepEqual(rows.slice(0,4).map(x=>x.name),titles.map(name=>name+' Pick 0'));
+      batches.push(titles.slice().sort());
+      rows.forEach(x=>seen.add(x.id));
+      previous=rows;
+    }
+    assert.equal(seen.size,24);
+    assert.notDeepEqual(batches[0],batches[1]);
+    assert.notDeepEqual(batches[1],batches[2]);
+    await playlistRadio(makeTracks(17)[16],tracks,0,new Set(),new Set(),()=>true);
+    assert.ok(!calls.includes('Track 17'));
+  });
+
+  it('uses another YouTube mix after exhaustion and tolerates an unavailable seed',async t=>{
+    const {playlistRadio}=await import('../src/services/youtubeRadio.ts');
+    const [a,b,c,d,e]=makeTracks(5);
+    t.mock.method(globalThis,'fetch',async url=>{
+      const title=new URL(url,'https://localhost').searchParams.get('title');
+      if(title===a.name) throw Error('unavailable');
+      return Response.json({tracks:title===b.name?[c,d]:[c,d,e]});
+    });
+    const first=await playlistRadio(null,[a,b],0,new Set(),new Set(),()=>true);
+    assert.deepEqual(first.map(x=>x.id),[c.id,d.id]);
+    const second=await playlistRadio(null,[a,b],1,new Set(),new Set(),()=>true,first);
+    assert.deepEqual(second.map(x=>x.id),[e.id]);
   });
 
   it('moves played and distant manual picks into the upcoming shuffle once and in order', () => {

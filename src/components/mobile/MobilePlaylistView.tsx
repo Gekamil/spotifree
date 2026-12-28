@@ -502,6 +502,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     resolveVibrantColor(playlist.id, playlist.name, (playlist as any).color)
   );
 
+  const [noNewSuggestions, setNoNewSuggestions] = useState(false);
   const recSeedOffsetRef = useRef(0);
   const recRequestIdRef = useRef(0);
   const shownRecIdsRef = useRef<Set<string>>(new Set());
@@ -510,6 +511,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
   // Keep the YouTube Mix order and discard responses from previous tracks.
   const loadRecommendations = async (advanceSeed = false) => {
     const reqId = ++recRequestIdRef.current;
+    setNoNewSuggestions(false);
     if (advanceSeed) {
       recSeedOffsetRef.current += 1;
       for (const s of popularSuggestions) {
@@ -526,7 +528,8 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
     setIsLoadingSuggestions(true);
     try {
       const recs = await playlistRadio(currentTrack, tracks, recSeedOffsetRef.current,
-        shownRecIdsRef.current, shownRecKeysRef.current, () => reqId === recRequestIdRef.current);
+        shownRecIdsRef.current, shownRecKeysRef.current, () => reqId === recRequestIdRef.current, advanceSeed ? popularSuggestions : []);
+      if (reqId === recRequestIdRef.current && !recs.length) setNoNewSuggestions(true);
       if (reqId === recRequestIdRef.current && recs && recs.length > 0) {
         const cleaned = filterMusicTracksOnly(recs);
         for (const r of cleaned) {
@@ -2396,7 +2399,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
               <div className="space-y-1.5 text-left">
                 {!addSearchQuery && (
                   <div className="flex items-center justify-between px-1 pt-1 pb-1">
-                    <p className="text-xs font-bold text-[#b3b3b3]">Recomendadas para ti</p>
+                    <p className="text-xs font-bold text-[#b3b3b3]">{noNewSuggestions ? 'Sin nuevas sugerencias de YouTube' : 'Recomendadas para ti'}</p>
                     <button
                       onClick={() => loadRecommendations(true)}
                       disabled={isLoadingSuggestions}
@@ -2787,7 +2790,7 @@ export const MobilePlaylistView: React.FC<MobilePlaylistViewProps> = ({
                     Recomendadas para ti
                   </h3>
                   <p className="text-xs text-[#b3b3b3]">
-                    {currentTrack ? 'Mix de YouTube de ' + currentTrack.name : 'Mix de YouTube basado en esta lista'}
+                    {noNewSuggestions ? 'YouTube no ha devuelto más canciones. Vuelve a intentarlo.' : 'Recomendaciones de YouTube a partir de tu lista'}
                   </p>
                 </div>
                 <button
